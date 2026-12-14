@@ -1,6 +1,7 @@
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { saveItem, blobOf } from './save.js';
+import { onShared, clearShared } from './share.js';
 import { esc, ic, kind, fmt, day } from './ui.js';
 
 const LS = {
@@ -259,21 +260,38 @@ export function startDrive(root, { onLogout }) {
     const L = [...items.values()].filter((it) => it.t && !par(it)?.t);
     confirmD('Kosongkan sampah?', `${L.length} item akan dihapus selamanya dari Telegram.`, 'Kosongkan', () => purge(L));
   }
-  function moveDlg(it) {
-    const bad = new Set([it.id, ...(it.k === 'folder' ? desc(it.id).map((x) => x.id) : [])]);
-    const F = [...items.values()].filter((x) => x.k === 'folder' && alive(x) && !bad.has(x.id));
+  function folderPicker({ title, exclude = new Set(), initial = 'root', ok, extra = '', onOk, onCancel }) {
+    const F = [...items.values()].filter((x) => x.k === 'folder' && alive(x) && !exclude.has(x.id));
     const tree = [];
     const walk = (pid, d) => F.filter((x) => (x.p || 'root') === pid).sort((a, b) => a.n.localeCompare(b.n)).forEach((x) => { tree.push([x, d]); walk(x.id, d + 1); });
     walk('root', 1);
-    let sel = it.p || 'root';
+    let sel = items.has(initial) || initial === 'root' ? initial : 'root';
     ov.className = 'ov c';
-    ov.innerHTML = `<div class="dlg"><h3>Pindahkan "${esc(it.n)}"</h3><div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">Pindahkan</button></div></div>`;
+    ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
     ov.hidden = false;
     const mark = () => ov.querySelectorAll('.tree button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === sel));
     mark();
     ov.querySelectorAll('.tree button').forEach((b) => (b.onclick = () => { sel = b.dataset.f; mark(); }));
-    $('#dc').onclick = close;
-    $('#dk').onclick = () => { close(); if (sel !== (it.p || 'root')) act(async () => { await tg.editMeta(it, { p: sel }); toast('Dipindahkan'); }); };
+    $('#dc').onclick = () => { close(); onCancel?.(); };
+    $('#dk').onclick = () => { close(); onOk(sel); };
+  }
+  function moveDlg(it) {
+    const exclude = new Set([it.id, ...(it.k === 'folder' ? desc(it.id).map((x) => x.id) : [])]);
+    folderPicker({
+      title: `Pindahkan "${it.n}"`, exclude, initial: it.p || 'root', ok: 'Pindahkan',
+      onOk: (sel) => { if (sel !== (it.p || 'root')) act(async () => { await tg.editMeta(it, { p: sel }); toast('Dipindahkan'); }); },
+    });
+  }
+  function shareDlg(files) {
+    const total = files.reduce((a, f) => a + (f.size > 0 ? f.size : 0), 0);
+    const names = files.slice(0, 4).map((f) => `<li>${esc(f.name)} <small style="color:var(--mut)">${esc(f.size > 0 ? fmt(f.size) : '?')}</small></li>`).join('') + (files.length > 4 ? `<li>dan ${files.length - 4} file lainnya</li>` : '');
+    folderPicker({
+      title: files.length > 1 ? `Simpan ${files.length} file (${fmt(total)})` : 'Simpan ke Awanku Drive',
+      extra: `<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;overflow-wrap:anywhere">${names}</ul><p style="margin:0 0 6px">Pilih folder tujuan:</p>`,
+      initial: st.tab === 'home' ? st.folder : 'root', ok: 'Simpan',
+      onOk: (sel) => uploadFiles(files, sel),
+      onCancel: () => clearShared(files),
+    });
   }
   function newFolder() {
     const parent = st.tab === 'home' ? st.folder : 'root';
@@ -297,8 +315,7 @@ export function startDrive(root, { onLogout }) {
   $('#upl').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) jobs[+b.dataset.c]?.ac.abort(); });
   $('#upx').onclick = () => { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].st === 'ok' || jobs[i].st === 'bad') jobs.splice(i, 1); showJobs(); };
 
-  function uploadFiles(files) {
-    const dest = st.tab === 'home' && !st.q ? st.folder : 'root';
+  function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root') {
     for (const f of files) jobs.push({ type: 'up', f, name: f.name, size: f.size, dest, st: 'wait', p: 0, ac: new AbortController() });
     showJobs();
     pumpUp();
@@ -308,7 +325,7 @@ export function startDrive(root, { onLogout }) {
     upBusy = true;
     for (const j of jobs) {
       if (j.type !== 'up' || j.st !== 'wait') continue;
-      if (j.ac.signal.aborted) { j.st = 'bad'; j.msg = 'Dibatalkan'; continue; }
+      if (j.ac.signal.aborted) { j.st = 'bad'; j.msg = 'Dibatalkan'; if (j.f?.shared) clearShared([j.f]); continue; }
       j.st = 'go'; showJobs();
       try {
         const it = await tg.uploadFile(j.f, j.dest, (p) => { j.p = p; showSoon(); }, j.ac.signal);
@@ -320,6 +337,7 @@ export function startDrive(root, { onLogout }) {
         j.st = 'bad';
         j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
       }
+      if (j.f?.shared) clearShared([j.f]);
       j.f = null;
       showJobs();
     }
@@ -450,5 +468,8 @@ export function startDrive(root, { onLogout }) {
     else history.back();
   });
 
-  load();
+  let shareReady = false;
+  const pendingShare = [];
+  onShared((files) => { if (shareReady) shareDlg(files); else pendingShare.push(...files); });
+  load().then(() => { shareReady = true; if (pendingShare.length) shareDlg(pendingShare.splice(0)); });
 }

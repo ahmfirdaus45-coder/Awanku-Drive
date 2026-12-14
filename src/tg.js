@@ -235,7 +235,7 @@ async function uploadBlob(blob, name, onProg, signal) {
 
 /** Upload satu file (dipecah otomatis kalau > ~1,9 GB). Mengembalikan item baru. */
 export async function uploadFile(file, parent, onProg, signal) {
-  if (!file.size) throw new Error('File kosong tidak bisa diunggah');
+  if (!(file.size > 0)) throw new Error(file.size < 0 || Number.isNaN(file.size) ? 'Ukuran file tidak diketahui, tidak bisa diunggah' : 'File kosong tidak bisa diunggah');
   const id = rid();
   const now = Date.now();
   const count = Math.max(1, Math.ceil(file.size / PART_SIZE));
@@ -299,6 +299,11 @@ async function makeThumb(file, mime) {
     c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
     return new Promise((res) => c.toBlob((b) => res(b), 'image/jpeg', 0.6));
   };
+  if (file.shared) {
+    // File dari menu Bagikan: buat thumbnail hanya untuk gambar kecil
+    if (!mime.startsWith('image/') || file.size > 20 * 1024 * 1024) return null;
+    file = new Blob([await file.arrayBuffer()], { type: mime });
+  }
   if (mime.startsWith('image/') && file.size < 60 * 1024 * 1024) {
     const bmp = await createImageBitmap(file);
     const blob = await draw(bmp, bmp.width, bmp.height);
