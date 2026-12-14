@@ -1,0 +1,6 @@
+{
+  "appId": "com.awanku.drive",
+  "appName": "Awanku Drive",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#1240e0" }
+}

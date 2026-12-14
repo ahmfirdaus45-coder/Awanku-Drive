@@ -1,0 +1,87 @@
+import './style.css';
+import * as tg from './tg.js';
+import { startDrive } from './app.js';
+import { esc } from './ui.js';
+
+const app = document.getElementById('app');
+
+function bootMsg(text, bad) {
+  app.innerHTML = `<div class="boot"><div class="logo big"></div><p>${esc(text)}</p>${bad ? '<button class="btn" style="color:#fff;text-decoration:underline" id="rt">Coba lagi</button>' : ''}</div>`;
+  if (bad) document.getElementById('rt').onclick = () => location.reload();
+}
+
+async function boot() {
+  if (!tg.configured) {
+    return bootMsg('API Telegram belum diatur. Isi VITE_TG_API_ID dan VITE_TG_API_HASH (secret TG_API_ID & TG_API_HASH) lalu build ulang.', true);
+  }
+  bootMsg('Menghubungkan ke Telegram…');
+  let authed;
+  try {
+    authed = await tg.connect();
+  } catch (e) {
+    return bootMsg('Gagal terhubung ke Telegram. Periksa koneksi internet kamu.', true);
+  }
+  if (!authed) return login();
+  await enterDrive();
+}
+
+async function enterDrive() {
+  bootMsg('Menyiapkan penyimpanan…');
+  try {
+    await tg.openStorage();
+  } catch (e) {
+    return bootMsg('Gagal membuka channel penyimpanan: ' + tg.errText(e), true);
+  }
+  startDrive(app, { onLogout: async () => { await tg.logout(); location.reload(); } });
+}
+
+function login() {
+  let phone = '';
+  let hash = '';
+  const view = (step, err = '') => {
+    const f = {
+      phone: `<label for="v">Nomor HP Telegram</label><input id="v" type="tel" inputmode="tel" autocomplete="tel" placeholder="+62 812 3456 7890" value="${esc(phone)}" required>
+        <p class="hint">Kode masuk akan dikirim ke aplikasi Telegram kamu.</p><button class="btn p big">Kirim kode</button>`,
+      code: `<label for="v">Kode dari Telegram</label><input id="v" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" required>
+        <p class="hint">Cek chat dari akun resmi "Telegram" di aplikasi Telegram, dikirim ke ${esc(phone)}.</p><button class="btn p big">Masuk</button><button type="button" class="btn" id="back">Ganti nomor</button>`,
+      password: `<label for="v">Kata sandi verifikasi dua langkah</label><input id="v" type="password" autocomplete="current-password" required>
+        <p class="hint">Akun kamu memakai verifikasi dua langkah. Masukkan kata sandi Telegram kamu.</p><button class="btn p big">Masuk</button>`,
+    }[step];
+    app.innerHTML = `<div class="login"><div class="hero"><div class="logo big"></div><h1>Awanku Drive</h1>
+      <p>Simpan file tanpa batas kapasitas di akun Telegram kamu sendiri. File disimpan di channel privat yang hanya bisa kamu lihat.</p></div>
+      <form>${f}${err ? `<p class="err">${esc(err)}</p>` : ''}</form></div>`;
+    const input = document.getElementById('v');
+    input.focus();
+    document.getElementById('back')?.addEventListener('click', () => view('phone'));
+    app.querySelector('form').onsubmit = async (e) => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (!v) return;
+      const btn = app.querySelector('.btn.p');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spin"></span>';
+      try {
+        if (step === 'phone') {
+          phone = v.replace(/[^\d+]/g, '');
+          if (phone.startsWith('0')) phone = '+62' + phone.slice(1);
+          if (!phone.startsWith('+')) phone = '+' + phone;
+          hash = await tg.sendCode(phone);
+          view('code');
+        } else if (step === 'code') {
+          const r = await tg.signIn(phone, hash, v.replace(/\D/g, ''));
+          if (r === 'password') view('password');
+          else enterDrive();
+        } else {
+          await tg.signInPassword(v);
+          enterDrive();
+        }
+      } catch (err) {
+        view(step, tg.errText(err));
+      }
+    };
+  };
+  view('phone');
+}
+
+boot();
+

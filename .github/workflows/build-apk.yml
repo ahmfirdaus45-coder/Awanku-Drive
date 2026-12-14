@@ -1,0 +1,70 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Cek secret Telegram
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ]; then
+            echo "::error::Secret TG_API_ID / TG_API_HASH belum diisi di Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+
+      - name: Build web
+        env:
+          VITE_TG_API_ID: ${{ secrets.TG_API_ID }}
+          VITE_TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: npm run build
+
+      - run: npx cap sync android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build APK
+        working-directory: android
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../AwankuDrive.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AwankuDrive-apk
+          path: AwankuDrive.apk
+
+      - name: Rilis APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Awanku Drive v1.0.${{ github.run_number }}
+          body: APK otomatis dari commit ${{ github.sha }}. Unduh AwankuDrive.apk lalu pasang di HP.
+          files: AwankuDrive.apk
+          make_latest: true
