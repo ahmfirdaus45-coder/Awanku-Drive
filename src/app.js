@@ -2,6 +2,7 @@ import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { saveItem, blobOf } from './save.js';
 import { onShared, clearShared } from './share.js';
+import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day } from './ui.js';
 
 const LS = {
@@ -53,7 +54,7 @@ export function startDrive(root, { onLogout }) {
     nav.querySelectorAll('button').forEach((b) => { b.style.cssText = 'flex:none;flex-direction:row;gap:8px;padding:0 14px;font-size:14px;border-radius:999px'; });
   }
 
-  initStream((id) => items.get(id));
+  initStream();
 
   // ---------- helpers ----------
   const par = (it) => (it && it.p && it.p !== 'root' ? items.get(it.p) : null);
@@ -108,7 +109,7 @@ export function startDrive(root, { onLogout }) {
     const star = it.st ? ic('star', 'stari') : '';
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold" data-id="${esc(it.id)}" role="button" tabindex="0">${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
-    const hasThumb = it.k === 'file' && (it.parts[0]?.doc?.thumbs || []).length > 0;
+    const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}" data-id="${esc(it.id)}" role="button" tabindex="0"><div class="thumb"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
       <div class="meta"><b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
@@ -209,6 +210,7 @@ export function startDrive(root, { onLogout }) {
     if (it.t || it.broken) {
       const A = [];
       if (it.t) A.push({ i: 'restore', t: 'Pulihkan', f: () => restore(it) });
+      if (it.broken && !it.t) A.push({ i: 'upload', t: 'Lanjutkan upload', f: () => resumeBroken(it) });
       A.push({ i: 'trash', t: 'Hapus permanen', bad: 1, f: () => confirmD('Hapus permanen?', `"${it.n}"${it.k === 'folder' ? ' beserta isinya' : ''} akan dihapus selamanya dari Telegram.`, 'Hapus', () => purge([it])) });
       return sheet(it.n, A);
     }
@@ -228,7 +230,7 @@ export function startDrive(root, { onLogout }) {
     const rowsD = [
       ['Jenis', it.k === 'folder' ? 'Folder' : it.m || 'File'],
       it.k === 'folder' ? ['Isi', `${desc(it.id).filter((x) => !x.t).length} item`] : ['Ukuran', fmt(it.s)],
-      ...(it.k === 'file' && it.parts.length > 1 ? [['Disimpan', `${it.parts.length} bagian di Telegram`]] : []),
+      ...(it.k === 'file' && it.count > 1 ? [['Disimpan', `${it.count} bagian di Telegram`]] : []),
       ['Lokasi', 'Drive Saya' + (loc ? ' / ' + loc : '')],
       ['Dibuat', new Date(it.c || 0).toLocaleString('id-ID')],
       ['Diubah', new Date(it.e || 0).toLocaleString('id-ID')],
@@ -301,66 +303,204 @@ export function startDrive(root, { onLogout }) {
   // ---------- transfers (upload & unduh) ----------
   const jobs = [];
   let upBusy = false;
+  let netWait = false;
+  const JKEY = 'awk_jobs';
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const active = (j) => j.st === 'go' || j.st === 'wait';
+  let upMin = false;
+  tg.on('netWait', (v) => { netWait = v; showSoon(); });
+
+  // Catatan upload yang belum selesai disimpan, supaya bisa dilanjutkan setelah app ditutup.
+  function saveRecs() {
+    const recs = jobs.filter((j) => j.type === 'up' && j.st !== 'ok' && j.st !== 'cancel')
+      .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null }));
+    LS.set(JKEY, recs);
+  }
+  for (const r of LS.get(JKEY) || []) {
+    jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
+  }
+
   function showJobs() {
-    const run = jobs.filter((j) => j.st === 'go' || j.st === 'wait').length;
-    const bad = jobs.filter((j) => j.st === 'bad').length;
-    $('#uph').textContent = run ? `${run} proses berjalan…` : `Selesai${bad ? `, ${bad} gagal` : ''}`;
-    $('#upl').innerHTML = jobs.map((j, i) => `<div>${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>
-      ${j.st === 'go' || j.st === 'wait' ? `<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu' : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button>`
-        : `<em class="${j.st}">${esc(j.msg || '')}</em>`}</div>`).join('');
+    const run = jobs.filter(active);
+    const left = jobs.filter((j) => j.st === 'bad' || j.st === 'lost').length;
+    $('#uph').textContent = run.length ? (netWait ? 'Menunggu koneksi internet…' : `${run.length} proses berjalan…`) : left ? `${left} belum selesai` : 'Selesai';
+    $('#upl').innerHTML = jobs.map((j, i) => {
+      const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
+      if (active(j)) {
+        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
+      }
+      if (j.st === 'bad' || j.st === 'lost') {
+        const why = j.st === 'lost' ? 'Terputus. Pilih file yang sama untuk melanjutkan.' : j.msg;
+        return `<div>${head}<em class="bad">${esc(why)}</em><span class="acts"><button class="btn" data-r="${i}">${j.f ? 'Coba lagi' : 'Lanjutkan'}</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
+      }
+      return `<div>${head}<em class="${j.st === 'ok' ? 'ok' : ''}">${esc(j.msg || '')}</em></div>`;
+    }).join('');
     $('#up').hidden = !jobs.length;
+    $('#upl').hidden = upMin;
+    $('#upx').innerHTML = ic(upMin ? 'more' : 'close');
+    $('#upx').setAttribute('aria-label', upMin ? 'Tampilkan daftar' : 'Tutup daftar');
+    if (upMin) $('#upx').onclick = () => { upMin = false; showJobs(); };
+    else $('#upx').onclick = closeUp;
+    // notifikasi + layanan latar Android
+    if (run.length) {
+      const tot = run.reduce((a, j) => a + (j.size || 0), 0);
+      const done = run.reduce((a, j) => a + j.p * (j.size || 0), 0);
+      const pct = tot ? Math.floor((done / tot) * 100) : -1;
+      const cur = run.find((j) => j.st === 'go') || run[0];
+      const ups = run.filter((j) => j.type === 'up').length;
+      bgSet(true, {
+        title: netWait ? 'Menunggu koneksi internet…' : ups ? `Mengunggah ${ups} file` : `Mengunduh ${run.length} file`,
+        text: `${cur.name} · ${pct}%`,
+        progress: pct,
+      });
+    } else bgSet(false);
   }
   let showT = 0;
-  const showSoon = () => { if (!showT) showT = setTimeout(() => { showT = 0; showJobs(); }, 250); };
-  $('#upl').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) jobs[+b.dataset.c]?.ac.abort(); });
-  $('#upx').onclick = () => { for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].st === 'ok' || jobs[i].st === 'bad') jobs.splice(i, 1); showJobs(); };
+  const showSoon = () => { if (!showT) showT = setTimeout(() => { showT = 0; showJobs(); }, 300); };
+
+  let pickFor = null; // job yang menunggu dipilihkan file untuk dilanjutkan
+  function askFile(j) {
+    pickFor = j;
+    $('#fi').accept = '';
+    $('#fi').click();
+  }
+  $('#upl').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-c]');
+    const r = e.target.closest('[data-r]');
+    const x = e.target.closest('[data-x]');
+    if (c) {
+      const j = jobs[+c.dataset.c];
+      if (!j) return;
+      if (j.type === 'dl') return j.ac.abort();
+      j.cancelled = true;
+      if (j.st === 'wait') { j.st = 'cancel'; j.msg = 'Dibatalkan'; saveRecs(); showJobs(); }
+      else tg.cancelUpload(j.jobId);
+    } else if (r) {
+      const j = jobs[+r.dataset.r];
+      if (!j) return;
+      if (j.f) { j.st = 'wait'; j.cancelled = false; showJobs(); pumpUp(); }
+      else askFile(j);
+    } else if (x) {
+      const j = jobs[+x.dataset.x];
+      if (!j) return;
+      jobs.splice(+x.dataset.x, 1);
+      if (j.f?.shared) clearShared([j.f]);
+      saveRecs();
+      showJobs();
+      if (j.resume?.piecesDone) toast('Bagian yang sudah terkirim ada di Drive sebagai "Upload belum selesai". Hapus dari menunya kalau tidak dipakai.');
+    }
+  });
+  // Tombol X: buang yang sudah selesai; kalau masih ada yang belum selesai, kecilkan panel.
+  function closeUp() {
+    for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].st === 'ok' || jobs[i].st === 'cancel') jobs.splice(i, 1);
+    upMin = jobs.length > 0;
+    showJobs();
+  }
+  $('#uph').onclick = () => { upMin = !upMin; showJobs(); };
 
   function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root') {
-    for (const f of files) jobs.push({ type: 'up', f, name: f.name, size: f.size, dest, st: 'wait', p: 0, ac: new AbortController() });
+    upMin = false;
+    for (const f of files) jobs.push({ type: 'up', jobId: newId(), f, name: f.name, size: f.size, dest, st: 'wait', p: 0, resume: null });
+    saveRecs();
     showJobs();
     pumpUp();
+  }
+  function resumeBroken(it) {
+    let j = jobs.find((x) => x.type === 'up' && x.resume?.itemId === it.id);
+    if (!j) {
+      j = { type: 'up', jobId: newId(), name: it.n, size: it.s, dest: it.p, st: 'lost', p: 0, f: null, resume: { itemId: it.id, cr: it.c, piecesDone: 0, cur: null } };
+      jobs.push(j);
+      saveRecs();
+      showJobs();
+    }
+    if (j.f) { j.st = 'wait'; pumpUp(); showJobs(); }
+    else askFile(j);
   }
   async function pumpUp() {
     if (upBusy) return;
     upBusy = true;
-    for (const j of jobs) {
-      if (j.type !== 'up' || j.st !== 'wait') continue;
-      if (j.ac.signal.aborted) { j.st = 'bad'; j.msg = 'Dibatalkan'; if (j.f?.shared) clearShared([j.f]); continue; }
-      j.st = 'go'; showJobs();
+    for (;;) {
+      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait');
+      if (!j) break;
+      j.st = 'go';
+      j.msg = '';
+      showJobs();
       try {
-        const it = await tg.uploadFile(j.f, j.dest, (p) => { j.p = p; showSoon(); }, j.ac.signal);
+        const it = await tg.uploadFile(j.f, j.dest, {
+          jobId: j.jobId,
+          resume: j.resume,
+          onProg: (p) => { j.p = p; showSoon(); },
+          onState: (s) => { j.resume = s; saveRecs(); },
+        });
         items.set(it.id, it);
-        j.st = 'ok'; j.msg = `${fmt(j.size)}${it.parts.length > 1 ? ` · ${it.parts.length} bagian` : ''}`;
+        j.st = 'ok';
+        j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}`;
+        j.resume = null;
         render();
       } catch (e) {
         console.error(e);
-        j.st = 'bad';
-        j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
+        if (j.cancelled || e.message === 'CANCELLED') {
+          j.st = 'cancel';
+          j.msg = 'Dibatalkan';
+          if (j.resume?.piecesDone) load();
+          j.resume = null;
+        } else {
+          j.st = 'bad';
+          j.msg = `${tg.errText(e)}. Bisa dilanjutkan.`;
+        }
       }
-      if (j.f?.shared) clearShared([j.f]);
-      j.f = null;
+      if (j.st !== 'bad') {
+        if (j.f?.shared) clearShared([j.f]);
+        j.f = null;
+      }
+      saveRecs();
       showJobs();
     }
     upBusy = false;
-    if (jobs.some((j) => j.type === 'up' && j.st === 'wait')) pumpUp();
   }
+  // Sinyal kembali: lanjutkan otomatis upload yang gagal karena koneksi
+  window.addEventListener('online', () => {
+    let any = false;
+    for (const j of jobs) if (j.type === 'up' && j.st === 'bad' && j.f) { j.st = 'wait'; any = true; }
+    if (any) { showJobs(); pumpUp(); }
+  });
   async function download(it) {
     const j = { type: 'dl', name: it.n, size: it.s, st: 'go', p: 0, ac: new AbortController() };
-    jobs.push(j); showJobs();
+    jobs.push(j);
+    showJobs();
     try {
       const where = await saveItem(it, (p) => { j.p = p; showSoon(); }, j.ac.signal);
-      j.st = 'ok'; j.msg = `Tersimpan di ${where}`;
+      j.st = 'ok';
+      j.msg = `Tersimpan di ${where}`;
     } catch (e) {
-      j.st = 'bad'; j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
+      j.st = 'cancel';
+      j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
     }
     showJobs();
   }
-  $('#fi').onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ''; };
+  $('#fi').onchange = (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (pickFor) {
+      const j = pickFor;
+      pickFor = null;
+      const f = files[0];
+      if (!f) return;
+      if (f.size !== j.size) { toast(`File berbeda: ukurannya harus ${fmt(j.size)} seperti "${j.name}"`); return; }
+      j.f = f;
+      j.st = 'wait';
+      j.cancelled = false;
+      showJobs();
+      pumpUp();
+      return;
+    }
+    uploadFiles(files);
+  };
   const main = $('#main');
   main.addEventListener('dragover', (e) => { e.preventDefault(); main.classList.add('drop'); });
   main.addEventListener('dragleave', () => main.classList.remove('drop'));
   main.addEventListener('drop', (e) => { e.preventDefault(); main.classList.remove('drop'); if (e.dataTransfer?.files?.length) uploadFiles([...e.dataTransfer.files]); });
-  window.addEventListener('beforeunload', (e) => { if (jobs.some((j) => j.st === 'go' || j.st === 'wait')) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (jobs.some(active)) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- preview ----------
   let cur = null;
@@ -471,5 +611,6 @@ export function startDrive(root, { onLogout }) {
   let shareReady = false;
   const pendingShare = [];
   onShared((files) => { if (shareReady) shareDlg(files); else pendingShare.push(...files); });
+  if (jobs.length) showJobs();
   load().then(() => { shareReady = true; if (pendingShare.length) shareDlg(pendingShare.splice(0)); });
 }

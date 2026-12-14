@@ -5,11 +5,6 @@ import { iterFile } from './tg.js';
 
 const native = Capacitor.isNativePlatform();
 
-function toB64(u8) {
-  let s = '';
-  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 const safeName = (n) => n.replace(/[\\/:*?"<>|]/g, '_');
 
 /** Simpan item ke perangkat. onProg(0..1). Mengembalikan teks lokasi. */
@@ -19,16 +14,15 @@ export async function saveItem(item, onProg, signal) {
     try { await Filesystem.requestPermissions(); } catch {}
     const path = `AwankuDrive/${safeName(item.n)}`;
     let first = true;
-    for await (const b of iterFile(item, signal)) {
-      const data = toB64(b);
+    for await (const data of iterFile(item, signal, true)) {
       if (first) {
         await Filesystem.writeFile({ path, data, directory: Directory.Documents, recursive: true });
         first = false;
       } else {
         await Filesystem.appendFile({ path, data, directory: Directory.Documents });
       }
-      done += b.length;
-      onProg?.(done / item.s);
+      done += Math.floor((data.length * 3) / 4);
+      onProg?.(Math.min(1, done / item.s));
     }
     return `Documents/AwankuDrive/${safeName(item.n)}`;
   }

@@ -30,7 +30,7 @@ import java.util.List;
 @CapacitorPlugin(name = "ShareIn")
 public class ShareInPlugin extends Plugin {
 
-    private static final int MAX_READ = 2 * 1024 * 1024;
+    private static final int MAX_READ = 24 * 1024 * 1024;
 
     private static class Item {
         String id;
