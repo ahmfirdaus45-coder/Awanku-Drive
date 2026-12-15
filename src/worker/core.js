@@ -96,7 +96,32 @@ export async function openStorage(saved) {
 }
 
 // ---------- metadata ----------
-const caption = (meta) => `${meta.k === 'd' ? '📁 ' : ''}${meta.n || ''}\n\n${TAG} ${JSON.stringify(meta)}`;
+// Batas caption Telegram 1024 karakter (UTF-16). Baris pertama cuma untuk dibaca manusia,
+// jadi dipotong kalau perlu; data JSON di belakangnya tidak boleh terpotong.
+const CAP_MAX = 1000;
+/** Potong teks ke maks `n` satuan UTF-16 tanpa membelah emoji. */
+function cut(t, n) {
+  let out = '';
+  for (const ch of t) { if (out.length + ch.length > n) break; out += ch; }
+  return out;
+}
+function caption(meta) {
+  let m = meta;
+  let tail = `${TAG} ${JSON.stringify(m)}`;
+  // nama sangat panjang: pendekkan nama yang disimpan, sisakan ekstensinya
+  const ext = /\.[^.]{1,10}$/.exec(meta.n || '')?.[0] || '';
+  for (let guard = 0; tail.length > CAP_MAX - 40 && m.n && guard < 20; guard++) {
+    const base = m.n.endsWith('…' + ext) ? m.n.slice(0, -(ext.length + 1)) : m.n.slice(0, m.n.length - ext.length);
+    const keep = Math.max(10, base.length - (tail.length - (CAP_MAX - 40)) - 2);
+    m = { ...m, n: cut(base, keep) + '…' + ext };
+    tail = `${TAG} ${JSON.stringify(m)}`;
+    if (keep === 10) break;
+  }
+  let head = `${m.k === 'd' ? '📁 ' : ''}${m.n || ''}`;
+  const room = CAP_MAX - tail.length - 2;
+  if (head.length > room) head = room > 1 ? cut(head, room - 1) + '…' : '';
+  return `${head}\n\n${tail}`;
+}
 function parseMeta(text) {
   const k = (text || '').lastIndexOf(TAG + ' ');
   if (k < 0) return null;
@@ -137,9 +162,18 @@ export async function loadAll() {
       const doc = m.media?.document;
       if (!doc) continue;
       let f = files.get(meta.id);
-      if (!f) files.set(meta.id, (f = { id: meta.id, k: 'file', parts: [] }));
-      f.parts.push({ i: meta.i || 0, msgId: m.id, size: Number(doc.size), doc, msg: m });
-      if ((meta.i || 0) === 0) Object.assign(f, { msgId: m.id, meta, msg: m, ...pick(meta) });
+      if (!f) files.set(meta.id, (f = { id: meta.id, k: 'file', parts: [], dup: [] }));
+      const i = meta.i || 0;
+      // Bagian ganda (pesan terkirim dua kali saat sinyal putus-nyambung): pakai yang paling lama,
+      // sisanya dicatat supaya ikut terhapus saat file dihapus permanen.
+      const old = f.parts.find((p) => p.i === i);
+      if (old) {
+        if (m.id > old.msgId) { f.dup.push(m.id); continue; }
+        f.dup.push(old.msgId);
+        f.parts.splice(f.parts.indexOf(old), 1);
+      }
+      f.parts.push({ i, msgId: m.id, size: Number(doc.size), doc, msg: m });
+      if (i === 0) Object.assign(f, { msgId: m.id, meta, msg: m, ...pick(meta) });
     }
   }
   store.clear();
@@ -159,7 +193,7 @@ export async function editMeta(id, patch) {
   const item = get(id);
   const meta = { ...item.meta, ...patch, e: Date.now() };
   try {
-    await client.invoke(new Api.messages.EditMessage({ peer, id: item.msgId, message: caption(meta) }));
+    await retry(() => client.invoke(new Api.messages.EditMessage({ peer, id: item.msgId, message: caption(meta) })));
   } catch (e) {
     if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
   }
@@ -172,7 +206,8 @@ export async function editMeta(id, patch) {
 export async function createFolder(name, parent) {
   const now = Date.now();
   const meta = { id: rid(), k: 'd', n: name, p: parent, st: false, t: false, cr: now, e: now };
-  const r = await client.invoke(new Api.messages.SendMessage({ peer, message: caption(meta), randomId: generateRandomLong() }));
+  const randomId = generateRandomLong();
+  const r = await retry(() => client.invoke(new Api.messages.SendMessage({ peer, message: caption(meta), randomId })));
   const it = { id: meta.id, k: 'folder', msgId: findMsgId(r), meta, ...pick(meta) };
   store.set(it.id, it);
   return summary(it);
@@ -184,10 +219,11 @@ export async function deleteItems(ids) {
     const it = store.get(id);
     if (!it) continue;
     if (it.k === 'folder') msgIds.push(it.msgId);
-    else it.parts.forEach((p) => msgIds.push(p.msgId));
+    else { it.parts.forEach((p) => msgIds.push(p.msgId)); (it.dup || []).forEach((d) => msgIds.push(d)); }
   }
   for (let i = 0; i < msgIds.length; i += 100) {
-    await client.invoke(new Api.channels.DeleteMessages({ channel: inputChannel, id: msgIds.slice(i, i + 100) }));
+    const chunkIds = msgIds.slice(i, i + 100);
+    await retry(() => client.invoke(new Api.channels.DeleteMessages({ channel: inputChannel, id: chunkIds })));
   }
   ids.forEach((id) => store.delete(id));
 }
@@ -200,12 +236,19 @@ function findMsgId(updates) {
 }
 
 // ---------- upload ----------
-const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE)/;
+const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE|RANDOM_ID_DUPLICATE)/;
 
 /** Jalankan fungsi Telegram dengan percobaan ulang: tahan sinyal putus sampai ~20 menit. */
+let waitCount = 0; // berapa proses yang sedang menunggu koneksi (upload paralel)
+const isFatal = (e) => {
+  if (e.message === 'CANCELLED') return true;
+  if (e.errorMessage && (FATAL.test(e.errorMessage) || /FILE_PART_\d+_MISSING/.test(e.errorMessage))) return true;
+  // Permintaan yang memang ditolak server (bukan masalah sinyal) tidak perlu diulang 45 kali
+  return [400, 401, 403, 406].includes(e.code);
+};
 async function retry(fn, signal) {
   let waiting = false;
-  const done = () => { if (waiting) { waiting = false; emit('netWait', false); } };
+  const done = () => { if (waiting) { waiting = false; if (--waitCount === 0) emit('netWait', false); } };
   for (let a = 0; ; a++) {
     try {
       if (signal?.aborted) throw new Error('CANCELLED');
@@ -213,10 +256,10 @@ async function retry(fn, signal) {
       done();
       return r;
     } catch (e) {
-      const fatal = signal?.aborted || e.message === 'CANCELLED' || (e.errorMessage && FATAL.test(e.errorMessage)) || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= 45;
+      const fatal = signal?.aborted || isFatal(e) || a >= 45;
       if (fatal) { done(); throw signal?.aborted ? new Error('CANCELLED') : e; }
       if (e.seconds) { await sleep(e.seconds * 1000 + 500); continue; }
-      if (a >= 1 && !waiting) { waiting = true; emit('netWait', true); }
+      if (a >= 1 && !waiting) { waiting = true; if (waitCount++ === 0) emit('netWait', true); }
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
     }
   }

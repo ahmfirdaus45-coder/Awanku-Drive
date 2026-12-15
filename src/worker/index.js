@@ -5,7 +5,13 @@ import * as core from './core.js';
 const post = (msg, transfer = []) => self.postMessage(msg, transfer);
 core.setEmit((name, data) => post({ t: 'ev', name, data }));
 
-const errOut = (e) => ({ message: e?.message || String(e), errorMessage: e?.errorMessage, seconds: e?.seconds });
+const errOut = (e) => ({ message: e?.message || String(e), errorMessage: e?.errorMessage, seconds: e?.seconds, code: e?.code });
+// Sesi dicabut (misal dikeluarkan dari Telegram > Perangkat): beri tahu UI supaya kembali ke layar masuk.
+const AUTH_LOST = /^(AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED)/;
+let authLostSent = false;
+const checkAuth = (e) => {
+  if (!authLostSent && AUTH_LOST.test(e?.errorMessage || '')) { authLostSent = true; post({ t: 'ev', name: 'authLost', data: e.errorMessage }); }
+};
 const jobs = new Map(); // jobId -> AbortController
 
 // ---- permintaan dari worker ke thread utama (baca file dari menu Bagikan Android) ----
@@ -104,6 +110,7 @@ self.onmessage = async (e) => {
       if (val instanceof Uint8Array) { val = val.buffer.byteLength === val.byteLength ? val.buffer : val.slice().buffer; transfer.push(val); }
       post({ t: 'ret', id: m.id, ok: true, val }, transfer);
     } catch (err) {
+      if (m.fn !== 'logout') checkAuth(err);
       post({ t: 'ret', id: m.id, ok: false, err: errOut(err) });
     }
   } else if (m.t === 'res') {
@@ -121,6 +128,7 @@ self.onmessage = async (e) => {
       const buf = u.buffer.byteLength === u.byteLength ? u.buffer : u.slice().buffer;
       port.postMessage({ ok: true, buf }, [buf]);
     } catch (err) {
+      checkAuth(err);
       port.postMessage({ ok: false, err: String(err?.message || err) });
     }
   }

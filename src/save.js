@@ -7,8 +7,15 @@ const native = Capacitor.isNativePlatform();
 
 const safeName = (n) => n.replace(/[\\/:*?"<>|]/g, '_');
 
-/** Simpan item ke perangkat. onProg(0..1). Mengembalikan teks lokasi. */
-export async function saveItem(item, onProg, signal) {
+/** Minta satu folder tujuan untuk unduhan banyak file (web/desktop). null kalau tidak didukung. */
+export async function pickDir() {
+  if (native || !window.showDirectoryPicker) return null;
+  try { return await window.showDirectoryPicker({ mode: 'readwrite', id: 'awanku-dl' }); }
+  catch { throw new Error('CANCELLED'); }
+}
+
+/** Simpan item ke perangkat. onProg(0..1). dir: folder hasil pickDir() (opsional). Mengembalikan teks lokasi. */
+export async function saveItem(item, onProg, signal, dir) {
   let done = 0;
   if (native) {
     try { await Filesystem.requestPermissions(); } catch {}
@@ -27,16 +34,16 @@ export async function saveItem(item, onProg, signal) {
     return `Documents/AwankuDrive/${safeName(item.n)}`;
   }
   // Web / desktop: pakai File System Access kalau ada (bisa file besar), kalau tidak pakai Blob.
-  if (window.showSaveFilePicker) {
+  if (dir || window.showSaveFilePicker) {
     let handle;
-    try { handle = await window.showSaveFilePicker({ suggestedName: item.n }); }
-    catch { throw new Error('CANCELLED'); }
+    try { handle = dir ? await dir.getFileHandle(safeName(item.n), { create: true }) : await window.showSaveFilePicker({ suggestedName: item.n }); }
+    catch (e) { if (dir) throw e; throw new Error('CANCELLED'); }
     const w = await handle.createWritable();
     try {
       for await (const b of iterFile(item, signal)) { await w.write(b); done += b.length; onProg?.(done / item.s); }
       await w.close();
     } catch (e) { await w.abort?.(); throw e; }
-    return 'folder pilihanmu';
+    return dir ? `folder ${dir.name}` : 'folder pilihanmu';
   }
   const parts = [];
   for await (const b of iterFile(item, signal)) { parts.push(b); done += b.length; onProg?.(done / item.s); }

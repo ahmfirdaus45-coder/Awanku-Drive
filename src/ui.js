@@ -32,6 +32,12 @@ const P = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   play: '<path d="M8 5v14l11-7z"/>',
   warn: '<path d="M12 3 2 20h20zM12 10v4M12 17h.01"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  select: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
+  selall: '<rect x="3" y="7" width="14" height="14" rx="3"/><path d="M7 3h11a3 3 0 0 1 3 3v11M7 14l3 3 4-5"/>',
+  fwd: '<path d="M9 6l6 6-6 6"/>',
+  unstar: '<path d="m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9zM4 4l16 16"/>',
+  folderup: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 16v-5m-2.5 2.5L12 11l2.5 2.5"/>',
 };
 export const ic = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || P.file}</svg>`;
 
