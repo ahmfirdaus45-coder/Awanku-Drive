@@ -32,12 +32,20 @@ export class SharedFile {
 /** Panggil cb(list SharedFile) untuk file yang dibagikan sekarang maupun nanti. */
 export async function onShared(cb) {
   if (!ShareIn) return;
-  const handle = (res) => {
-    const files = (res?.files || []).map((f) => new SharedFile(f));
+  const handle = async (res) => {
+    const files = [];
+    for (const info of res?.files || []) {
+      // Ukuran tidak diketahui: minta disalin dulu supaya bisa diunggah utuh
+      if (!(Number(info.size) >= 0)) {
+        try { info.size = (await ShareIn.prepare({ id: info.id })).size; }
+        catch (e) { console.error(e); continue; }
+      }
+      files.push(new SharedFile(info));
+    }
     if (files.length) cb(files);
   };
   ShareIn.addListener('shared', handle);
-  try { handle(await ShareIn.getShared()); } catch {}
+  try { await handle(await ShareIn.getShared()); } catch {}
 }
 
 export function clearShared(files) {

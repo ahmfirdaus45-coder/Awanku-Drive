@@ -66,6 +66,8 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- helpers ----------
   const par = (it) => (it && it.p && it.p !== 'root' ? items.get(it.p) : null);
+  // Item yang foldernya sudah tidak ada ditampilkan di Drive Saya, supaya tidak hilang dari pandangan.
+  const pid = (it) => (par(it)?.k === 'folder' ? it.p : 'root');
   const alive = (it) => { let x = it, n = 0; while (x && n++ < 64) { if (x.t) return false; x = par(x); } return true; };
   const desc = (id) => { const o = []; for (const it of items.values()) if (it.p === id) { o.push(it); if (it.k === 'folder') o.push(...desc(it.id)); } return o; };
   const path = (id) => { const o = []; let x = items.get(id), n = 0; while (x && n++ < 64) { o.unshift(x); x = par(x); } return o; };
@@ -83,7 +85,9 @@ export function startDrive(root, { onLogout }) {
   }
 
   // ---------- data ----------
-  async function load() {
+  let loadP = null;
+  function load() { return (loadP ||= loadInner().finally(() => { loadP = null; st.lastLoad = Date.now(); })); }
+  async function loadInner() {
     st.loading = true;
     render();
     if (items.size) msg('Menyinkronkan dengan Telegram…');
@@ -105,7 +109,7 @@ export function startDrive(root, { onLogout }) {
     const q = st.q.trim().toLowerCase();
     let L = [...items.values()];
     if (q) L = L.filter((it) => alive(it) && it.n.toLowerCase().includes(q));
-    else if (st.tab === 'home') L = L.filter((it) => alive(it) && (it.p || 'root') === st.folder);
+    else if (st.tab === 'home') L = L.filter((it) => alive(it) && pid(it) === st.folder);
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
     else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file').sort((a, b) => b.e - a.e).slice(0, 60);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
@@ -192,7 +196,7 @@ export function startDrive(root, { onLogout }) {
     else {
       const allStar = list.every((x) => x.st);
       acts = B('sS', 'star', allStar ? 'Hapus bintang' : 'Beri bintang') + B('sM', 'move', 'Pindahkan')
-        + (list.some((x) => x.k === 'file' && !x.broken) ? B('sD', 'dl', 'Unduh ke perangkat') : '')
+        + (list.some((x) => x.k === 'folder' || !x.broken) ? B('sD', 'dl', 'Unduh ke perangkat') : '')
         + B('sT', 'trash', 'Pindahkan ke sampah', 1);
     }
     const all = L.length > 0 && L.every((x) => sel.has(x.id));
@@ -259,7 +263,9 @@ export function startDrive(root, { onLogout }) {
     toast(`${okL.length} item dipulihkan${failNote(fail)}`);
   }
   async function bulkDownload() {
-    const files = selItems().filter((x) => x.k === 'file' && !x.broken);
+    const seen = new Map();
+    for (const it of selItems()) for (const x of it.k === 'folder' ? desc(it.id) : [it]) if (x.k === 'file' && !x.broken && !x.t) seen.set(x.id, x);
+    const files = [...seen.values()];
     clearSel();
     for (const it of files) await download(it);
   }
@@ -268,7 +274,11 @@ export function startDrive(root, { onLogout }) {
   const ov = $('#ov');
   const close = () => { ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov'; };
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); } });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
+    // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
+    else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && !(st.tab === 'trash' && !st.q) && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
+  });
   function sheet(title, acts, extra = '') {
     ov.className = 'ov';
     ov.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="grab"></div><h3>${esc(title)}</h3>${extra}${acts.map((a, i) => `<button class="act${a.bad ? ' bad' : ''}" data-i="${i}">${ic(a.i)}${esc(a.t)}</button>`).join('')}</div>`;
@@ -357,8 +367,9 @@ export function startDrive(root, { onLogout }) {
     act(async () => { await tg.editMeta(it, restorePatch(it)); toast(`"${it.n}" dipulihkan`); });
   }
   async function purge(list) {
-    const all = [];
-    for (const it of list) { all.push(it); if (it.k === 'folder') all.push(...desc(it.id)); }
+    const seen = new Map();
+    for (const it of list) { seen.set(it.id, it); if (it.k === 'folder') for (const d of desc(it.id)) seen.set(d.id, d); }
+    const all = [...seen.values()];
     await act(async () => {
       await tg.deleteItems(all);
       all.forEach((it) => items.delete(it.id));
@@ -372,7 +383,7 @@ export function startDrive(root, { onLogout }) {
   function folderPicker({ title, exclude = new Set(), initial = 'root', ok, extra = '', onOk, onCancel }) {
     const F = [...items.values()].filter((x) => x.k === 'folder' && alive(x) && !exclude.has(x.id));
     const tree = [];
-    const walk = (pid, d) => F.filter((x) => (x.p || 'root') === pid).sort((a, b) => a.n.localeCompare(b.n)).forEach((x) => { tree.push([x, d]); walk(x.id, d + 1); });
+    const walk = (to, d) => F.filter((x) => pid(x) === to).sort((a, b) => a.n.localeCompare(b.n)).forEach((x) => { tree.push([x, d]); walk(x.id, d + 1); });
     walk('root', 1);
     let sel = items.has(initial) || initial === 'root' ? initial : 'root';
     ov.className = 'ov c';
@@ -409,7 +420,6 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- transfers (upload & unduh) ----------
   const jobs = [];
-  let upBusy = false;
   let netWait = false;
   const JKEY = 'awk_jobs';
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -526,47 +536,54 @@ export function startDrive(root, { onLogout }) {
     if (j.f) { j.st = 'wait'; pumpUp(); showJobs(); }
     else askFile(j);
   }
-  async function pumpUp() {
-    if (upBusy) return;
-    upBusy = true;
+  // Beberapa upload berjalan bersamaan: sampai 3 file, tapi file besar (>50 MB) satu per satu,
+  // supaya banyak file kecil cepat selesai tanpa membuat koneksi kewalahan.
+  const UP_MAX = 3, BIG = 50 * 1024 * 1024;
+  function pumpUp() {
     for (;;) {
-      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait');
+      const run = jobs.filter((x) => x.type === 'up' && x.st === 'go');
+      if (run.length >= UP_MAX) break;
+      const bigRun = run.some((x) => x.size > BIG);
+      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait' && !(bigRun && x.size > BIG));
       if (!j) break;
-      j.st = 'go';
-      j.msg = '';
-      showJobs();
-      try {
-        const it = await tg.uploadFile(j.f, j.dest, {
-          jobId: j.jobId,
-          resume: j.resume,
-          onProg: (p) => { j.p = p; showSoon(); },
-          onState: (s) => { j.resume = s; saveRecs(); },
-        });
-        items.set(it.id, it);
-        j.st = 'ok';
-        j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}`;
-        j.resume = null;
-        render();
-      } catch (e) {
-        console.error(e);
-        if (j.cancelled || e.message === 'CANCELLED') {
-          j.st = 'cancel';
-          j.msg = 'Dibatalkan';
-          if (j.resume?.piecesDone) load();
-          j.resume = null;
-        } else {
-          j.st = 'bad';
-          j.msg = `${tg.errText(e)}. Bisa dilanjutkan.`;
-        }
-      }
-      if (j.st !== 'bad') {
-        if (j.f?.shared) clearShared([j.f]);
-        j.f = null;
-      }
-      saveRecs();
-      showJobs();
+      runUp(j);
     }
-    upBusy = false;
+  }
+  async function runUp(j) {
+    j.st = 'go';
+    j.msg = '';
+    showJobs();
+    try {
+      const it = await tg.uploadFile(j.f, j.dest, {
+        jobId: j.jobId,
+        resume: j.resume,
+        onProg: (p) => { j.p = p; showSoon(); },
+        onState: (s) => { j.resume = s; saveRecs(); },
+      });
+      items.set(it.id, it);
+      j.st = 'ok';
+      j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}`;
+      j.resume = null;
+      render();
+    } catch (e) {
+      console.error(e);
+      if (j.cancelled || e.message === 'CANCELLED') {
+        j.st = 'cancel';
+        j.msg = 'Dibatalkan';
+        if (j.resume?.piecesDone) load();
+        j.resume = null;
+      } else {
+        j.st = 'bad';
+        j.msg = `${tg.errText(e)}. Bisa dilanjutkan.`;
+      }
+    }
+    if (j.st !== 'bad') {
+      if (j.f?.shared) clearShared([j.f]);
+      j.f = null;
+    }
+    saveRecs();
+    showJobs();
+    pumpUp();
   }
   // Sinyal kembali: lanjutkan otomatis upload yang gagal karena koneksi
   window.addEventListener('online', () => {
@@ -716,6 +733,7 @@ export function startDrive(root, { onLogout }) {
     const k = kind(it);
     $('#pv').hidden = false;
     const fallback = (why) => {
+      b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
       b.innerHTML = `<div class="nopv">${ic(k)}<p>${esc(why)}</p>${native ? '<button class="btn p" id="pvo">Buka di aplikasi lain</button>' : ''}<button class="btn${native ? '' : ' p'}" id="pvd2">Unduh ke perangkat</button></div>`;
       $('#pvd2').onclick = () => download(it);
       const o = $('#pvo');
@@ -735,6 +753,8 @@ export function startDrive(root, { onLogout }) {
       });
       return;
     }
+    // WebView Android tidak bisa menampilkan PDF di dalam aplikasi
+    if (k === 'pdf' && native) return fallback('PDF dibuka pakai aplikasi pembaca PDF di HP kamu.');
     if (['image', 'pdf', 'text'].includes(k)) {
       if (it.s > 150 * 1024 * 1024) return fallback('File terlalu besar untuk dipratinjau.');
       b.innerHTML = '<div class="nopv"><span class="spin" style="width:28px;height:28px"></span><p>Memuat…</p></div>';
@@ -750,6 +770,7 @@ export function startDrive(root, { onLogout }) {
           const u = URL.createObjectURL(blob);
           b.innerHTML = k === 'image' ? `<img src="${u}" alt="${esc(it.n)}">` : `<iframe src="${u}" title="${esc(it.n)}"></iframe>`;
           if (k === 'pdf') b.querySelector('iframe').addEventListener('error', () => fallback('PDF tidak bisa ditampilkan di sini.'));
+          else b.querySelector('img').addEventListener('error', () => { if (cur === it) fallback('Format gambar ini belum bisa ditampilkan di sini.'); });
         }
       } catch (e) {
         if (cur === it && e.message !== 'CANCELLED') fallback('Gagal memuat: ' + tg.errText(e));
@@ -828,7 +849,11 @@ export function startDrive(root, { onLogout }) {
   $('#sort').onchange = (e) => { st.sort = e.target.value; savePref(); render(); };
   $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; render(); };
   $('#qx').onclick = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
-  $('#rf').onclick = load;
+  $('#rf').onclick = () => load();
+  // Kembali ke aplikasi setelah lama ditinggal: muat ulang supaya perubahan dari perangkat lain ikut tampil
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && st.lastLoad && Date.now() - st.lastLoad > 3 * 60 * 1000 && !jobs.some(active) && !sel.size) load();
+  });
   $('#lo').onclick = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', onLogout);
   $('#fab').onclick = () => sheet('Buat baru', [
     { i: 'newf', t: 'Folder baru', f: newFolder },
@@ -844,7 +869,7 @@ export function startDrive(root, { onLogout }) {
     else if (!ov.hidden) close();
     else if (sel.size) clearSel();
     else if (st.q) { st.q = ''; $('#q').value = ''; render(); }
-    else if (st.tab === 'home' && st.folder !== 'root') { st.folder = items.get(st.folder)?.p || 'root'; render(); }
+    else if (st.tab === 'home' && st.folder !== 'root') { const f = items.get(st.folder); st.folder = f ? pid(f) : 'root'; render(); }
     else if (st.tab !== 'home') { st.tab = 'home'; st.folder = 'root'; render(); }
     else handled = false;
     if (handled) history.pushState({ awk: 1 }, '');
