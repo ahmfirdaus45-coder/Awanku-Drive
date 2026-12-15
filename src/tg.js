@@ -1,6 +1,7 @@
 // Proksi di thread UI: semua kerja Telegram dikirim ke Web Worker.
 import { readSharedB64 } from './share.js';
 import { guessMime } from './mime.js';
+import { getThumb, putThumb, clearThumbs } from './thumbcache.js';
 export { guessMime };
 
 export const configured = !!(import.meta.env.VITE_TG_API_ID && import.meta.env.VITE_TG_API_HASH);
@@ -58,7 +59,12 @@ export const signIn = (phone, hash, code) => call('signIn', phone, hash, code);
 export const signInPassword = (pw) => call('signInPassword', pw);
 export async function logout() {
   try { await call('logout'); } catch {}
+  forgetLogin();
+}
+/** Lupakan login dan semua cache di perangkat ini (dipakai saat keluar atau sesi dicabut). */
+export function forgetLogin() {
   ['awk_session', 'awk_channel', 'awk_jobs', 'awk_list'].forEach(LS.del);
+  clearThumbs();
 }
 export const openStorage = () => call('openStorage', LS.get('awk_channel') || '');
 
@@ -73,6 +79,8 @@ export function errText(e) {
     PHONE_NUMBER_BANNED: 'Nomor ini diblokir Telegram.',
     API_ID_INVALID: 'API ID/hash salah. Periksa secret TG_API_ID dan TG_API_HASH.',
     CANCELLED: 'Dibatalkan',
+    AUTH_KEY_UNREGISTERED: 'Sesi login berakhir. Silakan masuk lagi.',
+    SESSION_REVOKED: 'Sesi login dicabut dari perangkat lain. Silakan masuk lagi.',
     MEDIA_CAPTION_TOO_LONG: 'Nama file terlalu panjang',
     MESSAGE_TOO_LONG: 'Nama terlalu panjang',
     CHANNEL_PRIVATE: 'Channel penyimpanan tidak bisa diakses. Coba keluar lalu masuk lagi.',
@@ -119,9 +127,16 @@ export async function* iterFile(item, signal, b64 = false) {
 const thumbs = new Map();
 export function thumbUrl(item) {
   if (!thumbs.has(item.id)) {
-    thumbs.set(item.id, call('thumb', item.id)
-      .then((buf) => (buf ? URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) : null))
-      .catch(() => null));
+    // Thumbnail disimpan di perangkat, jadi tidak diunduh ulang setiap kali aplikasi dibuka
+    const p = (async () => {
+      let buf = await getThumb(item.id);
+      if (!buf) {
+        buf = await call('thumb', item.id);
+        if (buf) putThumb(item.id, buf);
+      }
+      return buf ? URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) : null;
+    })().catch(() => { thumbs.delete(item.id); return null; });
+    thumbs.set(item.id, p);
   }
   return thumbs.get(item.id);
 }

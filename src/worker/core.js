@@ -198,7 +198,8 @@ export async function editMeta(id, patch) {
   if (patch.n != null) patch = { ...patch, n: clipName(patch.n) };
   const meta = { ...item.meta, ...patch, e: Date.now() };
   try {
-    await client.invoke(new Api.messages.EditMessage({ peer, id: item.msgId, message: caption(meta) }));
+    // Dicoba ulang saat koneksi putus sebentar, seperti upload
+    await retry(() => client.invoke(new Api.messages.EditMessage({ peer, id: item.msgId, message: caption(meta) })));
   } catch (e) {
     if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
   }
@@ -212,8 +213,18 @@ export async function editMeta(id, patch) {
 export async function createFolder(name, parent) {
   const now = Date.now();
   const meta = { id: rid(), k: 'd', n: clipName(name), p: parent, st: false, t: false, cr: now, e: now };
-  const r = await client.invoke(new Api.messages.SendMessage({ peer, message: caption(meta), randomId: generateRandomLong() }));
-  const it = { id: meta.id, k: 'folder', msgId: findMsgId(r), meta, ...pick(meta) };
+  // randomId tetap supaya percobaan ulang tidak membuat folder dobel
+  const randomId = generateRandomLong();
+  let msgId;
+  try {
+    const r = await retry(() => client.invoke(new Api.messages.SendMessage({ peer, message: caption(meta), randomId })));
+    msgId = findMsgId(r);
+  } catch (e) {
+    if (e.errorMessage !== 'RANDOM_ID_DUPLICATE') throw e;
+    msgId = await findSentFolder(meta.id);
+    if (!msgId) throw e;
+  }
+  const it = { id: meta.id, k: 'folder', msgId, meta, ...pick(meta) };
   remember(it);
   return summary(it);
 }
@@ -227,7 +238,8 @@ export async function deleteItems(ids) {
     else { it.parts.forEach((p) => msgIds.push(p.msgId)); (it.extra || []).forEach((x) => msgIds.push(x)); }
   }
   for (let i = 0; i < msgIds.length; i += 100) {
-    await client.invoke(new Api.channels.DeleteMessages({ channel: inputChannel, id: msgIds.slice(i, i + 100) }));
+    const chunk = msgIds.slice(i, i + 100);
+    await retry(() => client.invoke(new Api.channels.DeleteMessages({ channel: inputChannel, id: chunk })));
   }
   ids.forEach((id) => { store.delete(id); deletedDuringLoad?.add(id); addedDuringLoad?.delete(id); });
 }
@@ -431,6 +443,14 @@ async function findSent(id, i) {
   for await (const m of client.iterMessages(peer, { limit: 50 })) {
     const meta = parseMeta(m.message);
     if (meta?.id === id && (meta.i || 0) === i && m.media?.document) return m;
+  }
+  return null;
+}
+
+/** Cari pesan folder `id` di antara pesan terbaru channel. */
+async function findSentFolder(id) {
+  for await (const m of client.iterMessages(peer, { limit: 50 })) {
+    if (parseMeta(m.message)?.id === id) return m.id;
   }
   return null;
 }

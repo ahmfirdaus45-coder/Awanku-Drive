@@ -49,7 +49,8 @@ export function startDrive(root, { onLogout }) {
 <div class="selbar" id="sb" hidden><div class="wrap" id="sbw"></div></div>
 <div class="ov" id="ov" hidden></div>
 <div class="pv" id="pv" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
-  <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div></div>
+  <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
+  <button class="pvnav prev" id="pvp" aria-label="Sebelumnya" hidden>${ic('back')}</button><button class="pvnav next" id="pvnx" aria-label="Berikutnya" hidden>${ic('fwd')}</button></div>
 <div class="up" id="up" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
 <div class="toast" id="toast" hidden></div>`;
   const $ = (s) => root.querySelector(s);
@@ -277,6 +278,8 @@ export function startDrive(root, { onLogout }) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
+    // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
     else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && !(st.tab === 'trash' && !st.q) && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
   });
   function sheet(title, acts, extra = '') {
@@ -315,6 +318,8 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     if (it.broken) return menu(it);
+    // urutan sama seperti di layar (folder dulu di tampilan grid), untuk tombol sebelumnya/berikutnya
+    pvList = rows().filter((x) => x.k !== 'folder' && !x.broken);
     preview(it);
   }
   function menu(it) {
@@ -723,15 +728,31 @@ export function startDrive(root, { onLogout }) {
   // ---------- preview ----------
   let cur = null;
   let pvAbort = null;
-  async function preview(it) {
-    cur = it;
+  let pvList = []; // file lain di daftar yang sama, untuk berpindah ke sebelumnya/berikutnya
+  function clearPv() {
     pvAbort?.abort();
+    const b = $('#pvb');
+    b.querySelectorAll('video,audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
+    b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
+    b.innerHTML = '';
+  }
+  function pvStep(d) {
+    const i = pvList.findIndex((x) => x.id === cur?.id);
+    const nx = pvList[i + d];
+    if (i >= 0 && nx) preview(nx);
+  }
+  async function preview(it) {
+    if (cur) clearPv();
+    cur = it;
     pvAbort = new AbortController();
     const sig = pvAbort.signal;
     $('#pvn').textContent = it.n;
     const b = $('#pvb');
     const k = kind(it);
     $('#pv').hidden = false;
+    const pi = pvList.findIndex((x) => x.id === it.id);
+    $('#pvp').hidden = pi <= 0;
+    $('#pvnx').hidden = pi < 0 || pi >= pvList.length - 1;
     const fallback = (why) => {
       b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
       b.innerHTML = `<div class="nopv">${ic(k)}<p>${esc(why)}</p>${native ? '<button class="btn p" id="pvo">Buka di aplikasi lain</button>' : ''}<button class="btn${native ? '' : ' p'}" id="pvd2">Unduh ke perangkat</button></div>`;
@@ -780,14 +801,22 @@ export function startDrive(root, { onLogout }) {
     fallback('Pratinjau tidak tersedia untuk jenis file ini.');
   }
   function closePv() {
-    pvAbort?.abort();
+    clearPv();
     $('#pv').hidden = true;
-    const b = $('#pvb');
-    b.querySelectorAll('video,audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
-    b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
-    b.innerHTML = '';
     cur = null;
   }
+  $('#pvp').onclick = () => pvStep(-1);
+  $('#pvnx').onclick = () => pvStep(1);
+  // Geser kiri/kanan di layar sentuh (kecuali di atas video/audio, supaya tidak bentrok dengan seek)
+  let sw = null;
+  $('#pvb').addEventListener('touchstart', (e) => { sw = e.target.closest('video,audio') || e.touches.length > 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
+  $('#pvb').addEventListener('touchend', (e) => {
+    if (!sw) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    sw = null;
+    if (Math.abs(dx) > 60 && Math.abs(dy) < 50) pvStep(dx < 0 ? 1 : -1);
+  }, { passive: true });
   $('#pvx').onclick = closePv;
   $('#pvd').onclick = () => cur && download(cur);
   $('#pvm').onclick = () => { if (cur) { const c = cur; closePv(); menu(c); } };

@@ -10,8 +10,10 @@ Satu kode untuk **Web**, **Android (APK)**, dan **Desktop** (install dari browse
 - Video & audio bisa **streaming** (bisa loncat ke menit mana pun) lewat service worker, tanpa menunggu unduhan selesai.
 - Daftar file disimpan di perangkat, jadi Drive langsung tampil saat dibuka lalu disinkronkan di belakang.
 - **Pilih banyak**: tekan lama sebuah file/folder (HP) atau Ctrl+klik (desktop), lalu beri bintang, pindahkan, unduh, buang ke sampah, pulihkan, atau hapus permanen sekaligus.
+- **Pratinjau**: geser kiri/kanan (HP), tombol panah di layar, atau tombol ← → (desktop) untuk pindah ke file sebelumnya/berikutnya.
 - **Upload folder** (web & desktop): lewat tombol Baru → Upload folder, atau seret folder ke jendela. Susunan subfolder ikut dibuat.
 - Android: video yang formatnya tidak didukung pemutar bawaan (misalnya MKV HEVC) bisa dibuka di **aplikasi lain** seperti VLC atau MX Player.
+- Kalau sesi login dicabut (misalnya dikeluarkan lewat Telegram → Perangkat), app kembali ke layar masuk dengan pesan yang jelas. File tetap aman di channel.
 - **Jangan hapus atau edit pesan di channel itu secara manual**, karena di situlah data Drive-mu tersimpan.
 
 ## Pengaturan (sekali saja)
