@@ -152,3 +152,21 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 .upl .acts{grid-column:3;grid-row:1/span 2;display:flex;align-items:center;gap:2px}
 .upl .acts .btn{min-height:36px;padding:0 10px;font-size:13px}
 .uph span{cursor:pointer}
+
+/* pilih banyak */
+.card{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.card .chk{position:absolute;top:8px;left:8px;width:26px;height:26px;border-radius:50%;background:var(--acc);color:var(--on);display:none;place-items:center;z-index:2}
+.card .chk svg.i{width:16px;height:16px;stroke-width:2.6}
+.selmode .card .chk{display:grid;background:color-mix(in srgb,var(--card) 85%,transparent);border:2px solid var(--mut)}
+.selmode .card .chk svg{visibility:hidden}
+.card.sel{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,var(--card))}
+.selmode .card.sel .chk{background:var(--acc);border-color:var(--acc)}
+.selmode .card.sel .chk svg{visibility:visible}
+.list .card .chk{position:static;margin-left:6px;flex:none}
+.fold .chk{position:static!important}
+.selbar{position:fixed;top:0;left:0;right:0;z-index:15;background:var(--card);color:var(--ink);border-bottom:1px solid var(--line);box-shadow:0 4px 16px rgba(0,0,0,.12);padding:calc(6px + var(--st)) 8px 6px}
+.selbar[hidden]{display:none}
+.selbar .wrap{display:flex;align-items:center;gap:2px;padding:0}
+.selbar b{flex:1;font-family:"Space Grotesk",sans-serif;font-size:18px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.selbar .ib{color:var(--ink)}
+.selbar .ib.bad{color:var(--bad)}

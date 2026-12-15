@@ -7,6 +7,7 @@ core.setEmit((name, data) => post({ t: 'ev', name, data }));
 
 const errOut = (e) => ({ message: e?.message || String(e), errorMessage: e?.errorMessage, seconds: e?.seconds });
 const jobs = new Map(); // jobId -> AbortController
+const cancelledEarly = new Set(); // dibatalkan sebelum upload sempat mulai
 
 // ---- permintaan dari worker ke thread utama (baca file dari menu Bagikan Android) ----
 let reqSeq = 0;
@@ -77,6 +78,7 @@ const api = {
   async uploadFile(opts) {
     const { jobId } = opts;
     const ac = new AbortController();
+    if (cancelledEarly.delete(jobId)) throw new Error('CANCELLED');
     jobs.set(jobId, ac);
     const file = opts.file.shared ? new SharedFileReader(opts.file) : opts.file;
     let lastP = 0;
@@ -95,10 +97,14 @@ const api = {
   },
 };
 
+// Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
+const NEED_STORE = new Set(['editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+
 self.onmessage = async (e) => {
   const m = e.data;
   if (m.t === 'call') {
     try {
+      if (NEED_STORE.has(m.fn)) await core.loaded;
       let val = await api[m.fn](...(m.args || []));
       const transfer = [];
       if (val instanceof Uint8Array) { val = val.buffer.byteLength === val.byteLength ? val.buffer : val.slice().buffer; transfer.push(val); }
@@ -112,11 +118,14 @@ self.onmessage = async (e) => {
     pending.delete(m.id);
     m.ok ? p.res(m.val) : p.rej(Object.assign(new Error(m.err?.message || 'Gagal'), m.err || {}));
   } else if (m.t === 'cancel') {
-    jobs.get(m.jobId)?.abort();
+    const ac = jobs.get(m.jobId);
+    if (ac) ac.abort();
+    else cancelledEarly.add(m.jobId);
   } else if (m.t === 'range') {
     // permintaan streaming dari service worker, dijawab langsung lewat port
     const port = e.ports[0];
     try {
+      await core.loaded;
       const u = await core.readRange(m.id, m.start, m.end);
       const buf = u.buffer.byteLength === u.byteLength ? u.buffer : u.slice().buffer;
       port.postMessage({ ok: true, buf }, [buf]);
