@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(ShareInPlugin.class);
         registerPlugin(BackgroundPlugin.class);
+        registerPlugin(OpenerPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         hideStatusBar();

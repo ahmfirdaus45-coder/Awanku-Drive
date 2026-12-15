@@ -15,11 +15,19 @@ async function boot() {
     return bootMsg('API Telegram belum diatur. Isi VITE_TG_API_ID dan VITE_TG_API_HASH (secret TG_API_ID & TG_API_HASH) lalu build ulang.', true);
   }
   bootMsg('Menghubungkan ke Telegram…');
+  // Klien terus mencoba tersambung; kalau lama, beri tahu supaya tidak terlihat macet.
+  const slow = setTimeout(() => {
+    bootMsg(navigator.onLine === false
+      ? 'Tidak ada koneksi internet. Awanku Drive akan tersambung otomatis begitu internet kembali.'
+      : 'Masih mencoba terhubung ke Telegram… Pastikan internet kamu aktif.', true);
+  }, 12000);
   let authed;
   try {
     authed = await tg.connect();
   } catch (e) {
     return bootMsg('Gagal terhubung ke Telegram. Periksa koneksi internet kamu.', true);
+  } finally {
+    clearTimeout(slow);
   }
   if (!authed) return login();
   await enterDrive();

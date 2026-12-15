@@ -24,6 +24,10 @@ let client = null;
 let peer = null;
 let inputChannel = null;
 const store = new Map(); // id -> item lengkap (dengan dokumen Telegram)
+// Selesai setelah pemuatan pertama (berhasil atau gagal). Aksi pada item menunggu ini, supaya
+// daftar dari cache bisa langsung dipakai saat aplikasi dibuka.
+let markLoaded;
+export const loaded = new Promise((r) => { markLoaded = r; });
 
 const saveSession = () => emit('session', client.session.save());
 
@@ -124,6 +128,13 @@ const get = (id) => {
 };
 
 export async function loadAll() {
+  try {
+    return await loadAllInner();
+  } finally {
+    markLoaded();
+  }
+}
+async function loadAllInner() {
   const folders = new Map();
   const files = new Map();
   let n = 0;

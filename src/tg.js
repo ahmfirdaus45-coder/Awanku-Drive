@@ -58,7 +58,7 @@ export const signIn = (phone, hash, code) => call('signIn', phone, hash, code);
 export const signInPassword = (pw) => call('signInPassword', pw);
 export async function logout() {
   try { await call('logout'); } catch {}
-  ['awk_session', 'awk_channel', 'awk_jobs'].forEach(LS.del);
+  ['awk_session', 'awk_channel', 'awk_jobs', 'awk_list'].forEach(LS.del);
 }
 export const openStorage = () => call('openStorage', LS.get('awk_channel') || '');
 

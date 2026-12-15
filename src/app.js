@@ -1,6 +1,6 @@
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
-import { saveItem, blobOf } from './save.js';
+import { saveItem, blobOf, openFile, native } from './save.js';
 import { onShared, clearShared } from './share.js';
 import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day } from './ui.js';
@@ -12,6 +12,12 @@ const LS = {
 
 export function startDrive(root, { onLogout }) {
   const items = new Map();
+  // Daftar terakhir disimpan di perangkat, supaya Drive langsung tampil saat dibuka lalu disinkronkan.
+  const CKEY = 'awk_list';
+  for (const it of LS.get(CKEY) || []) if (it?.id) items.set(it.id, it);
+  let cacheT = 0;
+  const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => LS.set(CKEY, [...items.values()]), 800); };
+  const sel = new Set(); // item yang sedang dipilih
   const pref = LS.get('awk_pref') || {};
   const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', q: '', loading: true };
   const savePref = () => LS.set('awk_pref', { view: st.view, sort: st.sort });
@@ -39,6 +45,8 @@ export function startDrive(root, { onLogout }) {
 </nav>
 <button class="fab" id="fab">${ic('upload')}Baru</button>
 <input type="file" id="fi" multiple hidden>
+<input type="file" id="fd" webkitdirectory multiple hidden>
+<div class="selbar" id="sb" hidden><div class="wrap" id="sbw"></div></div>
 <div class="ov" id="ov" hidden></div>
 <div class="pv" id="pv" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
   <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div></div>
@@ -78,6 +86,7 @@ export function startDrive(root, { onLogout }) {
   async function load() {
     st.loading = true;
     render();
+    if (items.size) msg('Menyinkronkan dengan Telegram…');
     try {
       const all = await tg.loadAll((n) => msg(`Memuat… ${n} item dibaca`));
       items.clear();
@@ -108,9 +117,12 @@ export function startDrive(root, { onLogout }) {
     const sub = it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
     const star = it.st ? ic('star', 'stari') : '';
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
-    if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold" data-id="${esc(it.id)}" role="button" tabindex="0">${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
+    const on = sel.has(it.id);
+    const chk = `<span class="chk">${ic('check')}</span>`;
+    const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}`;
+    if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}" ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}" data-id="${esc(it.id)}" role="button" tabindex="0"><div class="thumb"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
       <div class="meta"><b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
   const EMPTY = {
@@ -129,13 +141,16 @@ export function startDrive(root, { onLogout }) {
     } else cr.innerHTML = `<button>${{ star: 'Berbintang', recent: 'Terbaru', trash: 'Sampah' }[st.tab]}</button>`;
     $('#vw').innerHTML = ic(st.view === 'grid' ? 'list' : 'grid');
     $('#vw').setAttribute('aria-label', st.view === 'grid' ? 'Tampilan daftar' : 'Tampilan grid');
-    $('#fab').hidden = st.loading || st.tab === 'trash' || !!st.q;
+    $('#fab').hidden = (st.loading && !items.size) || st.tab === 'trash' || !!st.q || sel.size > 0;
+    if (!st.loading) saveCache();
     let used = 0, count = 0;
     for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; count++; }
     $('#qt').textContent = `${fmt(used)} terpakai · ${count} file · kapasitas tanpa batas`;
     const out = $('#out');
     if (st.loading && !items.size) { out.innerHTML = '<div class="empty"><span class="spin" style="width:28px;height:28px"></span><h3>Memuat Drive…</h3></div>'; return; }
     const L = rows();
+    if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
+    renderSel(L);
     let top = '';
     if (st.tab === 'trash' && L.length && !st.q) top = '<div class="note"><span>Isi sampah bisa dipulihkan atau dihapus permanen.</span><button class="btn" id="empt">Kosongkan</button></div>';
     if (!L.length) {
@@ -164,11 +179,96 @@ export function startDrive(root, { onLogout }) {
     }
   }, { rootMargin: '200px' });
 
+  // ---------- pilih banyak ----------
+  function renderSel(L = rows()) {
+    $('#out').classList.toggle('selmode', sel.size > 0);
+    const bar = $('#sb');
+    bar.hidden = !sel.size;
+    if (!sel.size) { $('#sbw').innerHTML = ''; return; }
+    const list = selItems();
+    const B = (id, icon, label, bad) => `<button class="ib${bad ? ' bad' : ''}" id="${id}" aria-label="${label}" title="${label}">${ic(icon)}</button>`;
+    let acts;
+    if (st.tab === 'trash' && !st.q) acts = B('sR', 'restore', 'Pulihkan') + B('sP', 'trash', 'Hapus permanen', 1);
+    else {
+      const allStar = list.every((x) => x.st);
+      acts = B('sS', 'star', allStar ? 'Hapus bintang' : 'Beri bintang') + B('sM', 'move', 'Pindahkan')
+        + (list.some((x) => x.k === 'file' && !x.broken) ? B('sD', 'dl', 'Unduh ke perangkat') : '')
+        + B('sT', 'trash', 'Pindahkan ke sampah', 1);
+    }
+    const all = L.length > 0 && L.every((x) => sel.has(x.id));
+    $('#sbw').innerHTML = `<button class="ib" id="sX" aria-label="Batal pilih">${ic('close')}</button><b>${sel.size} dipilih</b>`
+      + (all ? '' : B('sA', 'all', 'Pilih semua')) + acts;
+    const on = (id, f) => { const b = $('#' + id); if (b) b.onclick = f; };
+    on('sX', clearSel);
+    on('sA', () => { rows().forEach((x) => sel.add(x.id)); render(); });
+    on('sS', bulkStar);
+    on('sM', bulkMove);
+    on('sD', bulkDownload);
+    on('sT', bulkTrash);
+    on('sR', bulkRestore);
+    on('sP', () => { const L2 = selItems(); confirmD(`Hapus permanen ${L2.length} item?`, 'Item yang dipilih (beserta isi foldernya) akan dihapus selamanya dari Telegram.', 'Hapus', () => { clearSel(); purge(L2); }); });
+  }
+  const selItems = () => [...sel].map((id) => items.get(id)).filter(Boolean);
+  function clearSel() { if (!sel.size) return; sel.clear(); render(); }
+  function toggleSel(it) {
+    if (sel.has(it.id)) sel.delete(it.id); else sel.add(it.id);
+    if (sel.size === 1 && navigator.vibrate) try { navigator.vibrate(15); } catch {}
+    render();
+  }
+  /** Jalankan fn untuk tiap item berurutan, tampilkan progres, kembalikan item yang berhasil. */
+  async function bulk(list, fn) {
+    const okL = [];
+    let fail = 0;
+    clearSel();
+    for (const it of list) {
+      try { await fn(it); okL.push(it); } catch (e) { console.error(e); fail++; }
+      if (list.length > 2) msg(`Memproses ${okL.length + fail} dari ${list.length}…`);
+    }
+    msg('');
+    render();
+    return { okL, fail };
+  }
+  const failNote = (fail, e = '') => (fail ? ` (${fail} gagal${e})` : '');
+  async function bulkStar() {
+    const list = selItems();
+    const v = !list.every((x) => x.st);
+    const { okL, fail } = await bulk(list.filter((x) => x.st !== v), (it) => tg.editMeta(it, { st: v }));
+    toast(`${okL.length} item ${v ? 'diberi bintang' : 'dihapus bintangnya'}${failNote(fail)}`);
+  }
+  function bulkMove() {
+    const list = selItems();
+    const exclude = new Set();
+    for (const it of list) { exclude.add(it.id); if (it.k === 'folder') desc(it.id).forEach((x) => exclude.add(x.id)); }
+    folderPicker({
+      title: `Pindahkan ${list.length} item`, exclude, initial: st.tab === 'home' ? st.folder : 'root', ok: 'Pindahkan',
+      onOk: async (dest) => {
+        const { okL, fail } = await bulk(list.filter((it) => (it.p || 'root') !== dest), (it) => tg.editMeta(it, { p: dest }));
+        toast(`${okL.length} item dipindahkan${failNote(fail)}`);
+      },
+    });
+  }
+  async function bulkTrash() {
+    const { okL, fail } = await bulk(selItems(), (it) => tg.editMeta(it, { t: true }));
+    toast(`${okL.length} item dipindahkan ke sampah${failNote(fail)}`, 'Urungkan', async () => {
+      const r = await bulk(okL, (it) => tg.editMeta(it, { t: false }));
+      toast(`${r.okL.length} item dikembalikan${failNote(r.fail)}`);
+    });
+  }
+  async function bulkRestore() {
+    const { okL, fail } = await bulk(selItems(), (it) => tg.editMeta(it, restorePatch(it)));
+    toast(`${okL.length} item dipulihkan${failNote(fail)}`);
+  }
+  async function bulkDownload() {
+    const files = selItems().filter((x) => x.k === 'file' && !x.broken);
+    clearSel();
+    for (const it of files) await download(it);
+  }
+
   // ---------- overlays ----------
   const ov = $('#ov');
   const close = () => { ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov'; };
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); } });
   function sheet(title, acts, extra = '') {
     ov.className = 'ov';
     ov.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="grab"></div><h3>${esc(title)}</h3>${extra}${acts.map((a, i) => `<button class="act${a.bad ? ' bad' : ''}" data-i="${i}">${ic(a.i)}${esc(a.t)}</button>`).join('')}</div>`;
@@ -198,6 +298,7 @@ export function startDrive(root, { onLogout }) {
   function openItem(it) {
     if (it.k === 'folder') {
       if (it.t) return menu(it);
+      sel.clear();
       Object.assign(st, { tab: 'home', folder: it.id, q: '' });
       $('#q').value = ''; $('#qx').hidden = true;
       render(); scrollTo(0, 0);
@@ -211,11 +312,14 @@ export function startDrive(root, { onLogout }) {
       const A = [];
       if (it.t) A.push({ i: 'restore', t: 'Pulihkan', f: () => restore(it) });
       if (it.broken && !it.t) A.push({ i: 'upload', t: 'Lanjutkan upload', f: () => resumeBroken(it) });
+      if (it.t) A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
       A.push({ i: 'trash', t: 'Hapus permanen', bad: 1, f: () => confirmD('Hapus permanen?', `"${it.n}"${it.k === 'folder' ? ' beserta isinya' : ''} akan dihapus selamanya dari Telegram.`, 'Hapus', () => purge([it])) });
       return sheet(it.n, A);
     }
     const A = [{ i: 'open', t: 'Buka', f: () => openItem(it) }];
     if (it.k !== 'folder') A.push({ i: 'dl', t: 'Unduh ke perangkat', f: () => download(it) });
+    if (it.k !== 'folder' && native) A.push({ i: 'ext', t: 'Buka di aplikasi lain', f: () => download(it, { open: true }) });
+    A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
       { i: 'edit', t: 'Ganti nama', f: () => ask('Ganti nama', it.n, 'Simpan', (v) => act(() => tg.editMeta(it, { n: v }))) },
       { i: 'star', t: it.st ? 'Hapus bintang' : 'Beri bintang', f: () => act(() => tg.editMeta(it, { st: !it.st })) },
@@ -243,11 +347,14 @@ export function startDrive(root, { onLogout }) {
       toast(`"${it.n}" dipindahkan ke sampah`, 'Urungkan', () => act(() => tg.editMeta(it, { t: false })));
     });
   }
-  function restore(it) {
+  function restorePatch(it) {
     const p = par(it);
     const patch = { t: false };
     if (it.p && it.p !== 'root' && (!p || !alive(p))) patch.p = 'root';
-    act(async () => { await tg.editMeta(it, patch); toast(`"${it.n}" dipulihkan`); });
+    return patch;
+  }
+  function restore(it) {
+    act(async () => { await tg.editMeta(it, restorePatch(it)); toast(`"${it.n}" dipulihkan`); });
   }
   async function purge(list) {
     const all = [];
@@ -333,7 +440,8 @@ export function startDrive(root, { onLogout }) {
         const why = j.st === 'lost' ? 'Terputus. Pilih file yang sama untuk melanjutkan.' : j.msg;
         return `<div>${head}<em class="bad">${esc(why)}</em><span class="acts"><button class="btn" data-r="${i}">${j.f ? 'Coba lagi' : 'Lanjutkan'}</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
       }
-      return `<div>${head}<em class="${j.st === 'ok' ? 'ok' : ''}">${esc(j.msg || '')}</em></div>`;
+      const openBtn = j.st === 'ok' && j.uri ? `<span class="acts"><button class="btn" data-o="${i}">Buka</button></span>` : '';
+      return `<div>${head}<em class="${j.st === 'ok' ? 'ok' : ''}">${esc(j.msg || '')}</em>${openBtn}</div>`;
     }).join('');
     $('#up').hidden = !jobs.length;
     $('#upl').hidden = upMin;
@@ -368,6 +476,8 @@ export function startDrive(root, { onLogout }) {
     const c = e.target.closest('[data-c]');
     const r = e.target.closest('[data-r]');
     const x = e.target.closest('[data-x]');
+    const o = e.target.closest('[data-o]');
+    if (o) { const j = jobs[+o.dataset.o]; if (j) openLocal(j); return; }
     if (c) {
       const j = jobs[+c.dataset.c];
       if (!j) return;
@@ -464,20 +574,100 @@ export function startDrive(root, { onLogout }) {
     for (const j of jobs) if (j.type === 'up' && j.st === 'bad' && j.f) { j.st = 'wait'; any = true; }
     if (any) { showJobs(); pumpUp(); }
   });
-  async function download(it) {
-    const j = { type: 'dl', name: it.n, size: it.s, st: 'go', p: 0, ac: new AbortController() };
+  async function download(it, { open = false } = {}) {
+    // File yang sudah diunduh di sesi ini: langsung buka tanpa unduh ulang
+    if (open) {
+      const prev = jobs.find((x) => x.type === 'dl' && x.st === 'ok' && x.uri && x.itemId === it.id);
+      if (prev) return openLocal(prev);
+    }
+    upMin = false;
+    const j = { type: 'dl', itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController() };
     jobs.push(j);
     showJobs();
     try {
-      const where = await saveItem(it, (p) => { j.p = p; showSoon(); }, j.ac.signal);
+      const r = await saveItem(it, (p) => { j.p = p; showSoon(); }, j.ac.signal);
       j.st = 'ok';
-      j.msg = `Tersimpan di ${where}`;
+      j.msg = `Tersimpan di ${r.where}`;
+      j.uri = r.uri || '';
     } catch (e) {
       j.st = 'cancel';
       j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
     }
     showJobs();
+    if (open && j.uri) openLocal(j);
   }
+  function openLocal(j) {
+    openFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka file'));
+  }
+  // ---------- upload folder (web & desktop) ----------
+  const canFolder = !native && 'webkitdirectory' in document.createElement('input');
+  $('#fd').onchange = (e) => {
+    const list = [...e.target.files].map((f) => ({ file: f, rel: f.webkitRelativePath || f.name }));
+    e.target.value = '';
+    if (list.length) uploadTree(list);
+  };
+  async function walkEntries(entries) {
+    const out = [];
+    const dirs = [];
+    const readAll = (dir) => new Promise((res) => {
+      const r = dir.createReader();
+      const acc = [];
+      const next = () => r.readEntries((b) => { if (!b.length) res(acc); else { acc.push(...b); next(); } }, () => res(acc));
+      next();
+    });
+    const walk = async (en) => {
+      const rel = en.fullPath.replace(/^\/+/, '');
+      if (en.isFile) {
+        const file = await new Promise((res) => en.file(res, () => res(null)));
+        if (file) out.push({ file, rel });
+      } else if (en.isDirectory) {
+        dirs.push(rel);
+        for (const c of await readAll(en)) await walk(c);
+      }
+    };
+    for (const en of entries) await walk(en);
+    return { files: out, dirs };
+  }
+  /** Upload berikut susunan foldernya. entries: [{ file, rel: 'A/B/file.txt' }]. */
+  async function uploadTree(entries, extraDirs = []) {
+    const dest = st.tab === 'home' && !st.q ? st.folder : 'root';
+    const files = entries.filter((x) => x.file.size > 0);
+    const skipped = entries.length - files.length;
+    const paths = new Set(extraDirs);
+    for (const x of files) {
+      const seg = x.rel.split('/');
+      seg.pop();
+      for (let i = 1; i <= seg.length; i++) paths.add(seg.slice(0, i).join('/'));
+    }
+    const sorted = [...paths].filter(Boolean).sort((a, b) => a.split('/').length - b.split('/').length);
+    const ids = new Map([['', dest]]);
+    try {
+      let n = 0;
+      for (const pth of sorted) {
+        msg(`Membuat folder ${++n} dari ${sorted.length}…`);
+        const i = pth.lastIndexOf('/');
+        const f = await tg.createFolder(pth.slice(i + 1), ids.get(i < 0 ? '' : pth.slice(0, i)) || dest);
+        items.set(f.id, f);
+        ids.set(pth, f.id);
+      }
+    } catch (e) {
+      msg('');
+      render();
+      return toast('Gagal membuat folder: ' + tg.errText(e));
+    }
+    msg('');
+    render();
+    const groups = new Map();
+    for (const x of files) {
+      const i = x.rel.lastIndexOf('/');
+      const d = ids.get(i < 0 ? '' : x.rel.slice(0, i)) || dest;
+      if (!groups.has(d)) groups.set(d, []);
+      groups.get(d).push(x.file);
+    }
+    for (const [d, fl] of groups) uploadFiles(fl, d);
+    if (skipped) toast(`${skipped} file kosong dilewati`);
+  }
+
   $('#fi').onchange = (e) => {
     const files = [...e.target.files];
     e.target.value = '';
@@ -499,7 +689,18 @@ export function startDrive(root, { onLogout }) {
   const main = $('#main');
   main.addEventListener('dragover', (e) => { e.preventDefault(); main.classList.add('drop'); });
   main.addEventListener('dragleave', () => main.classList.remove('drop'));
-  main.addEventListener('drop', (e) => { e.preventDefault(); main.classList.remove('drop'); if (e.dataTransfer?.files?.length) uploadFiles([...e.dataTransfer.files]); });
+  main.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    main.classList.remove('drop');
+    // ambil entri secara sinkron (DataTransfer kosong setelah await)
+    const ents = [...(e.dataTransfer?.items || [])].map((x) => x.webkitGetAsEntry?.()).filter(Boolean);
+    const plain = [...(e.dataTransfer?.files || [])];
+    if (ents.some((x) => x.isDirectory)) {
+      const { files, dirs } = await walkEntries(ents);
+      return uploadTree(files, dirs);
+    }
+    if (plain.length) uploadFiles(plain);
+  });
   window.addEventListener('beforeunload', (e) => { if (jobs.some(active)) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- preview ----------
@@ -515,8 +716,10 @@ export function startDrive(root, { onLogout }) {
     const k = kind(it);
     $('#pv').hidden = false;
     const fallback = (why) => {
-      b.innerHTML = `<div class="nopv">${ic(k)}<p>${esc(why)}</p><button class="btn p" id="pvd2">Unduh ke perangkat</button></div>`;
+      b.innerHTML = `<div class="nopv">${ic(k)}<p>${esc(why)}</p>${native ? '<button class="btn p" id="pvo">Buka di aplikasi lain</button>' : ''}<button class="btn${native ? '' : ' p'}" id="pvd2">Unduh ke perangkat</button></div>`;
       $('#pvd2').onclick = () => download(it);
+      const o = $('#pvo');
+      if (o) o.onclick = () => download(it, { open: true });
     };
     if (k === 'video' || k === 'audio') {
       const url = await streamUrl(it);
@@ -526,7 +729,9 @@ export function startDrive(root, { onLogout }) {
         ? `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`
         : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(url)}" controls autoplay></audio></div>`;
       b.querySelector('video,audio').addEventListener('error', () => {
-        if (cur === it) fallback('Format ini belum bisa diputar di pemutar bawaan perangkat ini. Unduh lalu putar pakai aplikasi lain (misalnya VLC atau MX Player).');
+        if (cur === it) fallback(native
+          ? 'Format ini belum bisa diputar di pemutar bawaan. Buka pakai aplikasi lain seperti VLC atau MX Player (file diunduh dulu ke perangkat).'
+          : 'Format ini belum bisa diputar di browser ini. Unduh lalu putar pakai aplikasi lain (misalnya VLC).');
       });
       return;
     }
@@ -567,17 +772,53 @@ export function startDrive(root, { onLogout }) {
   $('#pvm').onclick = () => { if (cur) { const c = cur; closePv(); menu(c); } };
 
   // ---------- events ----------
-  $('#out').addEventListener('click', (e) => {
-    const m = e.target.closest('[data-m]');
-    if (m) { e.stopPropagation(); const it = items.get(m.dataset.m); if (it) menu(it); return; }
+  // Tekan lama (HP) atau Ctrl/Cmd+klik (desktop) untuk memilih banyak item.
+  let lpT = 0;
+  let lpAt = 0;
+  let lpFired = false;
+  let lpXY = null;
+  const lpStop = () => { clearTimeout(lpT); lpT = 0; };
+  $('#out').addEventListener('pointerdown', (e) => {
     const c = e.target.closest('[data-id]');
-    if (c) { const it = items.get(c.dataset.id); if (it) openItem(it); }
+    if (!c || e.target.closest('[data-m]') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    lpXY = [e.clientX, e.clientY];
+    lpFired = false;
+    lpStop();
+    lpT = setTimeout(() => { lpT = 0; lpAt = Date.now(); lpFired = true; const it = items.get(c.dataset.id); if (it) toggleSel(it); }, 480);
   });
-  $('#out').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset?.id) { const it = items.get(e.target.dataset.id); if (it) openItem(it); } });
-  $('#crumbs').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { st.folder = b.dataset.f; render(); } });
+  $('#out').addEventListener('pointermove', (e) => { if (lpT && lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) lpStop(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => $('#out').addEventListener(t, lpStop));
+  $('#out').addEventListener('contextmenu', (e) => {
+    const c = e.target.closest('[data-id]');
+    if (!c) return;
+    e.preventDefault();
+    if (Date.now() - lpAt < 1200) return; // sudah ditangani tekan lama
+    const it = items.get(c.dataset.id);
+    if (it) (e.pointerType === 'touch' || sel.size ? toggleSel(it) : menu(it));
+  });
+  $('#out').addEventListener('click', (e) => {
+    if (lpFired) { lpFired = false; return; } // klik sesudah tekan lama
+    const m = e.target.closest('[data-m]');
+    if (m && !sel.size) { e.stopPropagation(); const it = items.get(m.dataset.m); if (it) menu(it); return; }
+    const c = e.target.closest('[data-id]');
+    if (!c) return;
+    const it = items.get(c.dataset.id);
+    if (!it) return;
+    if (sel.size || e.ctrlKey || e.metaKey) toggleSel(it);
+    else openItem(it);
+  });
+  $('#out').addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.id) {
+      e.preventDefault();
+      const it = items.get(e.target.dataset.id);
+      if (it) (sel.size || e.key === ' ' ? toggleSel(it) : openItem(it));
+    }
+  });
+  $('#crumbs').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { sel.clear(); st.folder = b.dataset.f; render(); } });
   $('#nav').addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
     if (!b) return;
+    sel.clear();
     st.tab = b.dataset.t;
     if (st.tab === 'home') st.folder = 'root';
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
@@ -593,6 +834,7 @@ export function startDrive(root, { onLogout }) {
     { i: 'newf', t: 'Folder baru', f: newFolder },
     { i: 'upload', t: 'Upload file', f: () => { $('#fi').accept = ''; $('#fi').click(); } },
     { i: 'image', t: 'Upload foto atau video', f: () => { $('#fi').accept = 'image/*,video/*'; $('#fi').click(); } },
+    ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: () => $('#fd').click() }] : []),
   ]);
   // Tombol kembali Android / browser: tutup pratinjau, lalu naik folder
   history.pushState({ awk: 1 }, '');
@@ -600,6 +842,7 @@ export function startDrive(root, { onLogout }) {
     let handled = true;
     if (!$('#pv').hidden) closePv();
     else if (!ov.hidden) close();
+    else if (sel.size) clearSel();
     else if (st.q) { st.q = ''; $('#q').value = ''; render(); }
     else if (st.tab === 'home' && st.folder !== 'root') { st.folder = items.get(st.folder)?.p || 'root'; render(); }
     else if (st.tab !== 'home') { st.tab = 'home'; st.folder = 'root'; render(); }
