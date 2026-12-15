@@ -14,7 +14,9 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -43,13 +45,21 @@ public class ShareInPlugin extends Plugin {
         FileChannel ch;
         InputStream seq;
         long seqPos;
+        File copy; // salinan sementara kalau ukuran file sumber tidak diketahui
     }
 
     private final LinkedHashMap<String, Item> items = new LinkedHashMap<>();
     private int counter = 0;
 
+    private File copyDir() {
+        return new File(getContext().getCacheDir(), "share-in");
+    }
+
     @Override
     public void load() {
+        // Buang salinan sementara dari sesi sebelumnya
+        File[] old = copyDir().listFiles();
+        if (old != null) for (File f : old) f.delete();
         Intent intent = getActivity().getIntent();
         if (take(intent)) {
             // Jangan diproses ulang kalau activity dibuat ulang (misal layar diputar)
@@ -140,17 +150,65 @@ public class ShareInPlugin extends Plugin {
         synchronized (this) {
             try {
                 if (ids == null) {
-                    for (Item it : items.values()) close(it);
+                    for (Item it : items.values()) { close(it); dropCopy(it); }
                     items.clear();
                 } else {
                     for (int i = 0; i < ids.length(); i++) {
                         Item it = items.remove(ids.getString(i));
-                        if (it != null) close(it);
+                        if (it != null) { close(it); dropCopy(it); }
                     }
                 }
             } catch (Exception ignored) {}
         }
         call.resolve();
+    }
+
+    /**
+     * Untuk file yang ukurannya tidak dilaporkan aplikasi pengirim: salin dulu ke cache,
+     * supaya ukurannya pasti dan bisa dibaca per potongan.
+     */
+    @PluginMethod
+    public void prepare(PluginCall call) {
+        String id = call.getString("id");
+        final Item it;
+        synchronized (this) {
+            it = items.get(id);
+        }
+        if (it == null) {
+            call.reject("File yang dibagikan sudah tidak tersedia");
+            return;
+        }
+        new Thread(() -> {
+            synchronized (it) {
+                if (it.size >= 0) {
+                    JSObject o = new JSObject();
+                    o.put("size", it.size);
+                    call.resolve(o);
+                    return;
+                }
+                File dir = copyDir();
+                dir.mkdirs();
+                File out = new File(dir, it.id);
+                try (InputStream in = getContext().getContentResolver().openInputStream(it.uri);
+                     FileOutputStream os = new FileOutputStream(out)) {
+                    if (in == null) throw new IOException("Tidak bisa membuka file");
+                    byte[] buf = new byte[1024 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) os.write(buf, 0, n);
+                } catch (Exception e) {
+                    out.delete();
+                    call.reject("Gagal menyiapkan file: " + e.getMessage());
+                    return;
+                }
+                close(it);
+                it.copy = out;
+                it.uri = Uri.fromFile(out);
+                it.size = out.length();
+                JSObject o = new JSObject();
+                o.put("size", it.size);
+                call.resolve(o);
+            }
+        }).start();
     }
 
     @PluginMethod
@@ -216,6 +274,12 @@ public class ShareInPlugin extends Plugin {
 
     private void open(Item it) throws IOException {
         if (it.ch != null || it.seq != null) return;
+        if (it.copy != null) {
+            FileInputStream fis = new FileInputStream(it.copy);
+            it.fis = fis;
+            it.ch = fis.getChannel();
+            return;
+        }
         ContentResolver r = getContext().getContentResolver();
         ParcelFileDescriptor p = null;
         try {
@@ -239,6 +303,13 @@ public class ShareInPlugin extends Plugin {
         it.seq = r.openInputStream(it.uri);
         if (it.seq == null) throw new IOException("Tidak bisa membuka file");
         it.seqPos = 0;
+    }
+
+    private void dropCopy(Item it) {
+        if (it.copy != null) {
+            it.copy.delete();
+            it.copy = null;
+        }
     }
 
     private void close(Item it) {

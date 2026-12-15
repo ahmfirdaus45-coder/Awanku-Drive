@@ -28,3 +28,10 @@ export async function streamUrl(item) {
   const q = new URLSearchParams({ s: String(item.s), m: item.m || 'application/octet-stream' });
   return `/__stream/${encodeURIComponent(item.id)}/${encodeURIComponent(item.n)}?${q}`;
 }
+
+/** URL unduhan utuh lewat service worker (file langsung mengalir ke folder Unduhan). null kalau tidak tersedia. */
+export async function downloadUrl(item) {
+  if (!ready || !(await ready)) return null;
+  const q = new URLSearchParams({ s: String(item.s), dl: '1' });
+  return `/__stream/${encodeURIComponent(item.id)}/${encodeURIComponent(item.n)}?${q}`;
+}

@@ -100,7 +100,17 @@ export async function openStorage(saved) {
 }
 
 // ---------- metadata ----------
-const caption = (meta) => `${meta.k === 'd' ? '📁 ' : ''}${meta.n || ''}\n\n${TAG} ${JSON.stringify(meta)}`;
+// Baris pertama hanya tampilan di Telegram; dipendekkan supaya keterangan tidak melewati batas 1024 karakter.
+const short = (n, max) => (n.length > max ? n.slice(0, max - 1) + '…' : n);
+const caption = (meta) => `${meta.k === 'd' ? '📁 ' : ''}${short(meta.n || '', 80)}\n\n${TAG} ${JSON.stringify(meta)}`;
+/** Nama maks. 200 karakter (ekstensi tetap), supaya muat di keterangan Telegram. */
+export function clipName(n) {
+  n = String(n || '').replace(/[\r\n\t]+/g, ' ').trim() || 'Tanpa nama';
+  if (n.length <= 200) return n;
+  const dot = n.lastIndexOf('.');
+  const ext = dot > 0 && n.length - dot <= 12 ? n.slice(dot) : '';
+  return n.slice(0, 200 - ext.length - 1) + '…' + ext;
+}
 function parseMeta(text) {
   const k = (text || '').lastIndexOf(TAG + ' ');
   if (k < 0) return null;
@@ -127,12 +137,18 @@ const get = (id) => {
   return it;
 };
 
-export async function loadAll() {
-  try {
-    return await loadAllInner();
-  } finally {
-    markLoaded();
+// Item yang dibuat/diunggah selama pemuatan berjalan, supaya tidak hilang saat daftar diganti.
+// Begitu juga ubahan nama/lokasi dan penghapusan selama pemuatan.
+let addedDuringLoad = null, editedDuringLoad = null, deletedDuringLoad = null;
+const remember = (it) => { store.set(it.id, it); addedDuringLoad?.set(it.id, it); };
+let loading = null;
+export function loadAll() {
+  // Dua permintaan muat ulang bersamaan cukup dijalankan sekali
+  if (!loading) {
+    addedDuringLoad = new Map(); editedDuringLoad = new Map(); deletedDuringLoad = new Set();
+    loading = loadAllInner().finally(() => { loading = null; addedDuringLoad = editedDuringLoad = deletedDuringLoad = null; markLoaded(); });
   }
+  return loading;
 }
 async function loadAllInner() {
   const folders = new Map();
@@ -148,13 +164,19 @@ async function loadAllInner() {
       const doc = m.media?.document;
       if (!doc) continue;
       let f = files.get(meta.id);
-      if (!f) files.set(meta.id, (f = { id: meta.id, k: 'file', parts: [] }));
-      f.parts.push({ i: meta.i || 0, msgId: m.id, size: Number(doc.size), doc, msg: m });
-      if ((meta.i || 0) === 0) Object.assign(f, { msgId: m.id, meta, msg: m, ...pick(meta) });
+      if (!f) files.set(meta.id, (f = { id: meta.id, k: 'file', parts: [], extra: [] }));
+      const i = meta.i || 0;
+      // Bagian kembar (pesan terkirim dua kali): pakai yang paling lama, sisanya hanya ikut dihapus.
+      // Pesan dibaca dari yang terbaru, jadi yang belakangan dibaca adalah yang lebih lama.
+      const dup = f.parts.findIndex((p) => p.i === i);
+      if (dup >= 0) { f.extra.push(f.parts[dup].msgId); f.parts.splice(dup, 1); }
+      f.parts.push({ i, msgId: m.id, size: Number(doc.size), doc, msg: m });
+      if (i === 0) Object.assign(f, { msgId: m.id, meta, msg: m, ...pick(meta) });
     }
   }
   store.clear();
   for (const [k, v] of folders) store.set(k, v);
+  for (const [k, v] of addedDuringLoad || []) if (!folders.has(k) && !files.has(k)) store.set(k, v);
   for (const f of files.values()) {
     f.parts.sort((a, b) => a.i - b.i);
     if (!f.meta) { f.meta = { id: f.id, k: 'f', n: f.parts[0]?.msg?.message?.split('\n')[0] || 'File tanpa nama', p: 'root', c: 0 }; Object.assign(f, pick(f.meta)); }
@@ -163,11 +185,17 @@ async function loadAllInner() {
     if (!f.broken) f.s = f.parts.reduce((a, p) => a + p.size, 0);
     store.set(f.id, f);
   }
+  for (const [k, meta] of editedDuringLoad || []) {
+    const it = store.get(k);
+    if (it && (it.meta?.e || 0) < (meta.e || 0)) { it.meta = meta; Object.assign(it, pick(meta)); }
+  }
+  for (const k of deletedDuringLoad || []) store.delete(k);
   return [...store.values()].map(summary);
 }
 
 export async function editMeta(id, patch) {
   const item = get(id);
+  if (patch.n != null) patch = { ...patch, n: clipName(patch.n) };
   const meta = { ...item.meta, ...patch, e: Date.now() };
   try {
     await client.invoke(new Api.messages.EditMessage({ peer, id: item.msgId, message: caption(meta) }));
@@ -176,16 +204,17 @@ export async function editMeta(id, patch) {
   }
   item.meta = meta;
   Object.assign(item, pick(meta));
+  editedDuringLoad?.set(id, meta);
   if (item.k === 'file' && !item.broken) item.s = item.parts.reduce((a, p) => a + p.size, 0);
   return summary(item);
 }
 
 export async function createFolder(name, parent) {
   const now = Date.now();
-  const meta = { id: rid(), k: 'd', n: name, p: parent, st: false, t: false, cr: now, e: now };
+  const meta = { id: rid(), k: 'd', n: clipName(name), p: parent, st: false, t: false, cr: now, e: now };
   const r = await client.invoke(new Api.messages.SendMessage({ peer, message: caption(meta), randomId: generateRandomLong() }));
   const it = { id: meta.id, k: 'folder', msgId: findMsgId(r), meta, ...pick(meta) };
-  store.set(it.id, it);
+  remember(it);
   return summary(it);
 }
 
@@ -195,12 +224,12 @@ export async function deleteItems(ids) {
     const it = store.get(id);
     if (!it) continue;
     if (it.k === 'folder') msgIds.push(it.msgId);
-    else it.parts.forEach((p) => msgIds.push(p.msgId));
+    else { it.parts.forEach((p) => msgIds.push(p.msgId)); (it.extra || []).forEach((x) => msgIds.push(x)); }
   }
   for (let i = 0; i < msgIds.length; i += 100) {
     await client.invoke(new Api.channels.DeleteMessages({ channel: inputChannel, id: msgIds.slice(i, i + 100) }));
   }
-  ids.forEach((id) => store.delete(id));
+  ids.forEach((id) => { store.delete(id); deletedDuringLoad?.add(id); addedDuringLoad?.delete(id); });
 }
 
 function findMsgId(updates) {
@@ -211,7 +240,7 @@ function findMsgId(updates) {
 }
 
 // ---------- upload ----------
-const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE)/;
+const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE|RANDOM_ID_DUPLICATE)/;
 
 /** Jalankan fungsi Telegram dengan percobaan ulang: tahan sinyal putus sampai ~20 menit. */
 async function retry(fn, signal) {
@@ -224,7 +253,9 @@ async function retry(fn, signal) {
       done();
       return r;
     } catch (e) {
-      const fatal = signal?.aborted || e.message === 'CANCELLED' || (e.errorMessage && FATAL.test(e.errorMessage)) || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= 45;
+      // Kesalahan permintaan (kode 400-an selain batas laju 420) tidak akan sembuh dengan dicoba ulang
+      const badReq = e.code >= 400 && e.code < 500 && e.code !== 420 && !e.seconds;
+      const fatal = signal?.aborted || e.message === 'CANCELLED' || badReq || (e.errorMessage && FATAL.test(e.errorMessage)) || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= 45;
       if (fatal) { done(); throw signal?.aborted ? new Error('CANCELLED') : e; }
       if (e.seconds) { await sleep(e.seconds * 1000 + 500); continue; }
       if (a >= 1 && !waiting) { waiting = true; emit('netWait', true); }
@@ -298,6 +329,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg
   const size = file.size;
   if (!(size > 0)) throw new Error(size === 0 ? 'File kosong tidak bisa diunggah' : 'Ukuran file tidak diketahui, tidak bisa diunggah');
   const count = Math.max(1, Math.ceil(size / PART_SIZE));
+  const name = clipName(file.name);
   const st = resume ? { ...resume } : { itemId: rid(), cr: Date.now(), piecesDone: 0, cur: null };
   const ex = store.get(st.itemId);
   if (ex?.k === 'file') {
@@ -318,7 +350,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg
   for (let i = st.piecesDone; i < count; i++) {
     const start = i * PART_SIZE;
     const blob = file.slice(start, Math.min(size, start + PART_SIZE));
-    const pname = count > 1 ? `${file.name}.part${String(i + 1).padStart(3, '0')}` : file.name;
+    const pname = count > 1 ? `${name}.part${String(i + 1).padStart(3, '0')}` : name;
     const totalParts = Math.max(1, Math.ceil(blob.size / UP_PART));
     if (!st.cur || st.cur.piece !== i) st.cur = { piece: i, fileId: generateRandomLong().toString(), done: '' };
     const { input, sendPart } = await uploadBlob(blob, pname, {
@@ -332,8 +364,8 @@ export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg
       signal,
     });
     const meta = i === 0
-      ? { id: st.itemId, k: 'f', i, c: count, n: file.name, p: parent, m: mime, s: size, st: false, t: false, cr: st.cr, e: Date.now() }
-      : { id: st.itemId, k: 'f', i, c: count, n: file.name };
+      ? { id: st.itemId, k: 'f', i, c: count, n: name, p: parent, m: mime, s: size, st: false, t: false, cr: st.cr, e: Date.now() }
+      : { id: st.itemId, k: 'f', i, c: count, n: name };
     const attributes = [new Api.DocumentAttributeFilename({ fileName: pname })];
     let thumbFile;
     if (i === 0 && thumb?.buf) {
@@ -346,7 +378,10 @@ export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg
         thumbFile = undefined;
       }
     }
-    let r;
+    let r, msg;
+    // randomId tetap sama di setiap percobaan ulang: Telegram mengabaikan kiriman kembar,
+    // jadi koneksi putus setelah terkirim tidak membuat bagian dobel.
+    const randomId = generateRandomLong();
     for (let a = 0; ; a++) {
       try {
         r = await retry(() => client.invoke(new Api.messages.SendMedia({
@@ -359,19 +394,26 @@ export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg
             forceFile: true,
           }),
           message: caption(meta),
-          randomId: generateRandomLong(),
+          randomId,
         })), signal);
         break;
       } catch (e) {
+        // Sudah terkirim di percobaan sebelumnya (koneksi putus sebelum jawaban sampai): pakai pesan itu
+        if (e.errorMessage === 'RANDOM_ID_DUPLICATE') {
+          msg = await findSent(st.itemId, i);
+          if (msg) break;
+          throw e;
+        }
         const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
         if (!miss || a > 50) throw e;
         await sendPart(Number(miss[1])); // bagian yang hilang di server: kirim ulang
       }
     }
-    const msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document);
+    if (!msg) msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document);
     const doc = msg?.media?.document;
-    item.parts.push({ i, msgId: msg?.id ?? findMsgId(r), size: doc ? Number(doc.size) : blob.size, doc, msg });
-    if (i === 0) Object.assign(item, { msgId: msg?.id ?? findMsgId(r), meta, msg, ...pick(meta) });
+    const msgId = msg?.id ?? findMsgId(r);
+    item.parts.push({ i, msgId, size: doc ? Number(doc.size) : blob.size, doc, msg });
+    if (i === 0) Object.assign(item, { msgId, meta, msg, ...pick(meta) });
     st.piecesDone = i + 1;
     st.cur = null;
     onState(st);
@@ -380,8 +422,17 @@ export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg
   item.broken = false;
   item.s = size;
   if (!item.meta) item.meta = { id: item.id, k: 'f', c: count };
-  store.set(item.id, item);
+  remember(item);
   return summary(item);
+}
+
+/** Cari pesan bagian `i` dari item `id` di antara pesan terbaru channel. */
+async function findSent(id, i) {
+  for await (const m of client.iterMessages(peer, { limit: 50 })) {
+    const meta = parseMeta(m.message);
+    if (meta?.id === id && (meta.i || 0) === i && m.media?.document) return m;
+  }
+  return null;
 }
 
 // ---------- download ----------

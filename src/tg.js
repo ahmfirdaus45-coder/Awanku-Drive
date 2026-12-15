@@ -73,6 +73,12 @@ export function errText(e) {
     PHONE_NUMBER_BANNED: 'Nomor ini diblokir Telegram.',
     API_ID_INVALID: 'API ID/hash salah. Periksa secret TG_API_ID dan TG_API_HASH.',
     CANCELLED: 'Dibatalkan',
+    MEDIA_CAPTION_TOO_LONG: 'Nama file terlalu panjang',
+    MESSAGE_TOO_LONG: 'Nama terlalu panjang',
+    CHANNEL_PRIVATE: 'Channel penyimpanan tidak bisa diakses. Coba keluar lalu masuk lagi.',
+    CHAT_WRITE_FORBIDDEN: 'Channel penyimpanan tidak bisa ditulisi. Coba keluar lalu masuk lagi.',
+    FILE_REFERENCE_EXPIRED: 'Tautan file kedaluwarsa, coba lagi',
+    MESSAGE_ID_INVALID: 'Item sudah tidak ada di Telegram. Muat ulang Drive.',
   };
   if (e?.seconds) return `Terlalu banyak permintaan. Tunggu ${Math.ceil(e.seconds / 60)} menit.`;
   if (/timeout|disconnect|network|websocket|connection/i.test(m)) return 'Koneksi internet terputus';
