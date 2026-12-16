@@ -10,6 +10,13 @@ function bootMsg(text, bad) {
   if (bad) document.getElementById('rt').onclick = () => location.reload();
 }
 
+// Sesi dicabut di tengah pemakaian: lupakan login lalu kembali ke layar masuk.
+tg.on('authLost', () => {
+  tg.forgetLogin();
+  try { sessionStorage.setItem('awk_authlost', '1'); } catch {}
+  location.reload();
+});
+
 async function boot() {
   if (!tg.configured) {
     return bootMsg('API Telegram belum diatur. Isi VITE_TG_API_ID dan VITE_TG_API_HASH (secret TG_API_ID & TG_API_HASH) lalu build ulang.', true);
@@ -44,6 +51,8 @@ async function enterDrive() {
 }
 
 function login() {
+  let lost = false;
+  try { lost = sessionStorage.getItem('awk_authlost') === '1'; sessionStorage.removeItem('awk_authlost'); } catch {}
   let phone = '';
   let hash = '';
   const view = (step, err = '') => {
@@ -88,7 +97,7 @@ function login() {
       }
     };
   };
-  view('phone');
+  view('phone', lost ? 'Sesi login kamu berakhir atau dicabut dari perangkat lain. Silakan masuk lagi, file kamu tetap aman.' : '');
 }
 
 boot();
