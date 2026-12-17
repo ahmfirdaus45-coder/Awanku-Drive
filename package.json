@@ -13,6 +13,7 @@
     "@capacitor/android": "^9.2.0",
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",
+    "libsodium-wrappers": "^0.7.16",
     "telegram": "2.26.22"
   },
   "devDependencies": {

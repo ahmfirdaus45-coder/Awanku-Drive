@@ -1,0 +1,151 @@
+// Fitur "Pindah dari link": login server terpisah dan catatan antrean di channel Drive.
+import { TelegramClient, Api } from 'telegram';
+import { StringSession } from 'telegram/sessions';
+import { computeCheck } from 'telegram/Password';
+import { live } from './core.js';
+import { JOB_TAG, parseJob, jobText, newJob } from '../jobs.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- login server ----------
+// Server (GitHub Actions) memakai login Telegram SENDIRI, bukan login HP ini. Dibuat dengan cara yang sama
+// seperti "Tautkan perangkat" (QR) tapi otomatis: login baru disetujui oleh login app ini. Login server
+// tampil di Telegram > Perangkat sebagai "Awanku Drive Server" dan bisa dicabut kapan saja tanpa
+// mengeluarkan app. String login server langsung dikirim ke endpoint, tidak pernah dikembalikan ke UI.
+let pend = null; // { c2, base, key, gkey }
+
+async function sendSetup(base, key, body) {
+  const r = await fetch(`${base}/api/transfer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Awk-Key': key },
+    body: JSON.stringify({ act: 'setup', ...body }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { code: j.error || 'http' });
+  return j;
+}
+
+async function finish() {
+  const { c2, base, key, gkey } = pend;
+  pend = null;
+  const session = c2.session.save();
+  try {
+    await sendSetup(base, key, { session, ...(gkey ? { gkey } : {}) });
+  } catch (e) {
+    // Gagal disimpan: cabut lagi login server supaya tidak ada login menggantung
+    await c2.invoke(new Api.auth.LogOut()).catch(() => {});
+    await c2.disconnect().catch(() => {});
+    throw e;
+  }
+  await c2.disconnect().catch(() => {});
+  return 'ok';
+}
+
+async function drop() {
+  if (!pend) return;
+  const { c2 } = pend;
+  pend = null;
+  await c2.disconnect().catch(() => {});
+}
+
+export async function linkServer({ base, key, gkey }) {
+  await drop();
+  const { client, API_ID, API_HASH } = live();
+  if (!client) throw new Error('Belum tersambung ke Telegram');
+  const c2 = new TelegramClient(new StringSession(''), API_ID, API_HASH, {
+    connectionRetries: 5,
+    useWSS: true,
+    deviceModel: 'Awanku Drive Server',
+    appVersion: '1.0',
+    systemVersion: 'GitHub Actions',
+  });
+  c2.setLogLevel('error');
+  await c2.connect();
+  pend = { c2, base, key, gkey };
+  const exp = () => c2.invoke(new Api.auth.ExportLoginToken({ apiId: API_ID, apiHash: API_HASH, exceptIds: [] }));
+  try {
+    let r = await exp();
+    if (r instanceof Api.auth.LoginToken) {
+      await client.invoke(new Api.auth.AcceptLoginToken({ token: r.token }));
+      for (let i = 0; i < 8 && r instanceof Api.auth.LoginToken; i++) {
+        await sleep(i ? 1000 : 300);
+        r = await exp();
+      }
+    }
+    if (r instanceof Api.auth.LoginTokenMigrateTo) {
+      await c2._switchDC(r.dcId);
+      r = await c2.invoke(new Api.auth.ImportLoginToken({ token: r.token }));
+    }
+    if (!(r instanceof Api.auth.LoginTokenSuccess)) throw new Error('Telegram belum menyetujui login server. Coba lagi.');
+    return await finish();
+  } catch (e) {
+    if (e?.errorMessage === 'SESSION_PASSWORD_NEEDED') return 'password';
+    await drop();
+    throw e;
+  }
+}
+
+/** Akun dengan verifikasi 2 langkah: lanjutkan login server dengan kata sandi Telegram. */
+export async function linkServerPassword(pw) {
+  if (!pend) throw new Error('Mulai lagi dari tombol Sambungkan');
+  const { c2 } = pend;
+  try {
+    const info = await c2.invoke(new Api.account.GetPassword());
+    await c2.invoke(new Api.auth.CheckPassword({ password: await computeCheck(info, pw) }));
+  } catch (e) {
+    if (e?.errorMessage === 'PASSWORD_HASH_INVALID') throw e; // boleh coba lagi
+    await drop();
+    throw e;
+  }
+  return finish();
+}
+
+export const cancelLinkServer = drop;
+
+// ---------- catatan pemindahan ----------
+function need() {
+  const { client, peer } = live();
+  if (!client || !peer) throw new Error('Drive belum terbuka');
+  return { client, peer };
+}
+
+export async function listJobs() {
+  const { client, peer } = need();
+  const out = [];
+  for await (const m of client.iterMessages(peer, { search: JOB_TAG, limit: 100 })) {
+    const j = parseJob(m.message);
+    if (j) out.push({ ...j, msgId: m.id, date: m.date });
+  }
+  return out;
+}
+
+export async function addJob(opts) {
+  const { client, peer } = need();
+  const job = newJob(opts);
+  const m = await client.sendMessage(peer, { message: jobText(job), linkPreview: false });
+  return { ...job, msgId: m.id };
+}
+
+async function readJob(msgId) {
+  const { client, peer } = need();
+  const [m] = await client.getMessages(peer, { ids: [msgId] });
+  const j = m && parseJob(m.message);
+  if (!j) throw new Error('Catatan pemindahan tidak ditemukan');
+  return j;
+}
+
+export async function editJob(msgId, patch) {
+  const { client, peer } = need();
+  const j = { ...(await readJob(msgId)), ...patch };
+  try {
+    await client.invoke(new Api.messages.EditMessage({ peer, id: msgId, message: jobText(j) }));
+  } catch (e) {
+    if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
+  }
+  return { ...j, msgId };
+}
+
+export async function deleteJobs(ids) {
+  const { client, peer } = need();
+  await client.deleteMessages(peer, ids, { revoke: true });
+}

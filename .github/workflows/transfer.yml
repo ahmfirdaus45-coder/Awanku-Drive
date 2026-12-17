@@ -1,0 +1,81 @@
+name: Pindah dari link
+
+# Dijalankan aplikasi (lewat /api/transfer di Vercel) setiap ada pemindahan baru di antrean.
+# Antrean & progres ada di catatan #awkjob di channel Telegram "Awanku Drive".
+# Run menyambung dirinya sendiri sebelum batas 6 jam, jadi folder besar tetap jalan sampai selesai.
+run-name: "Pindah dari link${{ inputs.lanjut != '' && inputs.lanjut != '0' && format(' (lanjutan {0})', inputs.lanjut) || '' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Channel Drive (id:hash, opsional)'
+        required: false
+        default: ''
+      note:
+        description: 'Id pesan catatan yang didahulukan (opsional)'
+        required: false
+        default: ''
+      lanjut:
+        description: 'Nomor sambungan run (otomatis)'
+        required: false
+        default: '0'
+      uji_links:
+        description: 'Mode uji: link yang dicoba diunduh saja (tanpa Telegram)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: write # untuk menyambung ke run berikutnya
+
+# Satu login server tidak boleh dipakai dua mesin sekaligus: satu run jalan, satu menunggu.
+concurrency:
+  group: pindah-dari-link
+  cancel-in-progress: false
+
+jobs:
+  pindah:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Pasang modul
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Pasang alat unduh
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aria2 megatools ffmpeg > /dev/null
+          python3 -m pip install --quiet --break-system-packages gdown || python3 -m pip install --quiet gdown
+          aria2c --version | head -1; megadl --version | head -1; python3 -m gdown --version
+
+      - name: Siapkan ruang kerja
+        run: |
+          # Disk sementara /mnt biasanya lebih lega dari /
+          if [ -d /mnt ] && sudo mkdir -p /mnt/awk && sudo chown "$USER" /mnt/awk; then
+            echo "AWK_WORK=/mnt/awk" >> "$GITHUB_ENV"
+          else
+            mkdir -p /tmp/awk && echo "AWK_WORK=/tmp/awk" >> "$GITHUB_ENV"
+          fi
+          df -h / /mnt 2>/dev/null || true
+
+      - name: Pindahkan
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          AWK_TG_SESSION: ${{ secrets.AWK_TG_SESSION }}
+          GDRIVE_API_KEY: ${{ secrets.GDRIVE_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          AWK_CHANNEL: ${{ inputs.channel }}
+          AWK_NOTE: ${{ inputs.note }}
+          AWK_LANJUT: ${{ inputs.lanjut }}
+          AWK_LINKS: ${{ inputs.uji_links }}
+          AWK_UJI: ${{ inputs.uji_links != '' }}
+        run: node server/transfer.js

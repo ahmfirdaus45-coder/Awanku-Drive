@@ -1,6 +1,7 @@
 // Web Worker: menjalankan klien Telegram di luar thread UI.
 import './shim.js';
 import * as core from './core.js';
+import * as remote from './remote.js';
 import { isAuthLost } from '../authstate.js';
 
 const post = (msg, transfer = []) => self.postMessage(msg, transfer);
@@ -87,6 +88,13 @@ const api = {
   copyFile: core.copyFile,
   deleteItems: core.deleteItems,
   thumb: core.thumb,
+  linkServer: remote.linkServer,
+  linkServerPassword: remote.linkServerPassword,
+  cancelLinkServer: remote.cancelLinkServer,
+  listJobs: remote.listJobs,
+  addJob: remote.addJob,
+  editJob: remote.editJob,
+  deleteJobs: remote.deleteJobs,
   async readAt(id, offset, length, b64, prefetch = 3) {
     const u = await core.readRange(id, offset, offset + length - 1, prefetch);
     return b64 ? toB64(u) : u;
@@ -114,7 +122,7 @@ const api = {
 };
 
 // Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
-const NEED_STORE = new Set(['copyFile', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+const NEED_STORE = new Set(['listJobs', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
 
 self.onmessage = async (e) => {
   const m = e.data;

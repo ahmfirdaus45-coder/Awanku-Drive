@@ -222,3 +222,6 @@ async function makeThumb(file, mime) {
   }
   return null;
 }
+
+// ---------- pindah dari link (lihat pindah.js) ----------
+export const remote = (fn, ...args) => call(fn, ...args);

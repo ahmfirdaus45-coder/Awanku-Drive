@@ -32,6 +32,8 @@ let markLoaded;
 export const loaded = new Promise((r) => { markLoaded = r; });
 
 const saveSession = () => emit('session', client.session.save());
+/** Untuk fitur pemindahan dari link (remote.js). */
+export const live = () => ({ client, peer, API_ID, API_HASH });
 
 export async function connect({ session }) {
   if (!API_ID || !API_HASH) throw new Error('API Telegram belum diatur');
