@@ -1939,10 +1939,21 @@ export function startDrive(root, { onLogout }) {
   // Pemindahan dari link yang sedang jalan di server: tampil sebagai baris progres di atas daftar file,
   // supaya kelihatan tanpa membuka layar Pindah dari link. Diperbarui tiap 8 detik selama app terbuka.
   let srvT = 0;
+  let srvAct = [];
+  let srvPaintT = 0;
   async function srvWatch() {
     clearTimeout(srvT);
     let act = [];
     try { act = (await tg.remote('listJobs')).filter((j) => j.st === 'antre' || j.st === 'jalan'); } catch {}
+    srvAct = act;
+    srvPaint();
+    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 4000); };
+    if (act.length) next();
+  }
+  // Tiap detik dari data terakhir, supaya angka bergerak di antara kabar dari server
+  function srvPaint() {
+    clearTimeout(srvPaintT);
+    const act = srvAct;
     const el = $('#srv');
     if (!el) return;
     if (!act.length) { el.innerHTML = ''; return; }
@@ -1951,12 +1962,11 @@ export function startDrive(root, { onLogout }) {
     const v = jobView(j);
     const pct = v.pct == null || j.st === 'antre' ? '' : ` · ${Math.round(v.pct * 100)}%`;
     const more = act.length > 1 ? ` · +${act.length - 1} lagi` : '';
-    const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
+    const bytes = j.bt ? `${fmt(Math.round((v.pct || 0) * j.bt))} dari ${fmt(j.bt)}` : '';
     const sub = [v.line + pct, v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta)].filter(Boolean).join(' · ');
     el.innerHTML = `<div class="note srvj">${ic('link')}<span><b>${esc(j.n)}</b>${esc(more)}<br><small>${esc(sub)}</small>${pct ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(v.pct * 100))}%"></u></i>` : ''}</span><button class="btn">Lihat</button></div>`;
     el.querySelector('button').onclick = pindah;
-    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 8000); };
-    next();
+    if (j.st === 'jalan') srvPaintT = setTimeout(() => (document.visibilityState === 'visible' ? srvPaint() : null), 1000);
   }
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {

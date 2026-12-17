@@ -128,3 +128,14 @@ test('sisa waktu dari kecepatan beberapa menit terakhir, bukan rata-rata sejak m
   assert.equal(w.eta, 0);
   assert.match(w.line, /menunggu batas unduhan/);
 });
+
+test('di antara kabar server, byte file yang diunggah bergerak sesuai kecepatan terakhir', () => {
+  const now = Date.now();
+  const j = { k: 'j', jid: 'y', st: 'jalan', upd: now - 5000, ft: 2, fd: 0, bt: 100e6, bd: 0, v: 2e6, cur: { n: 'a', ph: 'unggah', b: 10e6, s: 50e6 } };
+  const v = jobView(j, now);
+  assert.equal(v.cur.b, 20e6);
+  assert.equal(v.pct, 0.2);
+  // Tidak melewati ukuran file, dan berhenti menebak kalau server lama diam
+  assert.equal(jobView({ ...j, upd: now - 60000 }, now).cur.b, 50e6);
+  assert.equal(jobView({ ...j, upd: now - 120000 }, now).cur.b, 10e6);
+});

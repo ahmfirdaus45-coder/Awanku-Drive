@@ -39,7 +39,12 @@ export function newJob({ links, name, parent, where }) {
 
 /** Ringkasan untuk tampilan: persen (0-1 atau null), teks utama dan teks kecil. */
 export function jobView(j, now = Date.now()) {
-  const upB = j.st === 'jalan' && j.cur?.ph === 'unggah' ? Math.min(j.cur.b || 0, j.cur.s || Infinity) : 0;
+  // Di antara kabar dari server (tiap ~10 dtk, kadang lebih lama kalau Telegram minta jeda), byte file yang
+  // sedang diunggah diperkirakan dari kecepatan terakhir supaya angka & bar tetap bergerak.
+  const sinceUpd = j.upd ? Math.max(0, now - j.upd) : 0;
+  const ext = j.st === 'jalan' && j.cur?.ph === 'unggah' && j.v > 0 && sinceUpd < 90 * 1000 ? (j.v * sinceUpd) / 1000 : 0;
+  const curB = j.cur?.s ? Math.min((j.cur.b || 0) + ext, j.cur.s) : j.cur?.b || 0;
+  const upB = j.st === 'jalan' && j.cur?.ph === 'unggah' ? curB : 0;
   const pct = j.bt > 0 ? Math.min(1, ((j.bd || 0) + upB) / j.bt) : j.ft > 0 ? Math.min(1, j.fd / j.ft) : null;
   const files = j.ft ? `${j.fd + (j.sk || 0)}/${j.ft} file` : '';
   // Menunggu batas unduhan (ra = waktu dicoba lagi) bukan berarti server macet
@@ -60,7 +65,7 @@ export function jobView(j, now = Date.now()) {
   const speed = live ? j.v || j.cur?.v || 0 : 0;
   // File yang sedang diproses: berapa yang sudah lewat dari ukurannya
   const cur = j.st === 'jalan' && j.cur?.s > 0 && j.cur.ph !== 'tunggu'
-    ? { b: Math.min(j.cur.b || 0, j.cur.s), s: j.cur.s, pct: Math.min(1, (j.cur.b || 0) / j.cur.s) } : null;
+    ? { b: Math.round(curB), s: j.cur.s, pct: Math.min(1, curB / j.cur.s) } : null;
   let eta = 0;
   if (live && j.v > 0 && j.bt > 0) {
     const doneB = (j.bd || 0) + (j.cur?.ph === 'unggah' ? cur?.b || 0 : 0);
