@@ -20,6 +20,7 @@ import { backStep, exitGate } from './back.js';
 import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah } from './pindah.js';
+import { jobView, etaText } from './jobs.js';
 import { mountSettings, avatar, meName, meSub } from './settings.js';
 import { readPrefs, wifiHold } from './prefs.js';
 import { posMap, savePos } from './nplayer.js';
@@ -63,7 +64,7 @@ export function startDrive(root, { onLogout }) {
     <div class="tools"><select id="sort" aria-label="Urutkan"><option value="name">Nama</option><option value="date">Terbaru</option><option value="size">Ukuran</option></select>
     <button class="ib" id="dir"></button><button class="ib" id="vw"></button></div></div>
   <div class="chips" id="chips" role="group" aria-label="Saring menurut jenis"></div>
-  <div id="msg"></div><div id="out"></div>
+  <div id="msg"></div><div id="srv"></div><div id="out"></div>
 </main>
 <nav class="nav" id="nav" aria-label="Menu utama">
   <button data-t="home">${ic('home')}Drive Saya</button>
@@ -145,7 +146,7 @@ export function startDrive(root, { onLogout }) {
     if (st.folder !== 'root' && (!items.has(st.folder) || !alive(items.get(st.folder)))) st.folder = 'root';
     render();
     // Hanya sesudah daftar terbaru dari Telegram terbaca (bukan dari cache perangkat)
-    if (fresh) autoCleanTrash();
+    if (fresh) { autoCleanTrash(); srvWatch(); }
   }
   /**
    * Sampah 30 hari: hapus permanen yang sudah lewat 30 hari. Item yang dibuang sebelum fitur ini
@@ -1908,10 +1909,32 @@ export function startDrive(root, { onLogout }) {
   extras.push({ key: 'lock', i: 'lock', t: 'Kunci aplikasi', d: () => lockSummary(), open: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
   if (offlineSupported) extras.push({ key: 'offline', i: 'offline', t: 'File offline', d: () => (offlineList().length ? `${offlineList().length} file · ${fmt(offlineBytes())} di perangkat ini` : 'Simpan file supaya bisa dibuka tanpa internet'), open: () => offlineDlg() });
   if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
+  // Pemindahan dari link yang sedang jalan di server: tampil sebagai baris progres di atas daftar file,
+  // supaya kelihatan tanpa membuka layar Pindah dari link. Diperbarui tiap 8 detik selama app terbuka.
+  let srvT = 0;
+  async function srvWatch() {
+    clearTimeout(srvT);
+    let act = [];
+    try { act = (await tg.remote('listJobs')).filter((j) => j.st === 'antre' || j.st === 'jalan'); } catch {}
+    const el = $('#srv');
+    if (!el) return;
+    if (!act.length) { el.innerHTML = ''; return; }
+    act.sort((a, b) => (a.st === 'jalan' ? -1 : 1) - (b.st === 'jalan' ? -1 : 1) || (a.t || 0) - (b.t || 0));
+    const j = act[0];
+    const v = jobView(j);
+    const pct = v.pct == null || j.st === 'antre' ? '' : ` · ${Math.round(v.pct * 100)}%`;
+    const more = act.length > 1 ? ` · +${act.length - 1} lagi` : '';
+    const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
+    const sub = [v.line + pct, v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta)].filter(Boolean).join(' · ');
+    el.innerHTML = `<div class="note srvj">${ic('link')}<span><b>${esc(j.n)}</b>${esc(more)}<br><small>${esc(sub)}</small>${pct ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(v.pct * 100))}%"></u></i>` : ''}</span><button class="btn">Lihat</button></div>`;
+    el.querySelector('button').onclick = pindah;
+    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 8000); };
+    next();
+  }
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {
     const f = st.tab === 'home' && st.folder !== 'root' ? items.get(st.folder) : null;
-    openPindah({ ov, showOv, close, toast, folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load() });
+    openPindah({ ov, showOv, close, toast, folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load(), onClose: srvWatch });
   }
   // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.
   const clearQ = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; };

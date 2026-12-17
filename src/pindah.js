@@ -1,8 +1,9 @@
 // Layar "Pindah dari link": tempel link, server (GitHub Actions) yang mengunduh lalu mengunggah ke Drive.
 // HP cuma mengirim daftar link. Prosesnya tetap jalan walau aplikasi ditutup atau HP mati.
 import { remote, errText } from './tg.js';
+import { get as savedGet } from './session.js';
 import { splitLinks, classify } from '../server/links.js';
-import { jobView } from './jobs.js';
+import { jobView, etaText } from './jobs.js';
 import { esc, ic, fmt } from './ui.js';
 import './pindah.css';
 
@@ -47,7 +48,8 @@ async function api(method, body) {
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { code: j.error || 'http' });
   return j;
 }
-const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '' });
+// channel = channel Drive yang dibuka app ini, supaya server pasti membuka channel yang sama
+const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '', channel: savedGet('awk_channel') || '' });
 
 const ago = (t) => {
   const m = Math.round((Date.now() - t) / 60000);
@@ -83,6 +85,7 @@ export function openPindah(h) {
     mo.disconnect();
     remote('cancelLinkServer').catch(() => {});
     if (changed) h.onDone?.();
+    h.onClose?.();
   });
   mo.observe(ov, { attributes: true, childList: true });
   const body = () => ov.querySelector('#pdb');
@@ -96,7 +99,8 @@ export function openPindah(h) {
     if (srv.ready && !srv.ready.session) return `<div class="pwarn">${ic('info')}<span>Login server belum disambungkan.</span><button class="btn p" data-a="setup">Sambungkan</button></div>`;
     const r = srv.runs?.[0];
     const pending = jobs.some((j) => j.st === 'antre' || j.st === 'jalan');
-    if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja</div>`;
+    if (r?.st === 'antre') return `<div class="pok"><i class="dot on"></i>Server sedang dinyalakan di GitHub, biasanya kurang dari 1 menit</div>`;
+    if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja${r?.started ? `, mulai ${esc(ago(Date.parse(r.started)))}` : ''}</div>`;
     if (r?.st === 'gagal' && srv.fatal) return `<div class="pwarn">${ic('info')}<span>${esc(srv.fatal)}</span>${pending ? '<button class="btn" data-a="kick">Jalankan lagi</button>' : ''}</div>`;
     if (pending) return `<div class="pwarn">${ic('info')}<span>Ada antrean, tapi server belum jalan.</span><button class="btn p" data-a="kick">Jalankan</button></div>`;
     return `<div class="pok"><i class="dot"></i>Server siap</div>`;
@@ -106,7 +110,8 @@ export function openPindah(h) {
     const v = jobView(j);
     const pct = v.pct == null ? null : Math.round(v.pct * 100);
     const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
-    const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : ''].filter(Boolean).join(' · ');
+    const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta), j.st === 'jalan' && j.upd ? `diperbarui ${ago(j.upd)}` : ''].filter(Boolean).join(' · ');
+    const curL = v.cur ? `${fmt(v.cur.b)} dari ${fmt(v.cur.s)} · ${Math.round(v.cur.pct * 100)}%` : '';
     const acts = [];
     if (j.st === 'antre' || j.st === 'jalan') acts.push(`<button class="btn" data-a="stop" data-m="${j.msgId}">Batalkan</button>`);
     if (j.st === 'gagal' || j.st === 'batal' || (j.st === 'selesai' && (j.nf || j.er?.length))) acts.push(`<button class="btn" data-a="retry" data-m="${j.msgId}">Coba lagi</button>`);
@@ -115,7 +120,9 @@ export function openPindah(h) {
     return `<div class="pjob s-${esc(j.st)}">
       <div class="pjh">${ic(j.st === 'selesai' ? 'check' : 'folder')}<div><b>${esc(j.n)}</b><small>${esc(j.where ? `Ke ${j.where} · ` : '')}${esc(ago(j.t || Date.now()))}</small></div><span class="pst">${esc({ antre: 'Antre', jalan: 'Jalan', selesai: 'Selesai', gagal: 'Gagal', batal: 'Batal' }[j.st] || j.st)}</span></div>
       ${pct != null && j.st !== 'antre' ? `<div class="pbar${v.stale ? ' idle' : ''}"><u style="width:${Math.max(2, pct)}%"></u></div>` : j.st === 'jalan' ? '<div class="pbar run"><u></u></div>' : ''}
-      <p class="pl">${esc(v.line)}${pct != null && j.st === 'jalan' ? ` · ${pct}%` : ''}</p>
+      <p class="pl">${esc(v.line)}</p>
+      ${curL ? `<div class="pbar sm"><u style="width:${Math.max(2, Math.round(v.cur.pct * 100))}%"></u></div><p class="pm">File ini: ${esc(curL)}</p>` : ''}
+      ${pct != null && j.st === 'jalan' ? `<p class="pm">Total: ${pct}%</p>` : ''}
       ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
       ${errs ? `<details><summary>File yang gagal</summary><ul>${errs}</ul></details>` : ''}
       ${j.notes?.length ? `<p class="pm">${esc(j.notes.join(' '))}</p>` : ''}

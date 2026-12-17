@@ -88,7 +88,7 @@ async function makeThumb(abs, mime, dir) {
   }
 }
 
-const fmtB = (b) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(2)} GB` : `${(b / (1 << 20)).toFixed(1)} MB`);
+const fmtB = (b) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(2)} GB` : b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
 
 // ---------- satu pemindahan ----------
 class Job {
@@ -98,9 +98,9 @@ class Job {
     this.lastSave = 0;
     this.saving = null;
   }
-  /** Simpan progres ke catatan (paling sering tiap 15 detik kecuali `force`). Pembatalan dari aplikasi dihormati. */
+  /** Simpan progres ke catatan (paling sering tiap 6 detik kecuali `force`). Pembatalan dari aplikasi dihormati. */
   async save(force = false) {
-    if (!force && Date.now() - this.lastSave < 15000) return;
+    if (!force && Date.now() - this.lastSave < 6000) return;
     if (this.saving) { await this.saving.catch(() => {}); if (!force) return; }
     this.lastSave = Date.now();
     this.saving = (async () => {
@@ -114,8 +114,16 @@ class Job {
   }
 }
 
+// Detak tiap menit di log: kelihatan apakah server masih bergerak dan sedang di tahap apa
+let beatJob = null;
+setInterval(() => {
+  const c = beatJob?.cur;
+  if (c) log(`… ${c.ph === 'unduh' ? 'mengambil' : c.ph === 'unggah' ? 'mengunggah' : 'menunggu'} ${c.n || ''}${c.s ? ` ${fmtB(c.b || 0)}/${fmtB(c.s)}` : ''} · total ${beatJob.fd || 0}/${beatJob.ft || 0} file`);
+}, 60000).unref();
+
 async function processJob(drive, d) {
   const job = new Job(drive, d);
+  beatJob = d;
   const gkey = env.GDRIVE_API_KEY || '';
   d.st = 'jalan';
   d.rn = (d.rn || 0) + 1;
@@ -178,7 +186,7 @@ async function processJob(drive, d) {
           await fs.rm(dir, { recursive: true, force: true });
           return e.fetch(dir, {
             signal: hard.signal,
-            onProg: (b) => { if (d.cur?.k === k) { d.cur.b = b; d.cur.ph = 'unduh'; job.save(); } },
+            onProg: (b) => { if (d.cur?.k === k) { d.cur.b = b; d.cur.ph = 'unduh'; d.cur.v = Math.round(b / Math.max(1, (Date.now() - (d.cur.t0 ||= Date.now())) / 1000)); job.save(); } },
           });
         })();
         p.catch(() => {});
@@ -200,6 +208,7 @@ async function processJob(drive, d) {
         if (await knownDone(e)) { done++; doneB += e.size || 0; d.fd = done; d.bd = doneB; await job.save(); continue; }
 
         d.cur = { k, n: e.name || shortLink(link), ph: 'unduh', b: 0, s: e.size || 0 };
+        log(`Mengambil ${d.cur.n}${e.size ? ` (${fmtB(e.size)})` : ''}`);
         await job.save();
         let files;
         const dir = dlDir(k);
@@ -236,6 +245,7 @@ async function processJob(drive, d) {
           const mime = guessMime(name);
           d.cur = { k, n: name, ph: 'unggah', b: 0, s: size };
           const thumb = await makeThumb(f.abs, mime, dir);
+          log(`Mengunggah ${name} (${fmtB(size)})${thumb ? ' + gambar kecil' : ''}`);
           const itemId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
           d.it = itemId;
           await job.save(true);
@@ -314,13 +324,13 @@ async function main() {
 
   const tried = new Set();
   for (;;) {
-    const all = await drive.jobs();
     const want = Number(env.AWK_NOTE || 0);
+    const all = await drive.jobs(want);
     const queue = all
       .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid))
       .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
     const d = queue[0];
-    if (!d) { log('Antrean kosong'); break; }
+    if (!d) { log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`); break; }
     tried.add(d.jid);
     log(`Mulai pemindahan "${d.n}" (${(d.links || []).length} link)`);
     const r = await processJob(drive, d);

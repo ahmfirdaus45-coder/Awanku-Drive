@@ -215,3 +215,7 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 /* cari isi dokumen: potongan teks yang cocok */
 .list .meta small.snip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;line-height:1.35;margin-top:2px;color:var(--mut);font-style:italic}
 .snip svg.i{width:12px;height:12px;vertical-align:-2px;margin-right:4px;font-style:normal}
+.srvj small{color:var(--mut,inherit);opacity:.8}
+.srvj .btn{flex:none}
+.srvbar{display:block;height:4px;border-radius:4px;background:var(--line,rgba(127,127,127,.25));margin-top:6px;overflow:hidden}
+.srvbar u{display:block;height:100%;background:var(--acc,#3b82f6);border-radius:4px;transition:width .4s}

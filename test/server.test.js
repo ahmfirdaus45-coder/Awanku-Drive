@@ -151,3 +151,36 @@ test('unggah dari server: bagian 512 KB, caption & pecahan sesuai, terbaca sebag
   assert.ok(again.childFolder('root', 'Anime'));
   await fs.rm(d, { recursive: true, force: true });
 });
+
+test('server tetap menemukan catatan baru walau pencarian Telegram belum memuatnya', async () => {
+  const job = (n) => jobText({ k: 'j', jid: 'j' + n, st: 'antre', n: 'Job ' + n, links: ['https://example.com/a.bin'], t: n });
+  const msgs = [
+    { id: 9, message: 'bukan catatan' },
+    { id: 7, message: job(7) },
+    { id: 5, message: job(5) },
+  ];
+  const client = {
+    async getMessages(_p, { ids }) { return ids.map((i) => msgs.find((m) => m.id === i)); },
+    async *iterMessages(_p, opts) {
+      if (opts.search) { yield msgs[2]; return; } // pencarian cuma kenal catatan lama
+      for (const m of msgs.slice(0, opts.limit)) yield m;
+    },
+  };
+  const d = new Drive(client, { log: () => {} });
+  d.peer = {};
+  const all = await d.jobs(7);
+  assert.deepEqual(all.map((j) => j.msgId).sort(), [5, 7]);
+  assert.equal(all.find((j) => j.msgId === 7).jid, 'j7');
+});
+
+test('panggilan Telegram yang diam dibatasi waktu, dicatat, lalu disambung ulang', async () => {
+  const { retry } = await import('../server/drive.js');
+  let calls = 0, heals = 0;
+  const logs = [];
+  const v = await retry(() => { calls++; return calls < 3 ? new Promise(() => {}) : Promise.resolve('ok'); },
+    { timeout: 30, heal: async () => { heals++; }, log: (m) => logs.push(m), what: 'bagian 1/1' });
+  assert.equal(v, 'ok');
+  assert.equal(calls, 3);
+  assert.equal(heals, 1);
+  assert.ok(logs.every((l) => /bagian 1\/1.*TIMEOUT/.test(l)));
+});
