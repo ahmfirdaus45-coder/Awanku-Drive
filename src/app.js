@@ -13,6 +13,7 @@ import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
 import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
+import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 
 const LS = {
@@ -57,7 +58,7 @@ export function startDrive(root, { onLogout }) {
   <button data-t="recent">${ic('clock')}Terbaru</button>
   <button data-t="trash">${ic('trash')}Sampah</button>
 </nav>
-<button class="fab" id="fab">${ic('upload')}Baru</button>
+<button class="fab" id="fab" aria-label="Baru">${ic('upload')}<span>Baru</span></button>
 <input type="file" id="fi" multiple hidden>
 <input type="file" id="fd" webkitdirectory multiple hidden>
 <div class="selbar" id="sb" hidden><div class="wrap" id="sbw"></div></div>
@@ -65,7 +66,7 @@ export function startDrive(root, { onLogout }) {
 <div class="pv" id="pv" role="dialog" aria-modal="true" aria-labelledby="pvn" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
   <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
   <button class="pvnav prev" id="pvp" aria-label="Sebelumnya" hidden>${ic('back')}</button><button class="pvnav next" id="pvnx" aria-label="Berikutnya" hidden>${ic('fwd')}</button></div>
-<div class="up" id="up" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
+<div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
   const $ = (s) => root.querySelector(s);
   $('#sort').value = st.sort;
@@ -178,6 +179,8 @@ export function startDrive(root, { onLogout }) {
     $('#dir').setAttribute('aria-label', `Urutan: ${dirTxt}. Ketuk untuk membalik`);
     $('#dir').title = `Urutan: ${dirTxt}`;
     $('#dir').hidden = st.tab === 'recent' && !st.q;
+    // Tab Terbaru selalu urut menurut waktu: pilihan urutan tidak berlaku di sana
+    $('#sort').hidden = st.tab === 'recent' && !st.q;
     $('#vw').innerHTML = ic(st.view === 'grid' ? 'list' : 'grid');
     $('#vw').setAttribute('aria-label', st.view === 'grid' ? 'Tampilan daftar' : 'Tampilan grid');
     $('#fab').hidden = (st.loading && !items.size) || st.tab === 'trash' || !!st.q || sel.size > 0;
@@ -204,7 +207,9 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     const F = L.filter((x) => x.k === 'folder'), Fi = L.filter((x) => x.k !== 'folder');
-    out.innerHTML = top + (st.view === 'grid'
+    const block = (xs) => (st.view === 'grid' ? `<div class="grid">${xs.map(card).join('')}</div>` : `<div class="list">${xs.map(card).join('')}</div>`);
+    if (st.tab === 'recent' && !st.q) out.innerHTML = top + groupByWhen(L, (x) => x.e).map((g) => `<div class="sec">${esc(g.label)}</div>${block(g.items)}`).join('');
+    else out.innerHTML = top + (st.view === 'grid'
       ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
       : `<div class="list">${L.map(card).join('')}</div>`);
     $('#empt')?.addEventListener('click', emptyTrash);
@@ -233,6 +238,13 @@ export function startDrive(root, { onLogout }) {
     const types = st.tab === 'recent' ? GROUPS.filter((g) => g[0] !== 'folder') : GROUPS;
     c.innerHTML = types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
       + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '');
+    chipEdges();
+  }
+  // Pudarkan tepi deretan chip yang masih bisa digeser, supaya kelihatan ada pilihan lain.
+  function chipEdges() {
+    const c = $('#chips');
+    c.classList.toggle('fl', c.scrollLeft > 4);
+    c.classList.toggle('fr', c.scrollLeft + c.clientWidth < c.scrollWidth - 4);
   }
 
   // ---------- pilih banyak ----------
@@ -748,7 +760,12 @@ export function startDrive(root, { onLogout }) {
     const run = jobs.filter(active);
     const left = jobs.filter((j) => j.st === 'bad' || j.st === 'lost').length;
     const sum = overall(run);
-    $('#uph').textContent = run.length ? (netWait ? `Menunggu koneksi internet… · ${sum.pct}%` : `${runLabel(run)} · ${overallText(sum, fmt)}`) : left ? `${left} belum selesai` : 'Selesai';
+    // Judul satu baris; ringkasan angka di baris kedua hanya kalau daftar dikecilkan atau ada lebih dari satu
+    // transfer, supaya tidak dobel dengan baris file di bawahnya.
+    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : runLabel(run)) : left ? `${left} belum selesai` : 'Selesai';
+    const detail = run.length && (upMin || run.length > 1 || netWait) ? overallText(sum, fmt) : '';
+    $('#uph').innerHTML = `<b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}`;
+    $('#up').classList.toggle('min', upMin);
     $('#up').classList.toggle('run', run.length > 0);
     $('#up').style.setProperty('--pct', `${run.length ? sum.pct : 0}%`);
     $('#upl').innerHTML = jobs.map((j, i) => {
@@ -766,10 +783,12 @@ export function startDrive(root, { onLogout }) {
     }).join('');
     $('#up').hidden = !jobs.length;
     $('#upl').hidden = upMin;
-    $('#upx').innerHTML = ic(upMin ? 'more' : 'close');
-    $('#upx').setAttribute('aria-label', upMin ? 'Tampilkan daftar' : 'Tutup daftar');
-    if (upMin) $('#upx').onclick = () => { upMin = false; showJobs(); };
-    else $('#upx').onclick = closeUp;
+    $('#upt').innerHTML = ic(upMin ? 'chevu' : 'chevd');
+    $('#upt').setAttribute('aria-expanded', String(!upMin));
+    $('#upt').setAttribute('aria-label', upMin ? 'Tampilkan daftar' : 'Kecilkan daftar');
+    // X membuang yang sudah selesai. Kalau semuanya masih berjalan dan daftar sudah kecil, X tidak ada gunanya.
+    $('#upx').hidden = upMin && !jobs.some((j) => j.st === 'ok' || j.st === 'cancel');
+    $('#upx').onclick = closeUp;
     notify();
   }
   let showT = 0;
@@ -866,7 +885,15 @@ export function startDrive(root, { onLogout }) {
     upMin = jobs.length > 0;
     showJobs();
   }
-  $('#uph').onclick = () => { upMin = !upMin; showJobs(); };
+  $('#uph').onclick = $('#upt').onclick = () => { upMin = !upMin; showJobs(); };
+  // Tinggi panel transfer dipakai CSS supaya tombol Baru, toast, dan akhir daftar tidak tertutup panel.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      const h = $('#up').hidden ? 0 : $('#up').offsetHeight;
+      root.style.setProperty('--upH', `${h}px`);
+      root.classList.toggle('has-up', h > 0);
+    }).observe($('#up'));
+  }
 
   function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root') {
     upMin = false;
@@ -1314,6 +1341,8 @@ export function startDrive(root, { onLogout }) {
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
     render(); scrollTo(0, 0);
   });
+  $('#chips').addEventListener('scroll', chipEdges, { passive: true });
+  addEventListener('resize', chipEdges);
   $('#chips').addEventListener('click', (e) => {
     const b = e.target.closest('[data-ty]');
     if (!b) return;
