@@ -61,7 +61,7 @@ export function kind(it) {
   if (m.startsWith('image/')) return 'image';
   if (m.startsWith('video/') || /\.(mkv|mp4|webm|mov|avi|m4v|ts)$/.test(n)) return 'video';
   if (m.startsWith('audio/')) return 'audio';
-  if (m === 'application/pdf') return 'pdf';
+  if (m === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
   if (m.startsWith('text/') || /json|csv|markdown/.test(m) || /\.(srt|ass|txt|md|log)$/.test(n)) return 'text';
   if (/zip|rar|7z|tar|gzip/.test(m)) return 'archive';
   return 'file';
