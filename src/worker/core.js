@@ -229,6 +229,58 @@ export async function createFolder(name, parent) {
   return summary(it);
 }
 
+/**
+ * Salin file: kirim ulang dokumen yang sama (tanpa unggah ulang) dengan id dan nama baru.
+ * File asli tidak diubah. Kalau gagal di tengah, bagian salinan yang sudah terkirim dihapus lagi.
+ */
+export async function copyFile(id, name, parent) {
+  const src = get(id);
+  if (src.k !== 'file' || src.broken || !src.parts.length) throw new Error('File ini tidak bisa disalin');
+  const now = Date.now();
+  const count = src.parts.length;
+  const n = clipName(name);
+  const item = { id: rid(), k: 'file', parts: [], extra: [] };
+  try {
+    for (const part of src.parts) {
+      const i = part.i;
+      const meta = i === 0
+        ? { id: item.id, k: 'f', i, c: count, n, p: parent || 'root', m: src.m, s: src.s, st: false, t: false, cr: now, e: now }
+        : { id: item.id, k: 'f', i, c: count, n };
+      const randomId = generateRandomLong();
+      let msg;
+      for (let a = 0; ; a++) {
+        const d = part.doc;
+        try {
+          const r = await retry(() => client.invoke(new Api.messages.SendMedia({
+            peer,
+            media: new Api.InputMediaDocument({ id: new Api.InputDocument({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference }) }),
+            message: caption(meta),
+            randomId,
+          })));
+          msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document);
+          if (!msg) msg = { id: findMsgId(r), media: { document: d } };
+          break;
+        } catch (e) {
+          if (e.errorMessage === 'FILE_REFERENCE_EXPIRED' && a < 2) { await refreshPart(part); continue; }
+          if (e.errorMessage === 'RANDOM_ID_DUPLICATE') { msg = await findSent(item.id, i); if (msg) break; }
+          throw e;
+        }
+      }
+      const doc = msg.media.document;
+      item.parts.push({ i, msgId: msg.id, size: Number(doc.size), doc, msg });
+      if (i === 0) Object.assign(item, { msgId: msg.id, meta, msg, ...pick(meta) });
+    }
+  } catch (e) {
+    const ids = item.parts.map((p) => p.msgId).filter(Boolean);
+    if (ids.length) await client.invoke(new Api.channels.DeleteMessages({ channel: inputChannel, id: ids })).catch(() => {});
+    throw e;
+  }
+  item.broken = false;
+  item.s = item.parts.reduce((a, p) => a + p.size, 0);
+  remember(item);
+  return summary(item);
+}
+
 export async function deleteItems(ids) {
   const msgIds = [];
   for (const id of ids) {
