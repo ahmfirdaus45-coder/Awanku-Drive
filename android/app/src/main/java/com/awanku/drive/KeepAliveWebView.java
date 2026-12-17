@@ -13,8 +13,12 @@ import com.getcapacitor.CapacitorWebView;
  */
 public class KeepAliveWebView extends CapacitorWebView {
 
-    private int actual = View.VISIBLE;
-    private int reported = View.VISIBLE;
+    // Nilai awal sengaja bukan keadaan apa pun, supaya kabar pertama dari jendela selalu diteruskan
+    // ke WebView. Kalau ikut ditahan, Chromium tidak pernah tahu jendelanya terlihat dan tidak
+    // menggambar halaman sama sekali (layar kosong).
+    private static final int UNKNOWN = Integer.MIN_VALUE;
+    private int actual = UNKNOWN;
+    private int reported = UNKNOWN;
 
     public KeepAliveWebView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -32,6 +36,7 @@ public class KeepAliveWebView extends CapacitorWebView {
     }
 
     private void report() {
+        if (actual == UNKNOWN) return; // jendela belum memberi kabar; jangan mendahului
         int v = BackgroundPlugin.anyBusy() ? View.VISIBLE : actual;
         if (v == reported) return;
         reported = v;
