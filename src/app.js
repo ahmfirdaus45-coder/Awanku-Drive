@@ -1,5 +1,7 @@
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
+import { hasNativePlayer, playNative } from './nplayer.js';
+import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared } from './share.js';
@@ -1118,8 +1120,22 @@ export function startDrive(root, { onLogout }) {
       const o = $('#pvo');
       if (o) o.onclick = () => download(it, { open: true });
     };
+    if (k === 'video' && hasNativePlayer()) {
+      // APK: pemutar bawaan (MKV, AVI, TS, audio AC3/DTS, subtitel bawaan, file 4 GB+)
+      const play = () => playNative(it, (id) => { if (cur === it && id === it.id) closePv(); });
+      b.innerHTML = `<div class="nopv">${ic('video')}<p>${esc(it.n)}</p><button class="btn p" id="pvplay">${ic('play')} Putar</button><button class="btn" id="pvd2">Unduh ke perangkat</button></div>`;
+      $('#pvd2').onclick = () => download(it);
+      $('#pvplay').onclick = () => play().catch((e) => toast('Pemutar gagal dibuka: ' + (e?.message || e)));
+      try {
+        await play();
+        return;
+      } catch {
+        if (cur !== it) return;
+        // lanjut ke pemutar WebView di bawah
+      }
+    }
     if (k === 'video' || k === 'audio') {
-      const url = await streamUrl(it);
+      const url = await streamUrl(k === 'video' ? { ...it, m: videoMime(it) } : it);
       if (cur !== it) return;
       if (!url) return fallback('Streaming belum siap di perangkat ini. Coba buka ulang aplikasinya.');
       b.innerHTML = k === 'video'
@@ -1128,7 +1144,7 @@ export function startDrive(root, { onLogout }) {
       b.querySelector('video,audio').addEventListener('error', () => {
         if (cur === it) fallback(native
           ? 'Format ini belum bisa diputar di pemutar bawaan. Buka pakai aplikasi lain seperti VLC atau MX Player (file diunduh dulu ke perangkat).'
-          : 'Format ini belum bisa diputar di browser ini. Unduh lalu putar pakai aplikasi lain (misalnya VLC).');
+          : 'Browser ini belum bisa memutar file ini (biasanya karena codec-nya, misalnya audio AC3/DTS atau video HEVC). Coba di Chrome/Edge terbaru, buka di aplikasi Android Awanku Drive, atau unduh dulu.');
       });
       return;
     }

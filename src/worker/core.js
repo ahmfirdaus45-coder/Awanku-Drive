@@ -5,7 +5,11 @@ import { computeCheck } from 'telegram/Password';
 import { generateRandomLong } from 'telegram/Helpers';
 import bigInt from 'big-integer';
 import { Buffer } from 'buffer';
+<<<<<<< HEAD
 import { authResult, isAuthLost } from '../authstate.js';
+=======
+import { readSpan } from './span.js';
+>>>>>>> 66c8cb8 (Putar MKV dan video besar langsung di aplikasi)
 
 const API_ID = Number(import.meta.env.VITE_TG_API_ID || 0);
 const API_HASH = String(import.meta.env.VITE_TG_API_HASH || '');
@@ -574,42 +578,11 @@ function chunk(part, offset) {
   return p;
 }
 
-/** Byte [start, end] inklusif, menyeberangi batas bagian bila perlu. */
+/** Byte [start, end] inklusif, menyeberangi batas bagian bila perlu (file 4 GB+ = beberapa pesan). */
 export async function readRange(id, start, end, prefetch = 2) {
   const item = get(id);
   if (item.broken) throw new Error('Upload file ini belum selesai');
-  const out = [];
-  let pos = start;
-  let base = 0;
-  for (const part of item.parts) {
-    const pEnd = base + part.size - 1;
-    if (pos > pEnd) { base += part.size; continue; }
-    while (pos <= Math.min(end, pEnd)) {
-      const local = pos - base;
-      const aligned = local - (local % CHUNK);
-      const bytes = await chunk(part, aligned);
-      for (let k = 1; k <= prefetch; k++) {
-        const nx = aligned + k * CHUNK;
-        if (nx < part.size) chunk(part, nx).catch(() => {});
-      }
-      const from = local - aligned;
-      const to = Math.min(bytes.length, end - base - aligned + 1);
-      if (to <= from) return concat(out);
-      out.push(bytes.subarray(from, to));
-      pos = base + aligned + to;
-    }
-    if (pos > end) break;
-    base += part.size;
-  }
-  return concat(out);
-}
-function concat(list) {
-  if (list.length === 1) return list[0].slice();
-  const n = list.reduce((a, b) => a + b.length, 0);
-  const u = new Uint8Array(n);
-  let o = 0;
-  for (const b of list) { u.set(b, o); o += b.length; }
-  return u;
+  return readSpan(item.parts, start, end, (pi, off) => chunk(item.parts[pi], off), { prefetch, chunk: CHUNK });
 }
 
 export async function thumb(id) {

@@ -1,0 +1,43 @@
+// Pemutar video bawaan APK (ExoPlayer). Datanya diambil dari Telegram lewat worker, per jendela
+// 1 MB sesuai permintaan pemutar, jadi MKV / file 4 GB+ bisa diputar & di-seek tanpa diunduh utuh.
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { readAt, errText } from './tg.js';
+import { resumeAt, rememberPos } from './resume.js';
+
+const NP = Capacitor.isNativePlatform() ? registerPlugin('NativePlayer') : null;
+export const hasNativePlayer = () => !!NP;
+
+let wired = null;
+let onClosed = null;
+const LS_KEY = 'awk_pos';
+const load = () => { try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch { return {}; } };
+const save = (m) => { try { localStorage.setItem(LS_KEY, JSON.stringify(m)); } catch {} };
+
+function wire() {
+  if (!wired) {
+    wired = Promise.all([
+      NP.addListener('read', async ({ rid, id, start, len }) => {
+        try {
+          // 6 potongan 512 KB sesudahnya ikut diambil supaya video besar tidak tersendat
+          const data = await readAt(id, start, len, true, 6);
+          await NP.feed({ rid, data });
+        } catch (e) {
+          NP.feed({ rid, err: errText(e) }).catch(() => {});
+        }
+      }),
+      NP.addListener('closed', ({ id, pos, dur }) => {
+        save(rememberPos(load(), id, pos, dur));
+        const f = onClosed;
+        if (f) f(id);
+      }),
+    ]).catch((e) => { wired = null; throw e; });
+  }
+  return wired;
+}
+
+/** Putar video di pemutar bawaan. closed(id) dipanggil saat pemutar ditutup. */
+export async function playNative(it, closed) {
+  await wire();
+  onClosed = closed;
+  await NP.open({ id: it.id, name: it.n, size: it.s, startMs: resumeAt(load(), it.id) });
+}
