@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { group, kind, fmt } from '../src/ui.js';
+import { group, kind, fmt, typesFor, typeFor } from '../src/ui.js';
 
 test('kelompok jenis file', () => {
   assert.equal(group({ k: 'folder', n: 'A' }), 'folder');
@@ -19,4 +19,13 @@ test('format ukuran', () => {
   assert.equal(fmt(1536), '1.5 KB');
   assert.equal(fmt(5 * 1024 ** 3), '5.0 GB');
   assert.equal(kind({ k: 'file', n: 'x.srt' }), 'text');
+});
+
+test('saringan jenis ikut pindah tab hanya kalau chipnya ada', () => {
+  assert.ok(!typesFor('recent').some((g) => g[0] === 'folder'));
+  assert.ok(typesFor('home').some((g) => g[0] === 'folder'));
+  assert.equal(typeFor('folder', 'recent'), '');
+  assert.equal(typeFor('folder', 'home'), 'folder');
+  assert.equal(typeFor('image', 'recent'), 'image');
+  assert.equal(typeFor('', 'star'), '');
 });

@@ -11,7 +11,7 @@ import { openLockSettings, skipLockOnce, lockSummary } from './lock.js';
 import { openShare, openShareSettings, shareSummary } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
-import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
+import { esc, ic, kind, fmt, day, group, GROUPS, typesFor, typeFor } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
@@ -360,7 +360,7 @@ export function startDrive(root, { onLogout }) {
     const any = items.size > 0;
     c.hidden = !any;
     if (!any) return;
-    const types = st.tab === 'recent' ? GROUPS.filter((g) => g[0] !== 'folder') : GROUPS;
+    const types = typesFor(st.tab);
     c.innerHTML = types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
       + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '');
     chipEdges();
@@ -1826,6 +1826,7 @@ export function startDrive(root, { onLogout }) {
     scrollMem.clear();
     st.tab = b.dataset.t;
     if (st.tab === 'home') st.folder = 'root';
+    st.type = typeFor(st.type, st.tab);
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
     render(); scrollTo(0, 0);
   });

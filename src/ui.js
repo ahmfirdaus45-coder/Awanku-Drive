@@ -83,6 +83,10 @@ export function group(it) {
   return k;
 }
 export const GROUPS = [['folder', 'Folder'], ['image', 'Gambar'], ['video', 'Video'], ['audio', 'Audio'], ['doc', 'Dokumen'], ['archive', 'Arsip'], ['other', 'Lainnya']];
+/** Chip jenis yang tampil di tab ini (Terbaru hanya berisi file, jadi tanpa "Folder"). */
+export const typesFor = (tab) => (tab === 'recent' ? GROUPS.filter((g) => g[0] !== 'folder') : GROUPS);
+/** Saringan jenis yang masih berlaku setelah pindah tab; kalau chipnya tidak ada di tab itu, saringan dilepas. */
+export const typeFor = (type, tab) => (type && typesFor(tab).some((g) => g[0] === type) ? type : '');
 
 export function fmt(b) {
   if (b == null) return '';
