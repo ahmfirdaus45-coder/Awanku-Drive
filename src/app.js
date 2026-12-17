@@ -71,7 +71,7 @@ export function startDrive(root, { onLogout }) {
 <div class="setp" id="set" role="dialog" aria-modal="true" aria-labelledby="sett" hidden></div>
 <div class="ov" id="ov" hidden></div>
 <div class="pv" id="pv" role="dialog" aria-modal="true" aria-labelledby="pvn" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
-  <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
+  <button id="pvs" aria-label="Beri bintang" aria-pressed="false">${ic('star')}</button><button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
   <button class="pvnav prev" id="pvp" aria-label="Sebelumnya" hidden>${ic('back')}</button><button class="pvnav next" id="pvnx" aria-label="Berikutnya" hidden>${ic('fwd')}</button></div>
 <div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
@@ -186,8 +186,10 @@ export function startDrive(root, { onLogout }) {
   }
   function card(it) {
     const k = kind(it);
-    const sub = it.t && st.tab === 'trash' && !st.q ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
+    let sub = it.t && st.tab === 'trash' && !st.q ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
       : it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
+    // Berbintang: tunjukkan foldernya, karena isinya datang dari mana saja
+    if (st.tab === 'star' && !st.q) sub += ` · ${where(it)}`;
     const star = it.st ? ic('star', 'stari') : '';
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
     const on = sel.has(it.id);
@@ -196,8 +198,10 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}" ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
-      <div class="meta"><b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
+      <div class="meta">${st.view === 'grid' ? star : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
+  /** Nama folder tempat item berada, untuk tab Berbintang. */
+  const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
   const EMPTY = {
     home: ['Folder ini masih kosong', 'Ketuk tombol Baru untuk mengunggah file atau membuat folder.'],
     star: ['Belum ada yang berbintang', 'Beri bintang pada file penting supaya gampang dicari.'],
@@ -1324,6 +1328,7 @@ export function startDrive(root, { onLogout }) {
     pvAbort = new AbortController();
     const sig = pvAbort.signal;
     $('#pvn').textContent = it.n;
+    pvStar();
     const b = $('#pvb');
     const k = kind(it);
     if ($('#pv').hidden) pvRet = document.activeElement;
@@ -1416,6 +1421,29 @@ export function startDrive(root, { onLogout }) {
   }, { passive: true });
   $('#pvx').onclick = closePv;
   $('#pvd').onclick = () => cur && download(cur);
+  // Bintang langsung dari pratinjau
+  function pvStar() {
+    const b = $('#pvs');
+    const on = !!cur?.st;
+    b.setAttribute('aria-pressed', on);
+    b.setAttribute('aria-label', on ? 'Hapus bintang' : 'Beri bintang');
+    b.title = on ? 'Hapus bintang' : 'Beri bintang';
+    b.classList.toggle('on', on);
+  }
+  $('#pvs').onclick = async () => {
+    const it = cur;
+    if (!it) return;
+    const v = !it.st;
+    it.st = v; pvStar(); // langsung terlihat, dibatalkan kalau gagal
+    try {
+      await tg.editMeta(it, { st: v });
+      treeC = null; render();
+      toast(v ? 'Diberi bintang' : 'Bintang dihapus');
+    } catch (e) {
+      it.st = !v; if (cur === it) pvStar();
+      toast('Gagal menyimpan bintang: ' + tg.errText(e));
+    }
+  };
   $('#pvm').onclick = () => { if (cur) { const c = cur; closePv(); menu(c); } };
 
   // ---------- events ----------

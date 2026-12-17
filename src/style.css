@@ -67,7 +67,8 @@ main{padding-bottom:calc(100px + var(--sb))}
 .fold{flex-direction:row;align-items:center;padding:0 4px 0 12px;gap:10px;min-height:56px}
 .fold b{flex:1;font-weight:500;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fold>svg.i{color:var(--acc)}
-.stari{color:var(--star);width:16px!important;height:16px!important;fill:var(--star)!important;stroke:var(--star)!important}
+.stari{color:var(--star);width:16px!important;height:16px!important;fill:var(--star)!important;stroke:var(--star)!important;flex:none}
+#pvs.on svg{fill:var(--star);stroke:var(--star)}
 .list{display:flex;flex-direction:column;margin-top:6px}
 .list .card{flex-direction:row;align-items:center;border-radius:0;border:0;border-bottom:1px solid var(--line);padding:0 0 0 4px;min-height:64px}
 .list .thumb{width:44px;height:44px;aspect-ratio:auto;border-radius:10px;flex:none}
