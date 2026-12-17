@@ -17,21 +17,33 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE|RANDOM_ID_DUPLICATE|MESSAGE_ID_INVALID|MESSAGE_NOT_MODIFIED)/;
 
 /** Jalankan fungsi Telegram dengan percobaan ulang. FLOOD_WAIT ditunggu sesuai permintaan Telegram. */
-export async function retry(fn, { signal, tries = 40, log = () => {} } = {}) {
+/**
+ * Ulangi panggilan Telegram yang gagal sementara. Tiap percobaan dibatasi `timeout` ms: sambungan yang
+ * diam (tidak ada jawaban sama sekali) dianggap gagal, dicatat, dan `heal` (sambung ulang) dipanggil.
+ */
+export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 0, heal = null, what = '' } = {}) {
   for (let a = 0; ; a++) {
     if (signal?.aborted) throw new Error('CANCELLED');
+    let timer;
     try {
-      return await fn();
+      const p = fn();
+      if (!timeout) return await p;
+      p.catch(() => {});
+      return await Promise.race([p, new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error('TIMEOUT'), { errorMessage: 'TIMEOUT', timeout: true })), timeout); })]);
     } catch (e) {
       if (signal?.aborted) throw new Error('CANCELLED');
       if (e.seconds) { // FLOOD_WAIT_X / SLOWMODE_WAIT_X
-        log(`Telegram minta jeda ${e.seconds} detik`);
+        log(`Telegram minta jeda ${e.seconds} detik${what ? ` (${what})` : ''}`);
         await sleep(e.seconds * 1000 + 1000);
         continue;
       }
       const badReq = e.code >= 400 && e.code < 500 && e.code !== 420;
       if (badReq || FATAL.test(e.errorMessage || '') || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= tries) throw e;
+      log(`Coba lagi${what ? ` ${what}` : ''} (${a + 1}): ${e.errorMessage || e.message}`);
+      if (e.timeout && heal && a % 2 === 1) await heal().catch((h) => log('Sambung ulang gagal:', h.message));
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
@@ -44,6 +56,23 @@ export class Drive {
     this.input = null;
     this.folders = new Map(); // id -> { id, n, p, t }
     this.files = new Map(); // id -> { id, n, p, s, t, c, parts: [{i, msgId, size}] }
+    this.healing = null;
+  }
+
+  /** Sambung ulang ke Telegram (sekali untuk semua pemanggil yang menunggu). */
+  heal() {
+    this.healing ||= (async () => {
+      this.log('Sambungan Telegram macet, menyambung ulang…');
+      await this.client.disconnect().catch(() => {});
+      await this.client.connect();
+      this.log('Tersambung lagi');
+    })().finally(() => { this.healing = null; });
+    return this.healing;
+  }
+
+  /** Opsi retry untuk panggilan Telegram: dibatasi waktu, dicatat ke log, sambung ulang kalau macet. */
+  rt(what, timeout = 60000, extra = {}) {
+    return { log: this.log, heal: () => this.heal(), timeout, what, ...extra };
   }
 
   usePeer(id, hash) {
@@ -117,7 +146,7 @@ export class Drive {
   async createFolder(name, parent) {
     const meta = folderMeta({ id: rid(), name, parent, cr: Date.now() });
     const randomId = generateRandomLong();
-    const r = await retry(() => this.client.invoke(new Api.messages.SendMessage({ peer: this.peer, message: caption(meta), randomId })));
+    const r = await retry(() => this.client.invoke(new Api.messages.SendMessage({ peer: this.peer, message: caption(meta), randomId })), this.rt('buat folder'));
     const msgId = findMsgId(r);
     const f = { id: meta.id, n: meta.n, p: parent, t: false, msgId };
     this.folders.set(f.id, f);
@@ -194,7 +223,7 @@ export class Drive {
               }),
               message: caption(meta),
               randomId,
-            })), { signal: opts.signal });
+            })), { signal: opts.signal, ...this.rt(`kirim ${name}`, 120000) });
             msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document) || { id: findMsgId(r) };
             break;
           } catch (e) {
@@ -227,7 +256,7 @@ export class Drive {
       if (bytesRead !== buf.length) throw new Error('File sumber terbaca tidak lengkap');
       await retry(() => this.client.invoke(big
         ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes: buf })
-        : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes: buf })), { signal });
+        : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes: buf })), { signal, ...this.rt(`bagian ${i + 1}/${total} ${name}`, 60000) });
     };
     let next = 0, sent = 0, lastT = 0;
     const work = async () => {
@@ -270,7 +299,7 @@ export class Drive {
       if (j && !out.has(m.id)) out.set(m.id, { ...j, msgId: m.id });
     };
     if (want) {
-      try { const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [want] })); add(m); } catch {}
+      try { const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [want] }), this.rt('baca catatan')); add(m); } catch {}
     }
     for await (const m of this.client.iterMessages(this.peer, { limit: 300 })) add(m);
     try {
@@ -280,7 +309,7 @@ export class Drive {
   }
 
   async job(msgId) {
-    const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }));
+    const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }), this.rt('baca catatan'));
     const j = m && parseJob(m.message);
     return j ? { ...j, msgId } : null;
   }
@@ -289,7 +318,7 @@ export class Drive {
     const { msgId, ...data } = job;
     const text = jobText(data);
     try {
-      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6 });
+      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6, ...this.rt('simpan progres') });
     } catch (e) {
       if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
     }

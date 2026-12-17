@@ -172,3 +172,15 @@ test('server tetap menemukan catatan baru walau pencarian Telegram belum memuatn
   assert.deepEqual(all.map((j) => j.msgId).sort(), [5, 7]);
   assert.equal(all.find((j) => j.msgId === 7).jid, 'j7');
 });
+
+test('panggilan Telegram yang diam dibatasi waktu, dicatat, lalu disambung ulang', async () => {
+  const { retry } = await import('../server/drive.js');
+  let calls = 0, heals = 0;
+  const logs = [];
+  const v = await retry(() => { calls++; return calls < 3 ? new Promise(() => {}) : Promise.resolve('ok'); },
+    { timeout: 30, heal: async () => { heals++; }, log: (m) => logs.push(m), what: 'bagian 1/1' });
+  assert.equal(v, 'ok');
+  assert.equal(calls, 3);
+  assert.equal(heals, 1);
+  assert.ok(logs.every((l) => /bagian 1\/1.*TIMEOUT/.test(l)));
+});

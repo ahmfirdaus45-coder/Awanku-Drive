@@ -52,5 +52,26 @@ export function jobView(j, now = Date.now()) {
   } else if (j.st === 'selesai') line = (j.nf || j.er?.length) ? `Selesai, ${j.nf || j.er.length} gagal` : 'Selesai';
   else if (j.st === 'gagal') line = j.er?.[0]?.e || 'Gagal';
   else if (j.st === 'batal') line = 'Dibatalkan';
-  return { pct, files, line, stale, speed: j.st === 'jalan' && !stale ? j.cur?.v || 0 : 0 };
+  const speed = j.st === 'jalan' && !stale ? j.cur?.v || 0 : 0;
+  // File yang sedang diproses: berapa yang sudah lewat dari ukurannya
+  const cur = j.st === 'jalan' && j.cur?.s > 0 && j.cur.ph !== 'tunggu'
+    ? { b: Math.min(j.cur.b || 0, j.cur.s), s: j.cur.s, pct: Math.min(1, (j.cur.b || 0) / j.cur.s) } : null;
+  // Perkiraan sisa waktu dari kecepatan rata-rata sejak mulai (bukan kecepatan sesaat, supaya tidak lompat-lompat)
+  let eta = 0;
+  if (j.st === 'jalan' && j.bt > 0 && j.bd > 0 && j.t0 && now > j.t0) {
+    const avg = j.bd / ((now - j.t0) / 1000);
+    if (avg > 0) eta = Math.round((j.bt - j.bd) / avg);
+  }
+  return { pct, files, line, stale, speed, cur, eta };
+}
+
+/** Sisa waktu yang mudah dibaca: "sekitar 3 jam 20 menit". */
+export function etaText(sec) {
+  if (!(sec > 0)) return '';
+  if (sec < 60) return 'kurang dari 1 menit lagi';
+  const m = Math.round(sec / 60);
+  if (m < 60) return `sekitar ${m} menit lagi`;
+  const h = Math.floor(m / 60), r = m % 60;
+  if (h < 48) return `sekitar ${h} jam${r ? ` ${r} menit` : ''} lagi`;
+  return `sekitar ${Math.round(h / 24)} hari lagi`;
 }

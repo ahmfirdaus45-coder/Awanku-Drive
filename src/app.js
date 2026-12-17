@@ -20,7 +20,7 @@ import { backStep, exitGate } from './back.js';
 import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah } from './pindah.js';
-import { jobView } from './jobs.js';
+import { jobView, etaText } from './jobs.js';
 import { mountSettings, avatar, meName, meSub } from './settings.js';
 import { readPrefs, wifiHold } from './prefs.js';
 import { posMap, savePos } from './nplayer.js';
@@ -1910,7 +1910,7 @@ export function startDrive(root, { onLogout }) {
   if (offlineSupported) extras.push({ key: 'offline', i: 'offline', t: 'File offline', d: () => (offlineList().length ? `${offlineList().length} file · ${fmt(offlineBytes())} di perangkat ini` : 'Simpan file supaya bisa dibuka tanpa internet'), open: () => offlineDlg() });
   if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
   // Pemindahan dari link yang sedang jalan di server: tampil sebagai baris progres di atas daftar file,
-  // supaya kelihatan tanpa membuka layar Pindah dari link. Diperbarui tiap 15 detik selama app terbuka.
+  // supaya kelihatan tanpa membuka layar Pindah dari link. Diperbarui tiap 8 detik selama app terbuka.
   let srvT = 0;
   async function srvWatch() {
     clearTimeout(srvT);
@@ -1924,10 +1924,11 @@ export function startDrive(root, { onLogout }) {
     const v = jobView(j);
     const pct = v.pct == null || j.st === 'antre' ? '' : ` · ${Math.round(v.pct * 100)}%`;
     const more = act.length > 1 ? ` · +${act.length - 1} lagi` : '';
-    const sub = [v.line + pct, v.files, v.speed ? `${fmt(v.speed)}/dtk` : ''].filter(Boolean).join(' · ');
+    const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
+    const sub = [v.line + pct, v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta)].filter(Boolean).join(' · ');
     el.innerHTML = `<div class="note srvj">${ic('link')}<span><b>${esc(j.n)}</b>${esc(more)}<br><small>${esc(sub)}</small>${pct ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(v.pct * 100))}%"></u></i>` : ''}</span><button class="btn">Lihat</button></div>`;
     el.querySelector('button').onclick = pindah;
-    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 15000); };
+    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 8000); };
     next();
   }
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
