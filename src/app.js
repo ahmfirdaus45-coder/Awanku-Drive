@@ -26,6 +26,7 @@ import { resumeAt } from './resume.js';
 import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches } from './versions.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 import { docType, renderPdf, renderDocx } from './docview.js';
+import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold } from './docindex.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -164,6 +165,7 @@ export function startDrive(root, { onLogout }) {
         const all = withDesc(expired);
         await tg.deleteItems(all);
         all.forEach((it) => items.delete(it.id));
+        dropIndex(all.map((it) => it.id));
         treeC = null;
         render();
         toast(`${expired.length} item yang sudah 30 hari di sampah dihapus otomatis`);
@@ -175,12 +177,70 @@ export function startDrive(root, { onLogout }) {
     }
   }
 
+  // ---------- cari isi dokumen ----------
+  let reading = null; // { done, total, stop }
+  loadIndex().then(() => { if (st.q) render(); });
+  const unread = () => [...items.values()].filter((it) => alive(it) && !it.vh && canIndex(it) && !indexed(it));
+  function readNote() {
+    if (reading) return `<div class="note"><span>Membaca isi dokumen ${reading.done}/${reading.total}… Hasil pencarian bertambah sambil jalan.</span><button class="btn" id="rdx">Berhenti</button></div>`;
+    const n = unread().length;
+    if (!n) return '';
+    return `<div class="note"><span>Pencarian juga melihat isi PDF, Word (.docx), dan file teks. ${n} dokumen belum dibaca isinya, jadi baru dicari dari namanya.</span><button class="btn" id="rdx">Baca isi</button></div>`;
+  }
+  /** Unduh dan baca isi dokumen yang belum terbaca (satu per satu), lalu segarkan hasil pencarian. */
+  async function readDocs() {
+    const L = unread().sort((a, b) => (a.s || 0) - (b.s || 0));
+    if (!L.length) return;
+    reading = { done: 0, total: L.length, stop: false };
+    if (st.q) render();
+    let fail = 0;
+    for (const it of L) {
+      if (reading.stop) break;
+      try {
+        const blob = await blobOf(it);
+        if (!(await indexBlob(it, blob))) fail++;
+      } catch (e) {
+        console.warn('baca isi', it.n, e);
+        fail++;
+      }
+      reading.done++;
+      if (st.q) render();
+    }
+    const done = reading.done, stopped = reading.stop;
+    reading = null;
+    if (st.q) render();
+    toast(stopped ? `Berhenti. ${done} dokumen sudah dibaca isinya.` : fail ? `${done - fail} dokumen dibaca isinya, ${fail} tidak bisa dibaca (misalnya PDF hasil scan atau dikunci).` : `Isi ${done} dokumen sudah dibaca. Sekarang bisa dicari dari isinya.`);
+  }
+  /** Sesudah upload: baca isi dokumen dari file di perangkat (tanpa unduh ulang). */
+  async function indexUpload(it, f) {
+    if (!f || !canIndex(it)) return;
+    try {
+      const blob = f instanceof Blob ? f : new Blob([await f.arrayBuffer()], { type: it.m || '' });
+      indexBlob(it, blob);
+    } catch (e) {
+      console.warn('baca isi upload', it.n, e);
+    }
+  }
+
   // ---------- render ----------
+  let qHits = new Map();
   function rows() {
     const q = st.q.trim().toLowerCase();
     // Versi lama file tidak tampil di daftar mana pun (dibuka lewat menu Versi lama)
     let L = [...items.values()].filter((it) => !it.vh);
-    if (q) L = L.filter((it) => alive(it) && it.n.toLowerCase().includes(q));
+    qHits = new Map();
+    if (q) {
+      // Cocok di nama, atau di isi dokumen yang sudah dibaca (PDF, Word, teks)
+      const ws = words(q), fq = fold(q);
+      L = L.filter((it) => {
+        if (!alive(it)) return false;
+        if (it.n.toLowerCase().includes(q) || fold(it.n).includes(fq)) return true;
+        const h = it.k === 'file' ? contentHit(it, ws) : null;
+        if (h === null) return false;
+        qHits.set(it.id, h);
+        return true;
+      });
+    }
     else if (st.tab === 'home') L = L.filter((it) => alive(it) && pid(it) === st.folder);
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
     else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type)).sort((a, b) => b.e - a.e).slice(0, 60);
@@ -199,6 +259,7 @@ export function startDrive(root, { onLogout }) {
     const offB = it.k === 'file' && !it.t && offlineSupported && isOffline(it.id) ? `<span class="offi" title="Tersedia offline" aria-label="Tersedia offline">${ic('offline')}</span>` : '';
     const stI = it.st ? ic('star', 'stari') : '';
     const star = stI + offB;
+    const snip = st.q && qHits.has(it.id) ? `<small class="snip">${ic('search')}${qHits.get(it.id) ? esc(qHits.get(it.id)) : 'Kata ini ada di isi dokumen'}</small>` : '';
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
     const on = sel.has(it.id);
     const chk = `<span class="chk">${ic('check')}</span>`;
@@ -206,7 +267,7 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}" ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
-      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
+      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
@@ -250,6 +311,7 @@ export function startDrive(root, { onLogout }) {
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
     let top = '';
+    if (st.q) top = readNote();
     if (st.tab === 'trash' && L.length && !st.q) top = `<div class="note"><span>Isi sampah (${fmt(L.reduce((a, x) => a + (x.k === 'folder' ? folderStats(desc(x.id).map((d) => ({ ...d, t: false }))).bytes : x.s || 0), 0))}) bisa dipulihkan. Item yang sudah 30 hari di sampah dihapus permanen otomatis.</span><button class="btn" id="empt">Kosongkan</button></div>`;
     if (!L.length) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
@@ -257,6 +319,7 @@ export function startDrive(root, { onLogout }) {
         ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`
         : `<div class="empty">${ic(st.q ? 'search' : st.tab === 'trash' ? 'trash' : 'cloud')}<h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div></div>`);
       $('#clrT')?.addEventListener('click', () => { st.type = ''; render(); });
+      $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
       return;
     }
     const F = L.filter((x) => x.k === 'folder'), Fi = L.filter((x) => x.k !== 'folder');
@@ -266,6 +329,7 @@ export function startDrive(root, { onLogout }) {
       ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
       : `<div class="list">${L.map(card).join('')}</div>`);
     $('#empt')?.addEventListener('click', emptyTrash);
+    $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
     out.querySelectorAll('[data-th]').forEach((el) => thObs.observe(el));
   }
   const thObs = new IntersectionObserver((ents) => {
@@ -672,6 +736,7 @@ export function startDrive(root, { onLogout }) {
     await act(async () => {
       await tg.deleteItems(all);
       all.forEach((it) => items.delete(it.id));
+      dropIndex(all.map((it) => it.id));
       toast(`${all.length} item dihapus permanen`);
     }, 'Gagal menghapus');
   }
@@ -1155,6 +1220,7 @@ export function startDrive(root, { onLogout }) {
       }
       j.st = 'ok';
       j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}${j.vmsg || ''}`;
+      await indexUpload(it, j.f);
       if (j.srcFor) srcSet(j.srcFor, null);
       j.resume = null;
       render();
@@ -1547,6 +1613,7 @@ export function startDrive(root, { onLogout }) {
       try {
         const blob = await blobOf(it, sig);
         if (cur !== it) return;
+        indexBlob(it, blob);
         b.classList.add('doc');
         if (dt === 'pdf') await renderPdf(b, blob, { signal: sig });
         else await renderDocx(b, blob);
@@ -1565,6 +1632,7 @@ export function startDrive(root, { onLogout }) {
         const blob = await blobOf(it, sig);
         if (cur !== it) return;
         if (k === 'text') {
+          indexBlob(it, blob);
           let t = await blob.text();
           if (t.length > 400000) t = t.slice(0, 400000) + '\n\n… (dipotong)';
           b.innerHTML = '<pre></pre>';
@@ -1754,7 +1822,7 @@ export function startDrive(root, { onLogout }) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && st.lastLoad && Date.now() - st.lastLoad > 3 * 60 * 1000 && !jobs.some(active) && !sel.size) load();
   });
-  const askLogout = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', onLogout);
+  const askLogout = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', () => { clearIndex(); onLogout(); });
 
   // ---------- akun & pengaturan ----------
   let prof = LS.get('awk_me');
