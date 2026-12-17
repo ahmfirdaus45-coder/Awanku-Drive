@@ -28,6 +28,10 @@ on:
         description: 'Berapa kali run sebelumnya gagal berturut-turut (otomatis)'
         required: false
         default: '0'
+      menit:
+        description: 'Lama run ini dalam menit sebelum menyambung ke run berikutnya (kosong = maksimal)'
+        required: false
+        default: ''
       uji_links:
         description: 'Mode uji: link yang dicoba diunduh saja (tanpa Telegram)'
         required: false
@@ -140,6 +144,7 @@ jobs:
           AWK_CHANNEL: ${{ inputs.channel }}
           AWK_NOTE: ${{ inputs.note }}
           AWK_LANJUT: ${{ inputs.lanjut }}
+          AWK_SOFT_MIN: ${{ inputs.menit }}
           AWK_LINKS: ${{ inputs.uji_links }}
           AWK_UJI: ${{ inputs.uji_links != '' }}
         run: node server/transfer.js
