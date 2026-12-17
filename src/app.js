@@ -4,9 +4,9 @@ import { hasNativePlayer, playNative } from './nplayer.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
-import { onShared, clearShared } from './share.js';
+import { onShared, clearShared, pickNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept } from './bg.js';
-import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote } from './live.js';
+import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
@@ -614,7 +614,7 @@ export function startDrive(root, { onLogout }) {
   function saveRecs() {
     const recs = jobs.filter((j) => j.type === 'up' && j.st !== 'ok' && j.st !== 'cancel')
       .filter((j) => !j.remote)
-      .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null }));
+      .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null, uri: j.f?.uri || j.uri || null }));
     if (recs.length) LS.set(JKEY, recs);
     else LS.del(JKEY);
   }
@@ -626,9 +626,43 @@ export function startDrive(root, { onLogout }) {
   function adopt(id) {
     for (const r of LS.get(id ? K.jobs + id : LEGACY) || []) {
       if (!r?.jobId || jobs.some((j) => j.jobId === r.jobId && !j.remote)) continue;
-      jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
+      jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
     }
     keysOf(id).forEach(LS.del);
+    autoResume();
+  }
+  /**
+   * Upload yang terhenti karena aplikasi dimatikan sistem: file pilihan dari tombol Upload
+   * (Android) bisa dibuka lagi, jadi langsung dilanjutkan tanpa memilih ulang.
+   */
+  let resuming = false;
+  async function autoResume() {
+    if (resuming) return;
+    resuming = true;
+    const names = [];
+    try {
+      for (;;) {
+        // Tiap upload dicoba sekali saja; yang filenya hilang tetap "Terputus" (pilih ulang manual)
+        const todo = jobs.filter((j) => j.type === 'up' && j.st === 'lost' && !j.f && !j.remote && j.uri && !j.tried);
+        if (!todo.length) break;
+        todo.forEach((j) => { j.tried = true; });
+        const { ok, drop } = matchReopened(todo, await reopenNative(todo.map((j) => j.uri)));
+        if (drop.length) clearShared(drop);
+        for (const [j, f] of ok) {
+          j.f = f;
+          j.st = 'wait';
+          j.cancelled = false;
+          names.push(j.name);
+        }
+      }
+    } finally {
+      resuming = false;
+    }
+    if (!names.length) return;
+    toast(names.length === 1 ? `Melanjutkan upload "${names[0]}" yang tadi terhenti` : `Melanjutkan ${names.length} upload yang tadi terhenti`);
+    saveRecs();
+    showJobs();
+    pumpUp();
   }
   async function scanOthers() {
     const ids = otherIds(LS.keys(), me);
@@ -776,8 +810,25 @@ export function startDrive(root, { onLogout }) {
   let pickFor = null; // job yang menunggu dipilihkan file untuk dilanjutkan
   function askFile(j) {
     pickFor = j;
-    $('#fi').accept = '';
-    $('#fi').click();
+    pickFiles('');
+  }
+  /** Pilih file untuk diunggah. Di Android lewat pemilih file sistem (bisa dibuka lagi nanti). */
+  async function pickFiles(accept) {
+    if (!native) {
+      $('#fi').accept = accept;
+      $('#fi').click();
+      return;
+    }
+    try {
+      const files = await pickNative(accept, !pickFor);
+      gotFiles(files);
+    } catch (e) {
+      console.error(e);
+      pickFor = null;
+      // Cadangan: pemilih file bawaan halaman
+      $('#fi').accept = accept;
+      $('#fi').click();
+    }
   }
   $('#upl').addEventListener('click', (e) => {
     const c = e.target.closest('[data-c]');
@@ -798,6 +849,7 @@ export function startDrive(root, { onLogout }) {
       if (!j) return;
       jobs.splice(+x.dataset.x, 1);
       if (j.f?.shared) clearShared([j.f]);
+      else if (j.uri) releaseUris([j.uri]);
       saveRecs();
       showJobs();
       if (j.resume?.piecesDone) toast('Bagian yang sudah terkirim ada di Drive sebagai "Upload belum selesai". Hapus dari menunya kalau tidak dipakai.');
@@ -824,7 +876,7 @@ export function startDrive(root, { onLogout }) {
       // Nama yang sudah ada di folder tujuan diberi nomor, supaya file lama tidak tertukar
       const name = uniqueName(used, f.name || 'Tanpa nama');
       if (name !== f.name) ren++;
-      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null });
+      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null, uri: f.uri || null });
     }
     if (ren) toast(`${ren} file diberi nama baru karena namanya sudah ada di folder tujuan`);
     saveRecs();
@@ -1050,21 +1102,31 @@ export function startDrive(root, { onLogout }) {
   $('#fi').onchange = (e) => {
     const files = [...e.target.files];
     e.target.value = '';
+    gotFiles(files);
+  };
+  function gotFiles(files) {
     if (pickFor) {
       const j = pickFor;
       pickFor = null;
       const f = files[0];
       if (!f) return;
-      if (f.size !== j.size) { toast(`File berbeda: ukurannya harus ${fmt(j.size)} seperti "${j.name}"`); return; }
+      if (f.size !== j.size) {
+        if (f.shared) clearShared([f]);
+        toast(`File berbeda: ukurannya harus ${fmt(j.size)} seperti "${j.name}"`);
+        return;
+      }
+      if (j.uri && j.uri !== f.uri) releaseUris([j.uri]);
       j.f = f;
+      j.uri = f.uri || null;
       j.st = 'wait';
       j.cancelled = false;
+      saveRecs();
       showJobs();
       pumpUp();
       return;
     }
-    uploadFiles(files);
-  };
+    if (files.length) uploadFiles(files);
+  }
   const main = $('#main');
   main.addEventListener('dragover', (e) => { e.preventDefault(); main.classList.add('drop'); });
   main.addEventListener('dragleave', () => main.classList.remove('drop'));
@@ -1273,8 +1335,8 @@ export function startDrive(root, { onLogout }) {
   $('#lo').onclick = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', onLogout);
   $('#fab').onclick = () => sheet('Buat baru', [
     { i: 'newf', t: 'Folder baru', f: newFolder },
-    { i: 'upload', t: 'Upload file', f: () => { $('#fi').accept = ''; $('#fi').click(); } },
-    { i: 'image', t: 'Upload foto atau video', f: () => { $('#fi').accept = 'image/*,video/*'; $('#fi').click(); } },
+    { i: 'upload', t: 'Upload file', f: () => pickFiles('') },
+    { i: 'image', t: 'Upload foto atau video', f: () => pickFiles('image/*,video/*') },
     ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: () => $('#fd').click() }] : []),
   ]);
   // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.

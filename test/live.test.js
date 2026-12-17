@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { otherIds, keysOf, alive, snapshot, mergeRemote, HB_LIMIT } from '../src/live.js';
+import { otherIds, keysOf, alive, snapshot, mergeRemote, matchReopened, HB_LIMIT } from '../src/live.js';
 
 test('otherIds mengumpulkan halaman lain, termasuk catatan lama', () => {
   const ids = otherIds(['awk_list', 'awk_jobs', 'awk_jobs:a', 'awk_hb:a', 'awk_live:b', 'awk_hb:me', 'awk_jobs:me', 'awk_cmd:'], 'me');
@@ -42,4 +42,12 @@ test('mergeRemote menambah, memperbarui, menghitung yang selesai, dan membuang y
   assert.deepEqual(jobs.map((j) => j.jobId), ['mine', 'a']);
   mergeRemote(jobs, 'r', [{ jobId: 'a', st: 'ok' }], new Set(['a']));
   assert.deepEqual(jobs.map((j) => j.jobId), ['mine']);
+});
+
+test('matchReopened melanjutkan file yang sama ukurannya saja', () => {
+  const a = { st: 'lost', size: 10 }, b = { st: 'lost', size: 20 }, c = { st: 'lost', size: 30 }, d = { st: 'wait', size: 5, f: {} };
+  const fa = { size: 10 }, fb = { size: 99 }, fd = { size: 5 };
+  const { ok, drop } = matchReopened([a, b, c, d], [fa, fb, null, fd]);
+  assert.deepEqual(ok, [[a, fa]]);
+  assert.deepEqual(drop, [fb, fd]);
 });
