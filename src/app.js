@@ -9,7 +9,7 @@ import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary } from './lock.js';
 import { openShare, openShareSettings, shareSummary } from './sharelink.js';
-import { offlineSupported, isOffline, makeOffline, removeOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
+import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
@@ -168,6 +168,7 @@ export function startDrive(root, { onLogout }) {
         await tg.deleteItems(all);
         all.forEach((it) => items.delete(it.id));
         dropIndex(all.map((it) => it.id));
+        forgetOffline(all.map((it) => it.id));
         treeC = null;
         render();
         toast(`${expired.length} item yang sudah 30 hari di sampah dihapus otomatis`);
@@ -762,6 +763,7 @@ export function startDrive(root, { onLogout }) {
       await tg.deleteItems(all);
       all.forEach((it) => items.delete(it.id));
       dropIndex(all.map((it) => it.id));
+      forgetOffline(all.map((it) => it.id));
       toast(`${all.length} item dihapus permanen`);
     }, 'Gagal menghapus');
   }

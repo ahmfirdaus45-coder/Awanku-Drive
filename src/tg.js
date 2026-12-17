@@ -76,6 +76,12 @@ export async function forgetLogin() {
   // catatan transfer per halaman (awk_jobs:<id>, awk_hb:<id>, awk_live:<id>, awk_cmd:<id>)
   try { Object.keys(localStorage).filter((k) => /^awk_(jobs|hb|live|cmd):/.test(k)).forEach(LS.del); } catch {}
   clearThumbs();
+  // Salinan offline dan isi dokumen yang sudah dibaca untuk pencarian ikut dihapus: setelah keluar
+  // (termasuk lewat "Lupa PIN"), tidak ada file pribadi yang tertinggal di perangkat.
+  await Promise.all([
+    import('./offline.js').then((m) => m.clearOffline()).catch((e) => console.warn('hapus offline', e)),
+    import('./docindex.js').then((m) => m.clearIndex()).catch(() => {}),
+  ]);
   await session.forget();
 }
 export const openStorage = () => call('openStorage', session.get('awk_channel') || '');
