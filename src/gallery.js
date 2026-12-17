@@ -1,0 +1,271 @@
+// Cadangan galeri otomatis (APK): foto & video baru diunggah sendiri ke folder pilihan,
+// satu subfolder per album, seperti Google Foto. Upload tetap lewat antrean upload biasa.
+//
+// Kapan jalan: saat app dibuka atau kembali dibuka, tiap 15 menit selama app hidup, dan saat
+// Android memberi tahu ada foto baru (GalleryJob). Kalau app sudah ditutup sepenuhnya, Android
+// menampilkan notifikasi "Ada foto atau video baru" untuk membuka app dan mencadangkannya.
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { reopenNative } from './share.js';
+import { planBackup, fileKey, albumName, markDone } from './backup.js';
+import { esc, ic, fmt } from './ui.js';
+import './gallery.css';
+
+const G = Capacitor.isNativePlatform() ? registerPlugin('Gallery') : null;
+export const gallerySupported = !!G;
+
+const KEY = 'awk_gallery';
+// since = mulai dari (pilihan pengguna, detik); mark = sampai mana galeri sudah beres dipindai
+const DEF = { on: false, wifi: true, buckets: null, dest: null, since: 0, mark: 0, done: {}, last: 0, count: 0 };
+const load = () => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return { ...DEF }; } };
+const save = (c) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {} };
+const BATCH = 30;
+const ROOT_NAME = 'Cadangan Galeri';
+
+const ago = (t) => {
+  if (!t) return 'belum pernah';
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'baru saja' : m < 60 ? `${m} menit lalu` : m < 1440 ? `${Math.round(m / 60)} jam lalu` : `${Math.round(m / 1440)} hari lalu`;
+};
+
+/**
+ * h: { ov, showOv, close, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render, invalidate }
+ * Hasil: { open(), run(why), hold(job), ended(job), summary() }
+ */
+export function initGallery(h) {
+  if (!G) return { open() {}, run() {}, hold: () => false, ended() {}, summary: () => '' };
+  const { items, alive, pid, jobs, toast } = h;
+  let cfg = load();
+  let net = { online: true, wifi: true };
+  let access = 'none';
+  let busy = false;
+  let note = '';
+  let pending = false;
+
+  const set = (patch) => { cfg = { ...cfg, ...patch }; save(cfg); };
+  const activeBk = () => jobs.filter((j) => j.bk && (j.st === 'go' || j.st === 'wait'));
+  const waitingWifi = () => cfg.wifi && !net.wifi;
+
+  async function refresh() {
+    try {
+      const s = await G.status();
+      net = { online: !!s.online, wifi: !!s.wifi };
+      access = s.access || 'none';
+    } catch (e) { console.error(e); }
+  }
+
+  const folderOk = (id) => { const f = id && items.get(id); return f && f.k === 'folder' && alive(f) ? f : null; };
+  const childFolder = (parent, name) => [...items.values()].find((x) => x.k === 'folder' && pid(x) === parent && alive(x) && x.n.toLowerCase() === name.toLowerCase());
+  async function ensureFolder(parent, name) {
+    const ex = childFolder(parent, name);
+    if (ex) return ex.id;
+    const f = await h.tg.createFolder(name, parent);
+    items.set(f.id, f);
+    h.invalidate();
+    return f.id;
+  }
+  async function destRoot() {
+    if (folderOk(cfg.dest)) return cfg.dest;
+    const id = await ensureFolder('root', ROOT_NAME);
+    set({ dest: id });
+    return id;
+  }
+  /** Isi folder album di Drive (nama+ukuran), untuk melewati file yang sudah pernah diunggah. */
+  function haveIn(root) {
+    const cache = new Map();
+    return (album) => {
+      if (cache.has(album)) return cache.get(album);
+      const f = childFolder(root, album);
+      const s = new Set();
+      if (f) for (const x of items.values()) if (x.k === 'file' && pid(x) === f.id && alive(x)) s.add(fileKey(x.n, x.s));
+      cache.set(album, s);
+      return s;
+    };
+  }
+
+  /** Satu putaran: cari foto/video baru lalu masukkan ke antrean upload. */
+  async function run(why = '') {
+    if (!cfg.on || !h.ready()) return;
+    if (busy) { pending = true; return; }
+    busy = true;
+    try {
+      await refresh();
+      if (access === 'none') { note = 'Izin galeri belum diberikan'; return; }
+      if (!net.online) { note = 'Menunggu internet'; return; }
+      if (waitingWifi()) { note = 'Menunggu Wi-Fi'; return; }
+      if (activeBk().length) { note = 'Sedang mencadangkan'; return; }
+      const from = Math.max(cfg.since || 0, cfg.mark || 0);
+      const { items: media = [] } = await G.scan({ since: from, buckets: cfg.buckets, limit: 2000 });
+      const root = await destRoot();
+      const queued = new Set(jobs.filter((j) => j.bk && j.st !== 'cancel').map((j) => `${(j.album || '').toLowerCase()}\n${fileKey(j.gname || j.name, j.size)}`));
+      const { todo, dupes, upTo } = planBackup(media, { ...cfg, since: from }, haveIn(root), queued, BATCH);
+      if (dupes.length || upTo > from) set({ done: markDone(cfg.done, dupes), mark: Math.max(cfg.mark || 0, upTo) });
+      if (!todo.length) {
+        note = '';
+        set({ last: Date.now() });
+        G.jobDone().catch(() => {});
+        return;
+      }
+      const files = await reopenNative(todo.map((m) => m.uri));
+      const byDir = new Map();
+      for (let i = 0; i < todo.length; i++) {
+        const f = files[i];
+        if (!f) continue;
+        const m = todo[i];
+        const album = albumName(m.album);
+        const dir = await ensureFolder(root, album);
+        if (!byDir.has(dir)) byDir.set(dir, []);
+        byDir.get(dir).push({ f, m, album });
+      }
+      for (const [dir, list] of byDir) {
+        h.uploadFiles(list.map((x) => x.f), dir, (f) => {
+          const x = list.find((y) => y.f === f);
+          return { bk: true, gk: x.m.id, gname: x.m.name, album: x.album, quiet: true };
+        });
+      }
+      note = 'Sedang mencadangkan';
+      h.render();
+      if (why === 'manual') toast(`${todo.length} foto/video masuk antrean cadangan`);
+    } catch (e) {
+      console.error(e);
+      note = 'Gagal: ' + (h.tg.errText?.(e) || e.message);
+    } finally {
+      busy = false;
+      paint();
+      if (pending) { pending = false; setTimeout(() => run('lagi'), 500); }
+    }
+  }
+
+  /** Dipanggil antrean upload saat sebuah job cadangan selesai/dibatalkan. */
+  function ended(j) {
+    if (!j.bk) return;
+    if (j.st === 'ok' || j.st === 'cancel') set({ done: markDone(cfg.done, [j.gk]), ...(j.st === 'ok' ? { count: (cfg.count || 0) + 1, last: Date.now() } : {}) });
+    if (!activeBk().length) { note = ''; setTimeout(() => run('lanjut'), 300); }
+    paint();
+  }
+  /** Antrean upload menahan job cadangan saat harus lewat Wi-Fi tapi sedang pakai data seluler. */
+  const hold = (j) => !!j.bk && cfg.on && waitingWifi();
+
+  // ---- pemicu ----
+  G.addListener('changed', () => run('baru'));
+  G.addListener('net', (s) => {
+    const was = waitingWifi();
+    net = { online: !!s.online, wifi: !!s.wifi };
+    if (was && !waitingWifi()) { h.pump(); run('wifi'); }
+    paint();
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run('buka'); });
+  setInterval(() => run('jadwal'), 15 * 60 * 1000);
+  setTimeout(() => run('mulai'), 4000);
+
+  // ---- layar pengaturan ----
+  let shown = false;
+  function status() {
+    if (!cfg.on) return { t: 'Mati', c: '' };
+    if (access === 'none') return { t: 'Izin galeri belum diberikan', c: 'warn' };
+    const n = activeBk().length;
+    if (n && waitingWifi()) return { t: `${n} file menunggu Wi-Fi`, c: 'warn' };
+    if (n) return { t: `Mencadangkan ${n} file…`, c: 'on' };
+    if (note) return { t: note, c: note.startsWith('Gagal') || note.startsWith('Menunggu') ? 'warn' : 'on' };
+    return { t: 'Semua sudah dicadangkan', c: 'on' };
+  }
+  function paint() {
+    if (!shown || !h.ov.querySelector('.gal')) return;
+    const s = status();
+    const el = h.ov.querySelector('#gst');
+    if (el) el.innerHTML = `<span class="dot ${s.c === 'on' ? 'on' : ''}${s.c === 'warn' ? ' warn' : ''}"></span><div><b>${esc(s.t)}</b><small>Terakhir dicek ${esc(ago(cfg.last))} · ${cfg.count || 0} file dicadangkan</small></div>`;
+  }
+  async function open() {
+    await refresh();
+    const destF = folderOk(cfg.dest);
+    const destName = destF ? destF.n : `${ROOT_NAME} (dibuat otomatis)`;
+    const alb = Array.isArray(cfg.buckets) ? `${cfg.buckets.length} album dipilih` : 'Semua album';
+    h.ov.className = 'ov c';
+    h.ov.innerHTML = `<div class="dlg gal" role="dialog" aria-label="Cadangan galeri">
+      <div class="ph"><h3>Cadangan galeri</h3><button class="x" id="gx" aria-label="Tutup">✕</button></div>
+      <p class="gintro">Foto dan video baru di HP otomatis diunggah ke Awanku Drive, dipisah per album.</p>
+      <label class="grow sw"><span><b>Cadangkan otomatis</b><small>Foto dan video baru langsung diunggah</small></span><input type="checkbox" id="gon" ${cfg.on ? 'checked' : ''}><i></i></label>
+      <div class="gbox" ${cfg.on ? '' : 'hidden'}>
+        <div class="gst" id="gst"></div>
+        ${access === 'none' && cfg.on ? `<div class="pwarn">${ic('warn')}<span>Awanku Drive belum boleh membaca galeri.</span><button class="btn p" id="gperm">Izinkan</button></div>` : ''}
+        ${access === 'partial' ? `<div class="pwarn">${ic('warn')}<span>Kamu cuma mengizinkan sebagian foto. Foto lain tidak ikut dicadangkan.</span><button class="btn" id="gperm">Ubah</button></div>` : ''}
+        <button class="grow" id="gdest"><span><b>Folder tujuan</b><small>${esc(destName)}</small></span>${ic('folder')}</button>
+        <button class="grow" id="galb"><span><b>Album</b><small>${esc(alb)}</small></span>${ic('image')}</button>
+        <label class="grow sw"><span><b>Hanya lewat Wi-Fi</b><small>Tidak memakai kuota data seluler</small></span><input type="checkbox" id="gwifi" ${cfg.wifi ? 'checked' : ''}><i></i></label>
+        <button class="btn p gnow" id="gnow">${ic('upload')}Cadangkan sekarang</button>
+        <p class="gnote">Cadangan jalan saat aplikasi terbuka atau masih berjalan di latar. Kalau aplikasi sudah ditutup, kamu dapat notifikasi saat ada foto baru, tinggal ketuk untuk mencadangkan.</p>
+      </div>
+    </div>`;
+    h.showOv();
+    shown = true;
+    paint();
+    const $ = (s) => h.ov.querySelector(s);
+    $('#gx').onclick = () => { shown = false; h.close(); };
+    $('#gon').onchange = async (e) => {
+      if (!e.target.checked) { set({ on: false }); await G.setAuto({ on: false }).catch(() => {}); return open(); }
+      e.target.checked = false;
+      turnOn();
+    };
+    const perm = $('#gperm');
+    if (perm) perm.onclick = async () => { await askAccess(); open(); run('izin'); };
+    $('#gwifi').onchange = (e) => { set({ wifi: e.target.checked }); if (!e.target.checked) h.pump(); run('atur'); paint(); };
+    $('#gnow').onclick = () => run('manual');
+    $('#gdest').onclick = () => {
+      shown = false;
+      h.folderPicker({ title: 'Folder tujuan cadangan', initial: cfg.dest || 'root', ok: 'Pilih', onOk: (id) => { set({ dest: id === 'root' ? null : id }); if (id === 'root') toast(`Folder "${ROOT_NAME}" dibuat di Drive Saya saat mencadangkan`); open(); }, onCancel: open });
+    };
+    $('#galb').onclick = albums;
+  }
+  async function askAccess() {
+    try {
+      const r = await G.request();
+      access = r.access || 'none';
+    } catch (e) { console.error(e); }
+    if (access === 'none') toast('Izin galeri ditolak. Buka Pengaturan HP > Aplikasi > Awanku Drive > Izin untuk mengizinkannya.');
+    return access !== 'none';
+  }
+  async function turnOn() {
+    if (access === 'none' && !(await askAccess())) return open();
+    // Pertama kali: tanya mulai dari mana
+    h.ov.className = 'ov c';
+    h.ov.innerHTML = `<div class="dlg gal"><div class="ph"><h3>Mulai cadangan</h3><button class="x" id="gx" aria-label="Tutup">✕</button></div>
+      <p class="gintro">Foto dan video lama yang sudah ada di HP mau ikut dicadangkan?</p>
+      <button class="grow" id="gnew"><span><b>Cuma yang baru</b><small>Mulai dari foto yang diambil setelah ini</small></span>${ic('clock')}</button>
+      <button class="grow" id="gall"><span><b>Semua, termasuk yang lama</b><small>Bisa makan waktu dan kuota kalau galerinya besar</small></span>${ic('cloud')}</button></div>`;
+    h.showOv();
+    const $ = (s) => h.ov.querySelector(s);
+    const go = async (since) => {
+      set({ on: true, since, mark: 0, last: 0 });
+      await G.setAuto({ on: true }).catch(() => {});
+      open();
+      run('manual');
+    };
+    $('#gx').onclick = open;
+    $('#gnew').onclick = () => go(Math.floor(Date.now() / 1000));
+    $('#gall').onclick = () => go(0);
+  }
+  async function albums() {
+    let list = [];
+    try { list = (await G.albums()).albums || []; } catch (e) { console.error(e); }
+    const on = new Set(Array.isArray(cfg.buckets) ? cfg.buckets.map(String) : list.map((a) => String(a.id)));
+    h.ov.className = 'ov c';
+    h.ov.innerHTML = `<div class="dlg gal"><div class="ph"><h3>Album yang dicadangkan</h3><button class="x" id="gx" aria-label="Kembali">✕</button></div>
+      ${list.length ? `<div class="galb">${list.map((a) => `<label class="grow ck"><input type="checkbox" value="${esc(a.id)}" ${on.has(String(a.id)) ? 'checked' : ''}><span><b>${esc(a.name || 'Lainnya')}</b><small>${a.count} file</small></span></label>`).join('')}</div>` : '<p class="pnote empty">Belum ada album, atau izin galeri belum diberikan.</p>'}
+      <div class="row"><button class="btn" id="gsall">Pilih semua</button><button class="btn p" id="gok">Simpan</button></div></div>`;
+    h.showOv();
+    const $ = (s) => h.ov.querySelector(s);
+    const boxes = () => [...h.ov.querySelectorAll('.galb input')];
+    $('#gx').onclick = open;
+    $('#gsall').onclick = () => boxes().forEach((b) => (b.checked = true));
+    $('#gok').onclick = () => {
+      const picked = boxes().filter((b) => b.checked).map((b) => b.value);
+      if (list.length && !picked.length) return toast('Pilih minimal satu album');
+      set({ buckets: picked.length === list.length ? null : picked, mark: 0 });
+      open();
+      run('atur');
+    };
+  }
+
+  /** Satu baris untuk Pengaturan. */
+  const summary = () => (cfg.on ? `Aktif · ${status().t}` : 'Foto dan video baru otomatis diunggah ke Drive');
+  return { open, run, hold, ended, summary };
+}

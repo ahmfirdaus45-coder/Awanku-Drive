@@ -6,6 +6,7 @@ import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
+import { initGallery, gallerySupported } from './gallery.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
@@ -544,6 +545,7 @@ export function startDrive(root, { onLogout }) {
     const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
+    if (gallerySupported) acts.push({ i: 'image', t: 'Cadangan galeri', f: () => gal?.open() });
     if (updateSupported) acts.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
     sheet('Penyimpanan', acts, extra);
     if (updateSupported) versionName().then((v) => { const p = ov.querySelector('.stor'); if (v && p && !p.querySelector('.ver')) p.insertAdjacentHTML('beforeend', `<p class="ver">Awanku Drive v${esc(v)}</p>`); });
@@ -673,6 +675,11 @@ export function startDrive(root, { onLogout }) {
   const JKEY = K.jobs + me;
   const active = (j) => j.st === 'go' || j.st === 'wait';
   let upMin = false;
+  let gal = null; // cadangan galeri (gallery.js), diisi setelah semua fungsi siap
+  // Fitur tambahan yang tampil di Pengaturan > Cadangan dan keamanan
+  const extras = [];
+  /** Tutup dialog; kalau Pengaturan terbuka di belakangnya, perbarui isinya. */
+  const closeDlg = () => { close(); if (!$('#set').hidden) setPage.paint(); };
   tg.on('netWait', (v) => { netWait = v; showSoon(); });
   onBgWarn(() => toast('Android tidak mengizinkan upload jalan di latar. Biarkan aplikasi terbuka sampai selesai, atau izinkan Awanku Drive berjalan di latar di pengaturan baterai HP.'));
 
@@ -998,16 +1005,19 @@ export function startDrive(root, { onLogout }) {
     }).observe($('#up'));
   }
 
-  function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root') {
-    upMin = false;
+  // mark(f): tambahan data job (mis. tanda cadangan galeri); quiet: panel upload tidak dibuka paksa
+  function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root', mark = null) {
     const used = namesIn(dest);
-    let ren = 0;
+    let ren = 0, loud = false;
     for (const f of files) {
       // Nama yang sudah ada di folder tujuan diberi nomor, supaya file lama tidak tertukar
       const name = uniqueName(used, f.name || 'Tanpa nama');
-      if (name !== f.name) ren++;
-      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null, uri: f.uri || null });
+      const extra = mark ? mark(f) || {} : {};
+      if (!extra.quiet) loud = true;
+      if (name !== f.name && !extra.quiet) ren++;
+      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null, uri: f.uri || null, ...extra });
     }
+    if (loud) upMin = false;
     if (ren) toast(`${ren} file diberi nama baru karena namanya sudah ada di folder tujuan`);
     saveRecs();
     showJobs();
@@ -1035,7 +1045,7 @@ export function startDrive(root, { onLogout }) {
       const run = jobs.filter((x) => x.type === 'up' && x.st === 'go' && !x.remote);
       if (run.length >= max) break;
       const bigRun = run.some((x) => x.size > BIG);
-      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait' && !x.remote && !(bigRun && x.size > BIG));
+      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait' && !x.remote && !(bigRun && x.size > BIG) && !gal?.hold(x));
       if (!j) break;
       runUp(j);
     }
@@ -1086,6 +1096,7 @@ export function startDrive(root, { onLogout }) {
     saveRecs();
     showJobs();
     pumpUp();
+    if (j.bk) gal?.ended(j);
   }
   // Pindah antara Wi-Fi dan data seluler: mulai upload yang menunggu Wi-Fi
   navigator.connection?.addEventListener?.('change', () => { pumpUp(); showSoon(); });
@@ -1561,6 +1572,7 @@ export function startDrive(root, { onLogout }) {
     confirm: confirmD,
     toast,
     close: () => closeSet(),
+    extras: () => extras.filter((x) => !x.show || x.show()).map((x) => ({ ...x, d: typeof x.d === 'function' ? x.d() : x.d })),
   });
   let setRet = null;
   function openSet() {
@@ -1591,6 +1603,11 @@ export function startDrive(root, { onLogout }) {
     ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: () => $('#fd').click() }] : []),
     { i: 'link', t: 'Tambah dari link', f: pindah },
   ]);
+  gal = initGallery({
+    ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
+    invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
+  });
+  if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {
     const f = st.tab === 'home' && st.folder !== 'root' ? items.get(st.folder) : null;
