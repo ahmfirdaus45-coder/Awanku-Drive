@@ -103,14 +103,28 @@ export function openPindah(h) {
     if (r?.st === 'antre') return `<div class="pok"><i class="dot on"></i>Server sedang dinyalakan di GitHub, biasanya kurang dari 1 menit</div>`;
     if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja${r?.started ? `, mulai ${esc(ago(Date.parse(r.started)))}` : ''}</div>`;
     if (r?.st === 'gagal' && srv.fatal) return `<div class="pwarn">${ic('info')}<span>${esc(srv.fatal)}</span>${pending ? '<button class="btn" data-a="kick">Jalankan lagi</button>' : ''}</div>`;
-    if (pending) return `<div class="pwarn">${ic('info')}<span>Ada antrean, tapi server belum jalan.</span><button class="btn p" data-a="kick">Jalankan</button></div>`;
+    if (pending) {
+      const now = Date.now();
+      const act = jobs.filter((j) => j.st === 'antre' || j.st === 'jalan');
+      // Jeda antar-run (server menyambung dirinya sendiri) atau baru saja ada kabar dari server: bukan masalah
+      const recent = act.some((j) => j.upd && now - j.upd < 4 * 60 * 1000) || (r?.updated && now - Date.parse(r.updated) < 3 * 60 * 1000);
+      if (recent) return `<div class="pok"><i class="dot on"></i>Menyambung ulang server…</div>`;
+      // Semua yang tersisa sedang menunggu batas unduhan: dilanjutkan jadwal otomatis
+      const wait = act.filter((j) => j.ra > now);
+      if (wait.length === act.length) {
+        const t = Math.min(...wait.map((j) => j.ra));
+        const jam = new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        return `<div class="pok"><i class="dot"></i>Menunggu batas unduhan pulih, dilanjutkan otomatis sekitar pukul ${esc(jam)}</div>`;
+      }
+      return `<div class="pwarn">${ic('info')}<span>Server belum jalan. Biasanya menyambung sendiri dalam beberapa jam; tekan Jalankan untuk mulai sekarang.</span><button class="btn p" data-a="kick">Jalankan</button></div>`;
+    }
     return `<div class="pok"><i class="dot"></i>Server siap</div>`;
   }
 
   function jobCard(j) {
     const v = jobView(j);
     const pct = v.pct == null ? null : Math.round(v.pct * 100);
-    const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
+    const bytes = j.bt ? `${fmt(Math.round((v.pct || 0) * j.bt))} dari ${fmt(j.bt)}` : '';
     const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta), j.st === 'jalan' && j.upd ? `diperbarui ${ago(j.upd)}` : ''].filter(Boolean).join(' · ');
     const curL = v.cur ? `${fmt(v.cur.b)} dari ${fmt(v.cur.s)} · ${Math.round(v.cur.pct * 100)}%` : '';
     const acts = [];

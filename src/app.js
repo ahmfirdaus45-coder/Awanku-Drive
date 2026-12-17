@@ -1951,7 +1951,7 @@ export function startDrive(root, { onLogout }) {
     const v = jobView(j);
     const pct = v.pct == null || j.st === 'antre' ? '' : ` · ${Math.round(v.pct * 100)}%`;
     const more = act.length > 1 ? ` · +${act.length - 1} lagi` : '';
-    const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
+    const bytes = j.bt ? `${fmt(Math.round((v.pct || 0) * j.bt))} dari ${fmt(j.bt)}` : '';
     const sub = [v.line + pct, v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta)].filter(Boolean).join(' · ');
     el.innerHTML = `<div class="note srvj">${ic('link')}<span><b>${esc(j.n)}</b>${esc(more)}<br><small>${esc(sub)}</small>${pct ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(v.pct * 100))}%"></u></i>` : ''}</span><button class="btn">Lihat</button></div>`;
     el.querySelector('button').onclick = pindah;
