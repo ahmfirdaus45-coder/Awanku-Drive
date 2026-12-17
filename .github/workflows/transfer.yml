@@ -33,7 +33,7 @@ on:
         required: false
         default: ''
       rapikan:
-        description: 'Menit maksimal untuk merapikan file lama (ekstensi & gambar kecil) setelah antrean habis (kosong = 45)'
+        description: 'Menit maksimal untuk merapikan file lama (ekstensi & gambar kecil), berjalan bersamaan dengan pemindahan (kosong = 45)'
         required: false
         default: ''
       uji_links:
