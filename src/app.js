@@ -15,6 +15,7 @@ import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
 import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
+import { openPindah } from './pindah.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -495,6 +496,7 @@ export function startDrive(root, { onLogout }) {
     const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
     const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
+    acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
     if (updateSupported) acts.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
     sheet('Penyimpanan', acts, extra);
     if (updateSupported) versionName().then((v) => { const p = ov.querySelector('.stor'); if (v && p && !p.querySelector('.ver')) p.insertAdjacentHTML('beforeend', `<p class="ver">Awanku Drive v${esc(v)}</p>`); });
@@ -1368,7 +1370,13 @@ export function startDrive(root, { onLogout }) {
     { i: 'upload', t: 'Upload file', f: () => pickFiles('') },
     { i: 'image', t: 'Upload foto atau video', f: () => pickFiles('image/*,video/*') },
     ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: () => $('#fd').click() }] : []),
+    { i: 'link', t: 'Tambah dari link', f: pindah },
   ]);
+  // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
+  function pindah() {
+    const f = st.tab === 'home' && st.folder !== 'root' ? items.get(st.folder) : null;
+    openPindah({ ov, showOv, close, toast, folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load() });
+  }
   // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.
   const clearQ = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; };
   const gate = exitGate(2000);

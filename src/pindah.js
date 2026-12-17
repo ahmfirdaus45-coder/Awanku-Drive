@@ -1,0 +1,308 @@
+// Layar "Pindah dari link": tempel link, server (GitHub Actions) yang mengunduh lalu mengunggah ke Drive.
+// HP cuma mengirim daftar link. Prosesnya tetap jalan walau aplikasi ditutup atau HP mati.
+import { remote, errText } from './tg.js';
+import { splitLinks, classify } from '../server/links.js';
+import { jobView } from './jobs.js';
+import { esc, ic, fmt } from './ui.js';
+import './pindah.css';
+
+const BASE = (import.meta.env.VITE_UPDATE_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '');
+const KEY = 'awk_tkey';
+const LS = {
+  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+const ERR = {
+  kunci_belum_diatur: 'Kunci pemindahan belum dipasang di Vercel (AWK_TRANSFER_KEY).',
+  kunci_salah: 'Kunci di app ini beda dengan AWK_TRANSFER_KEY di Vercel.',
+  token_belum_diatur: 'Token GitHub belum dipasang di Vercel.',
+  izin_token: 'Token GitHub di Vercel belum punya izin Actions dan Secrets (Read and write).',
+  tidak_ditemukan: 'Workflow pemindahan belum ada di GitHub.',
+  sesi_tidak_valid: 'Login server tidak valid. Coba sambungkan lagi.',
+  kunci_google_tidak_valid: 'Kunci Google API tidak valid.',
+};
+const eText = (e) => ERR[e?.code] || (e?.code === 'jaringan' ? 'Server Vercel tidak bisa dihubungi. Cek internet.' : errText(e));
+
+function newKey() {
+  const b = crypto.getRandomValues(new Uint8Array(24));
+  return 'awk_' + btoa(String.fromCharCode(...b)).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c]));
+}
+const key = () => LS.get(KEY) || (LS.set(KEY, newKey()), LS.get(KEY));
+
+async function api(method, body) {
+  let r;
+  try {
+    r = await fetch(`${BASE}/api/transfer`, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Awk-Key': key() },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    throw Object.assign(new Error('jaringan'), { code: 'jaringan' });
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { code: j.error || 'http' });
+  return j;
+}
+const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '' });
+
+const ago = (t) => {
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'baru saja' : m < 60 ? `${m} menit lalu` : m < 1440 ? `${Math.round(m / 60)} jam lalu` : `${Math.round(m / 1440)} hari lalu`;
+};
+
+/**
+ * Buka layar pindah dari link di overlay aplikasi.
+ * h: { ov, showOv, close, toast, folder: {id, name}, onDone }
+ */
+export function openPindah(h) {
+  const { ov, showOv, toast } = h;
+  let jobs = [];
+  let srv = null; // jawaban GET /api/transfer
+  let srvErr = null;
+  let view = 'main';
+  let timer = 0;
+  let alive = true;
+  let changed = false;
+  const prev = new Map();
+
+  const close = () => h.close();
+
+  ov.className = 'ov c';
+  ov.innerHTML = `<div class="dlg pindah" role="dialog" aria-label="Pindah dari link"><div class="ph"><h3>Pindah dari link</h3><button class="x" id="pdx" aria-label="Tutup">✕</button></div><div id="pdb"></div></div>`;
+  showOv();
+  ov.querySelector('#pdx').onclick = close;
+  // Tutup lewat klik di luar / Esc / tombol kembali: hentikan juga polling
+  const mo = new MutationObserver(() => {
+    if (!alive || (!ov.hidden && ov.querySelector('.pindah'))) return;
+    alive = false;
+    clearTimeout(timer);
+    mo.disconnect();
+    remote('cancelLinkServer').catch(() => {});
+    if (changed) h.onDone?.();
+  });
+  mo.observe(ov, { attributes: true, childList: true });
+  const body = () => ov.querySelector('#pdb');
+
+  const running = () => (srv?.runs || []).some((r) => r.st === 'antre' || r.st === 'jalan');
+  const setupOk = () => !srvErr && srv?.ready?.session !== false;
+
+  function serverLine() {
+    if (srvErr) return `<div class="pwarn">${ic('info')}<span>${esc(eText(srvErr))}</span><button class="btn" data-a="setup">Atur</button></div>`;
+    if (!srv) return '<div class="pnote">Memeriksa server…</div>';
+    if (srv.ready && !srv.ready.session) return `<div class="pwarn">${ic('info')}<span>Login server belum disambungkan.</span><button class="btn p" data-a="setup">Sambungkan</button></div>`;
+    const r = srv.runs?.[0];
+    const pending = jobs.some((j) => j.st === 'antre' || j.st === 'jalan');
+    if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja</div>`;
+    if (r?.st === 'gagal' && srv.fatal) return `<div class="pwarn">${ic('info')}<span>${esc(srv.fatal)}</span>${pending ? '<button class="btn" data-a="kick">Jalankan lagi</button>' : ''}</div>`;
+    if (pending) return `<div class="pwarn">${ic('info')}<span>Ada antrean, tapi server belum jalan.</span><button class="btn p" data-a="kick">Jalankan</button></div>`;
+    return `<div class="pok"><i class="dot"></i>Server siap</div>`;
+  }
+
+  function jobCard(j) {
+    const v = jobView(j);
+    const pct = v.pct == null ? null : Math.round(v.pct * 100);
+    const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
+    const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : ''].filter(Boolean).join(' · ');
+    const acts = [];
+    if (j.st === 'antre' || j.st === 'jalan') acts.push(`<button class="btn" data-a="stop" data-m="${j.msgId}">Batalkan</button>`);
+    if (j.st === 'gagal' || j.st === 'batal' || (j.st === 'selesai' && (j.nf || j.er?.length))) acts.push(`<button class="btn" data-a="retry" data-m="${j.msgId}">Coba lagi</button>`);
+    if (j.st !== 'jalan') acts.push(`<button class="btn pdel" data-a="del" data-m="${j.msgId}">Hapus</button>`);
+    const errs = (j.er || []).slice(0, 4).map((e) => `<li><b>${esc(e.n)}</b> ${esc(e.e)}</li>`).join('');
+    return `<div class="pjob s-${esc(j.st)}">
+      <div class="pjh">${ic(j.st === 'selesai' ? 'check' : 'folder')}<div><b>${esc(j.n)}</b><small>${esc(j.where ? `Ke ${j.where} · ` : '')}${esc(ago(j.t || Date.now()))}</small></div><span class="pst">${esc({ antre: 'Antre', jalan: 'Jalan', selesai: 'Selesai', gagal: 'Gagal', batal: 'Batal' }[j.st] || j.st)}</span></div>
+      ${pct != null && j.st !== 'antre' ? `<div class="pbar${v.stale ? ' idle' : ''}"><u style="width:${Math.max(2, pct)}%"></u></div>` : j.st === 'jalan' ? '<div class="pbar run"><u></u></div>' : ''}
+      <p class="pl">${esc(v.line)}${pct != null && j.st === 'jalan' ? ` · ${pct}%` : ''}</p>
+      ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
+      ${errs ? `<details><summary>File yang gagal</summary><ul>${errs}</ul></details>` : ''}
+      ${j.notes?.length ? `<p class="pm">${esc(j.notes.join(' '))}</p>` : ''}
+      <div class="pacts">${acts.join('')}</div></div>`;
+  }
+
+  function renderMain() {
+    const draft = body().querySelector('#plk')?.value ?? '';
+    const nm = body().querySelector('#pnm')?.value ?? '';
+    body().innerHTML = `
+      ${serverLine()}
+      <form class="pform" id="pf">
+        <label for="plk">Tempel link Google Drive, Mega, Dropbox, Pixeldrain, atau link unduhan langsung. Link folder ikut dengan semua subfoldernya.</label>
+        <textarea id="plk" rows="3" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false">${esc(draft)}</textarea>
+        <div id="pchips" class="pchips"></div>
+        <input id="pnm" placeholder="Nama baru (opsional)" maxlength="120" value="${esc(nm)}">
+        <p class="pnote">Disimpan ke <b>${esc(h.folder.name)}</b>. Proses jalan di server, tidak memakai kuota HP, dan tetap lanjut walau app ditutup.</p>
+        <button class="btn p" id="pgo" ${setupOk() ? '' : 'disabled'}>${ic('cloud')}Mulai pindahkan</button>
+      </form>
+      <div class="psec"><span>Pemindahan</span><button class="lnk" data-a="setup">Pengaturan server</button></div>
+      <div id="plist">${jobs.length ? jobs.map(jobCard).join('') : '<p class="pnote empty">Belum ada pemindahan.</p>'}</div>`;
+    const ta = body().querySelector('#plk');
+    const chips = () => {
+      const L = splitLinks(ta.value);
+      body().querySelector('#pchips').innerHTML = L.map((u) => { const c = classify(u); return `<span class="${c ? '' : 'bad'}">${esc(c ? c.label : 'Link tidak dikenali')}</span>`; }).join('');
+    };
+    ta.oninput = chips;
+    chips();
+    body().querySelector('#pf').onsubmit = (e) => { e.preventDefault(); start(); };
+  }
+
+  function renderSetup() {
+    const ready = srv?.ready;
+    body().innerHTML = `
+      <div class="pstep"><b>1. Kunci pemindahan</b>
+        <p>Salin kunci ini, lalu di Vercel project <b>awanku-drive</b> buka Settings, Environment Variables, tambah <code>AWK_TRANSFER_KEY</code> dengan isi kunci ini, simpan, lalu Redeploy.</p>
+        <div class="pkey"><input id="pk" readonly value="${esc(key())}"><button class="btn" data-a="copy">Salin</button></div>
+        <details><summary>Pakai kunci dari HP atau browser lain</summary><div class="pkey"><input id="pk2" placeholder="Tempel kunci"><button class="btn" data-a="usekey">Pakai</button></div></details>
+        <p class="pm">${srvErr ? esc(eText(srvErr)) : srv ? 'Kunci cocok dengan server.' : 'Memeriksa…'}</p>
+      </div>
+      <div class="pstep"><b>2. Login server</b>
+        <p>Server memakai login Telegram tersendiri bernama "Awanku Drive Server". Login ini tersimpan terkunci di GitHub, tidak terlihat oleh siapa pun, dan bisa dicabut kapan saja di Telegram, Pengaturan, Perangkat, tanpa mengeluarkan app ini.</p>
+        <p class="pm">${ready ? (ready.session ? 'Sudah tersambung.' : 'Belum tersambung.') : ''}</p>
+        <button class="btn p" data-a="link" ${srvErr ? 'disabled' : ''}>${ready?.session ? 'Sambungkan ulang' : 'Sambungkan login server'}</button>
+      </div>
+      <div class="pstep"><b>3. Kunci Google API (opsional)</b>
+        <p>Tanpa kunci ini, folder Google Drive hanya terbaca 50 item per folder. Buat kunci di Google Cloud Console (aktifkan Google Drive API), lalu tempel di sini.</p>
+        <div class="pkey"><input id="pg" placeholder="${ready?.gkey ? 'Sudah terpasang' : 'AIza…'}" autocomplete="off"><button class="btn" data-a="gkey" ${srvErr ? 'disabled' : ''}>Simpan</button></div>
+      </div>
+      <button class="btn" data-a="back">Kembali</button>`;
+  }
+
+  function render() {
+    if (!alive) return;
+    if (view === 'setup') renderSetup();
+    else renderMain();
+  }
+
+  async function refreshJobs() {
+    try {
+      jobs = (await remote('listJobs')).sort((a, b) => (b.t || 0) - (a.t || 0));
+      for (const j of jobs) {
+        const p = prev.get(j.jid);
+        if (p && (p.fd !== j.fd || p.st !== j.st)) changed = true;
+        prev.set(j.jid, j);
+      }
+    } catch (e) { console.error(e); }
+  }
+  async function refreshSrv() {
+    try { srv = await api('GET'); srvErr = null; } catch (e) { srvErr = e; srv = null; }
+  }
+  let tick = 0;
+  async function poll() {
+    if (!alive) return;
+    const busy = jobs.some((j) => j.st === 'jalan' || j.st === 'antre');
+    await Promise.all([refreshJobs(), tick % 4 === 0 ? refreshSrv() : null]);
+    tick++;
+    // jangan menimpa input yang sedang diketik di layar pengaturan
+    if (alive && !(view === 'setup' && body().contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) {
+      if (view === 'main') {
+        const list = body().querySelector('#plist');
+        const sl = body().querySelector('.pwarn, .pok, .pnote');
+        if (list) list.innerHTML = jobs.length ? jobs.map(jobCard).join('') : '<p class="pnote empty">Belum ada pemindahan.</p>';
+        if (sl && sl.parentElement === body()) sl.outerHTML = serverLine();
+        const go = body().querySelector('#pgo');
+        if (go) go.disabled = !setupOk();
+      } else render();
+    }
+    timer = setTimeout(poll, busy ? 5000 : 12000);
+  }
+
+  async function start() {
+    const ta = body().querySelector('#plk');
+    const links = splitLinks(ta.value);
+    if (!links.length) return toast('Tempel minimal satu link');
+    const bad = links.filter((u) => !classify(u));
+    if (bad.length) return toast(bad.length === 1 ? 'Ada link yang belum didukung. Mega perlu link lengkap dengan kuncinya (#…).' : `${bad.length} link belum didukung`);
+    const go = body().querySelector('#pgo');
+    go.disabled = true;
+    try {
+      const j = await remote('addJob', { links, name: body().querySelector('#pnm').value.trim(), parent: h.folder.id, where: h.folder.name });
+      jobs.unshift(j);
+      ta.value = '';
+      body().querySelector('#pnm').value = '';
+      try { await kick(j.msgId); toast('Pemindahan masuk antrean server'); }
+      catch (e) { toast('Tersimpan di antrean, tapi server belum bisa dijalankan: ' + eText(e)); }
+      await refreshSrv();
+    } catch (e) {
+      toast('Gagal menambah: ' + errText(e));
+    }
+    render();
+  }
+
+  async function linkServer() {
+    const btn = body().querySelector('[data-a="link"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Menyambungkan…'; }
+    try {
+      let r = await remote('linkServer', { base: BASE, key: key() });
+      while (r === 'password') {
+        const pw = await askPassword();
+        if (pw == null) { await remote('cancelLinkServer'); render(); return; }
+        try { r = await remote('linkServerPassword', pw); }
+        catch (e) { if (e.errorMessage === 'PASSWORD_HASH_INVALID') { toast('Kata sandi salah, coba lagi'); continue; } throw e; }
+      }
+      toast('Login server tersambung');
+      await refreshSrv();
+      view = 'main';
+      // antrean yang menunggu login server langsung dijalankan
+      if (jobs.some((j) => j.st === 'antre')) kick().catch(() => {});
+    } catch (e) {
+      toast('Gagal menyambungkan: ' + eText(e));
+    }
+    render();
+  }
+
+  function askPassword() {
+    return new Promise((res) => {
+      body().innerHTML = `<form class="pstep" id="ppw"><b>Verifikasi dua langkah</b><p>Akun Telegram kamu memakai kata sandi tambahan. Masukkan sekali untuk menyetujui login server. Kata sandi ini tidak disimpan.</p><input id="ppi" type="password" autocomplete="current-password" required><div class="row"><button type="button" class="btn" id="ppc">Batal</button><button class="btn p">Lanjut</button></div></form>`;
+      body().querySelector('#ppi').focus();
+      body().querySelector('#ppc').onclick = () => res(null);
+      body().querySelector('#ppw').onsubmit = (e) => { e.preventDefault(); res(body().querySelector('#ppi').value); };
+    });
+  }
+
+  async function jobAct(a, msgId) {
+    msgId = +msgId;
+    try {
+      if (a === 'stop') { await remote('editJob', msgId, { st: 'batal', cur: null }); toast('Dibatalkan'); }
+      else if (a === 'retry') {
+        await remote('editJob', msgId, { st: 'antre', er: [], nf: 0, pass: 0, cur: null, t1: null });
+        await kick(msgId).catch((e) => toast('Server belum bisa dijalankan: ' + eText(e)));
+      } else if (a === 'del') {
+        await remote('deleteJobs', [msgId]);
+        jobs = jobs.filter((j) => j.msgId !== msgId);
+      }
+    } catch (e) { toast(errText(e)); }
+    await refreshJobs();
+    render();
+  }
+
+  body().onclick = async (e) => {
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    const a = b.dataset.a;
+    if (a === 'setup') { view = 'setup'; render(); }
+    else if (a === 'back') { view = 'main'; render(); }
+    else if (a === 'kick') {
+      b.disabled = true;
+      try { await kick(); toast('Server dijalankan'); await refreshSrv(); } catch (err) { toast(eText(err)); }
+      render();
+    } else if (a === 'copy') {
+      try { await navigator.clipboard.writeText(key()); toast('Kunci disalin'); }
+      catch { const i = body().querySelector('#pk'); i.select(); document.execCommand?.('copy'); toast('Kunci disalin'); }
+    } else if (a === 'usekey') {
+      const v = body().querySelector('#pk2').value.trim();
+      if (!/^awk_[\w-]{20,}$/.test(v)) return toast('Kunci tidak valid');
+      LS.set(KEY, v);
+      await refreshSrv();
+      render();
+    } else if (a === 'link') linkServer();
+    else if (a === 'gkey') {
+      const v = body().querySelector('#pg').value.trim();
+      if (!v) return;
+      b.disabled = true;
+      try { await api('POST', { act: 'setup', gkey: v }); toast('Kunci Google tersimpan'); body().querySelector('#pg').value = ''; await refreshSrv(); }
+      catch (err) { toast(eText(err)); }
+      render();
+    } else if (b.dataset.m) jobAct(a, b.dataset.m);
+  };
+
+  render();
+  poll();
+}

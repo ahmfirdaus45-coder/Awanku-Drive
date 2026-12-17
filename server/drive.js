@@ -1,0 +1,293 @@
+// Drive Awanku di Telegram, versi Node (dipakai runner GitHub Actions).
+// Membaca isi channel, membuat folder, dan mengunggah file dengan format yang sama dengan aplikasi.
+import fs from 'node:fs/promises';
+import tg from 'telegram';
+import Helpers from 'telegram/Helpers.js';
+import bigIntMod from 'big-integer';
+import { caption, clipName, parseMeta, rid, fileMeta, folderMeta, pieces, PART_SIZE, UP_PART } from './meta.js';
+
+const { Api } = tg;
+const bigInt = bigIntMod;
+const { generateRandomLong } = Helpers;
+import { JOB_TAG, parseJob, jobText } from '../src/jobs.js';
+export { JOB_TAG, parseJob, jobText };
+const CH_TITLE = 'Awanku Drive';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE|RANDOM_ID_DUPLICATE|MESSAGE_ID_INVALID|MESSAGE_NOT_MODIFIED)/;
+
+/** Jalankan fungsi Telegram dengan percobaan ulang. FLOOD_WAIT ditunggu sesuai permintaan Telegram. */
+export async function retry(fn, { signal, tries = 40, log = () => {} } = {}) {
+  for (let a = 0; ; a++) {
+    if (signal?.aborted) throw new Error('CANCELLED');
+    try {
+      return await fn();
+    } catch (e) {
+      if (signal?.aborted) throw new Error('CANCELLED');
+      if (e.seconds) { // FLOOD_WAIT_X / SLOWMODE_WAIT_X
+        log(`Telegram minta jeda ${e.seconds} detik`);
+        await sleep(e.seconds * 1000 + 1000);
+        continue;
+      }
+      const badReq = e.code >= 400 && e.code < 500 && e.code !== 420;
+      if (badReq || FATAL.test(e.errorMessage || '') || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= tries) throw e;
+      await sleep(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
+    }
+  }
+}
+
+export class Drive {
+  constructor(client, { log = console.log } = {}) {
+    this.client = client;
+    this.log = log;
+    this.peer = null;
+    this.input = null;
+    this.folders = new Map(); // id -> { id, n, p, t }
+    this.files = new Map(); // id -> { id, n, p, s, t, c, parts: [{i, msgId, size}] }
+  }
+
+  usePeer(id, hash) {
+    this.peer = new Api.InputPeerChannel({ channelId: bigInt(id), accessHash: bigInt(hash) });
+    this.input = new Api.InputChannel({ channelId: bigInt(id), accessHash: bigInt(hash) });
+  }
+
+  /** Buka channel penyimpanan: pakai id:hash dari aplikasi kalau ada, kalau gagal cari menurut judul. */
+  async open(saved) {
+    if (saved && /^\d+:-?\d+$/.test(saved)) {
+      const [id, hash] = saved.split(':');
+      this.usePeer(id, hash);
+      try {
+        await retry(() => this.client.invoke(new Api.channels.GetChannels({ id: [this.input] })));
+        return;
+      } catch (e) {
+        if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e.errorMessage || '')) throw e;
+      }
+    }
+    for await (const d of this.client.iterDialogs({})) {
+      const c = d.entity;
+      if (c instanceof Api.Channel && c.broadcast && c.creator && c.title === CH_TITLE) {
+        return this.usePeer(c.id.toString(), c.accessHash.toString());
+      }
+    }
+    throw new Error('Channel "Awanku Drive" tidak ditemukan. Buka aplikasi sekali supaya channel dibuat.');
+  }
+
+  /** Baca seluruh isi Drive (folder & file) untuk mencari folder tujuan dan file yang sudah ada. */
+  async load() {
+    this.folders.clear();
+    this.files.clear();
+    for await (const m of this.client.iterMessages(this.peer, {})) {
+      const meta = parseMeta(m.message);
+      if (!meta?.id) continue;
+      if (meta.k === 'd') {
+        if (!this.folders.has(meta.id)) this.folders.set(meta.id, { id: meta.id, n: meta.n, p: meta.p || 'root', t: !!meta.t, msgId: m.id });
+      } else if (meta.k === 'f' && m.media?.document) {
+        let f = this.files.get(meta.id);
+        if (!f) this.files.set(meta.id, (f = { id: meta.id, parts: [] }));
+        const i = meta.i || 0;
+        if (!f.parts.some((p) => p.i === i)) f.parts.push({ i, msgId: m.id, size: Number(m.media.document.size) });
+        else f.parts.find((p) => p.i === i).dup = (f.parts.find((p) => p.i === i).dup || []).concat(m.id);
+        if (i === 0) Object.assign(f, { n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c: meta.c || 1 });
+      }
+    }
+    for (const f of this.files.values()) {
+      f.parts.sort((a, b) => a.i - b.i);
+      f.broken = f.n == null || f.parts.length !== (f.c || 1) || f.parts.some((p, i) => p.i !== i);
+    }
+    this.log(`Isi Drive: ${this.folders.size} folder, ${this.files.size} file`);
+  }
+
+  /** Folder anak bernama `name` di `parent` (yang tidak di sampah), atau null. */
+  childFolder(parent, name) {
+    const want = clipName(name).toLowerCase();
+    for (const f of this.folders.values()) if (!f.t && f.p === parent && f.n?.toLowerCase() === want) return f;
+    return null;
+  }
+
+  /** File utuh bernama `name` di `parent` (ukuran sama kalau `size` diberi), atau null. */
+  existing(parent, name, size) {
+    const want = clipName(name).toLowerCase();
+    for (const f of this.files.values()) {
+      if (f.t || f.broken || f.p !== parent || f.n?.toLowerCase() !== want) continue;
+      if (size == null || size <= 0 || f.parts.reduce((a, p) => a + p.size, 0) === size || f.s === size) return f;
+    }
+    return null;
+  }
+
+  async createFolder(name, parent) {
+    const meta = folderMeta({ id: rid(), name, parent, cr: Date.now() });
+    const randomId = generateRandomLong();
+    const r = await retry(() => this.client.invoke(new Api.messages.SendMessage({ peer: this.peer, message: caption(meta), randomId })));
+    const msgId = findMsgId(r);
+    const f = { id: meta.id, n: meta.n, p: parent, t: false, msgId };
+    this.folders.set(f.id, f);
+    return f;
+  }
+
+  /** Folder `name` di `parent`: pakai yang sudah ada, kalau belum ada dibuat. */
+  async ensureFolder(name, parent) {
+    return this.childFolder(parent, name) || this.createFolder(name, parent);
+  }
+
+  /** Hapus sisa upload setengah jadi (file rusak) supaya tidak dobel. */
+  async removeItem(id) {
+    const f = this.files.get(id);
+    if (!f) return;
+    const ids = f.parts.flatMap((p) => [p.msgId, ...(p.dup || [])]);
+    for (let i = 0; i < ids.length; i += 100) {
+      await retry(() => this.client.invoke(new Api.channels.DeleteMessages({ channel: this.input, id: ids.slice(i, i + 100) }))).catch(() => {});
+    }
+    this.files.delete(id);
+  }
+
+  /**
+   * Unggah file lokal ke folder `parent`. Hasil: item file.
+   * opts: { name, mime, thumb: { path, w, h, dur, video }, workers, signal, onProg(bytesDone), itemId }
+   */
+  async uploadFile(path, opts) {
+    const st = await fs.stat(path);
+    const size = st.size;
+    if (!(size > 0)) throw new Error('File kosong tidak bisa diunggah');
+    const name = clipName(opts.name);
+    const plan = pieces(size, name, opts.partSize || PART_SIZE);
+    const id = opts.itemId || rid();
+    const cr = Date.now();
+    const fh = await fs.open(path, 'r');
+    const item = { id, n: name, p: opts.parent, s: size, t: false, c: plan.length, parts: [] };
+    this.files.set(id, item);
+    let base = 0;
+    try {
+      for (const pc of plan) {
+        const len = pc.end - pc.start;
+        const input = await this.uploadBytes(fh, pc.start, len, pc.name, {
+          workers: opts.workers || 6,
+          signal: opts.signal,
+          onProg: (b) => opts.onProg?.(base + b),
+        });
+        const meta = fileMeta({ id, i: pc.i, count: plan.length, name, parent: opts.parent, mime: opts.mime, size, cr });
+        const attributes = [new Api.DocumentAttributeFilename({ fileName: pc.name })];
+        let thumb;
+        if (pc.i === 0 && opts.thumb?.path) {
+          try {
+            const tb = await fs.readFile(opts.thumb.path);
+            const th = await fs.open(opts.thumb.path, 'r');
+            try { thumb = await this.uploadBytes(th, 0, tb.length, 'thumb.jpg', { workers: 1, signal: opts.signal }); } finally { await th.close(); }
+            if (opts.thumb.video) attributes.push(new Api.DocumentAttributeVideo({ duration: opts.thumb.dur || 0, w: opts.thumb.w || 0, h: opts.thumb.h || 0, supportsStreaming: true }));
+            else if (opts.thumb.w) attributes.push(new Api.DocumentAttributeImageSize({ w: opts.thumb.w, h: opts.thumb.h }));
+          } catch (e) {
+            if (opts.signal?.aborted) throw e;
+            thumb = undefined;
+          }
+        }
+        const randomId = generateRandomLong();
+        let msg;
+        for (let a = 0; ; a++) {
+          try {
+            const r = await retry(() => this.client.invoke(new Api.messages.SendMedia({
+              peer: this.peer,
+              media: new Api.InputMediaUploadedDocument({
+                file: input.file,
+                mimeType: plan.length > 1 ? 'application/octet-stream' : (opts.mime || 'application/octet-stream'),
+                attributes,
+                thumb,
+                forceFile: true,
+              }),
+              message: caption(meta),
+              randomId,
+            })), { signal: opts.signal });
+            msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document) || { id: findMsgId(r) };
+            break;
+          } catch (e) {
+            if (e.errorMessage === 'RANDOM_ID_DUPLICATE') { msg = await this.findSent(id, pc.i); if (msg) break; }
+            const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
+            if (!miss || a > 50) throw e;
+            await input.sendPart(Number(miss[1]));
+          }
+        }
+        item.parts.push({ i: pc.i, msgId: msg.id, size: len });
+        base += len;
+        opts.onProg?.(base);
+      }
+    } finally {
+      await fh.close();
+    }
+    item.broken = false;
+    return item;
+  }
+
+  /** Kirim byte [start, start+len) file sebagai satu file Telegram (bagian 512 KB, beberapa sekaligus). */
+  async uploadBytes(fh, start, len, name, { workers = 6, signal, onProg } = {}) {
+    const total = Math.max(1, Math.ceil(len / UP_PART));
+    const big = len > 10 * 1024 * 1024;
+    const fileId = generateRandomLong();
+    const partLen = (i) => Math.min(UP_PART, len - i * UP_PART);
+    const sendPart = async (i) => {
+      const buf = Buffer.alloc(partLen(i));
+      const { bytesRead } = await fh.read(buf, 0, buf.length, start + i * UP_PART);
+      if (bytesRead !== buf.length) throw new Error('File sumber terbaca tidak lengkap');
+      await retry(() => this.client.invoke(big
+        ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes: buf })
+        : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes: buf })), { signal });
+    };
+    let next = 0, sent = 0, lastT = 0;
+    const work = async () => {
+      while (next < total) {
+        if (signal?.aborted) throw new Error('CANCELLED');
+        const i = next++;
+        await sendPart(i);
+        sent += partLen(i);
+        const now = Date.now();
+        if (now - lastT > 1000 || sent === len) { lastT = now; onProg?.(sent); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(big ? workers : 1, total) }, work));
+    const file = big
+      ? new Api.InputFileBig({ id: fileId, parts: total, name })
+      : new Api.InputFile({ id: fileId, parts: total, name, md5Checksum: '' });
+    return { file, sendPart };
+  }
+
+  async findSent(id, i) {
+    for await (const m of this.client.iterMessages(this.peer, { limit: 50 })) {
+      const meta = parseMeta(m.message);
+      if (meta?.id === id && (meta.i || 0) === i && m.media?.document) return m;
+    }
+    return null;
+  }
+
+  // ---------- catatan pemindahan (#awkjob) ----------
+  // Pesan teks biasa di channel yang sama. Aplikasi mengabaikannya di daftar Drive
+  // (tidak ada tag #awkdrive), tapi membacanya untuk menampilkan antrean & progres.
+
+  async jobs() {
+    const out = [];
+    for await (const m of this.client.iterMessages(this.peer, { search: JOB_TAG, limit: 200 })) {
+      const j = parseJob(m.message);
+      if (j) out.push({ ...j, msgId: m.id });
+    }
+    return out;
+  }
+
+  async job(msgId) {
+    const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }));
+    const j = m && parseJob(m.message);
+    return j ? { ...j, msgId } : null;
+  }
+
+  async saveJob(job) {
+    const { msgId, ...data } = job;
+    const text = jobText(data);
+    try {
+      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6 });
+    } catch (e) {
+      if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
+    }
+  }
+}
+
+export function findMsgId(updates) {
+  const list = updates.updates || [];
+  for (const u of list) if (u.message?.id) return u.message.id;
+  for (const u of list) if (u instanceof Api.UpdateMessageID) return u.id;
+  return updates.id;
+}

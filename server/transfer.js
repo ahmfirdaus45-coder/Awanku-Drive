@@ -1,0 +1,369 @@
+// Pemindahan dari link ke Awanku Drive, dijalankan di GitHub Actions (workflow "Pindah dari link").
+//
+// Antrean disimpan sebagai pesan catatan (#awkjob) di channel Drive milik pengguna sendiri.
+// Aplikasi menambah catatan lalu "membangunkan" workflow; runner ini mengerjakan semua catatan yang
+// antre satu per satu, menulis progres ke catatan itu, dan menyambung dirinya sendiri ke run baru
+// sebelum batas 6 jam GitHub tercapai. File yang sudah ada (nama + ukuran sama) dilewati, jadi
+// pemindahan yang terputus/gagal cukup dijalankan ulang.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import tg from 'telegram';
+import { StringSession } from 'telegram/sessions/index.js';
+import { Drive } from './drive.js';
+import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
+import { shortLink } from './links.js';
+import { clipName } from './meta.js';
+import { guessMime } from '../src/mime.js';
+
+const { TelegramClient } = tg;
+const env = process.env;
+const T0 = Date.now();
+const MIN = 60 * 1000;
+const SOFT = Number(env.AWK_SOFT_MIN || 320) * MIN; // jangan mulai file baru lewat dari ini
+const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang sedang jalan (job dibatasi 355 menit)
+const WORK = env.AWK_WORK || '/tmp/awk';
+const MAX_CHAIN = 60;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const elapsed = () => Date.now() - T0;
+
+const hard = new AbortController();
+setTimeout(() => hard.abort(), Math.max(0, HARD - elapsed())).unref();
+
+// ---------- GitHub: sambung ke run berikutnya ----------
+const GH = env.GITHUB_API_URL || 'https://api.github.com';
+async function gh(p, init = {}) {
+  const r = await fetch(`${GH}/repos/${env.GITHUB_REPOSITORY}${p}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(init.headers || {}) },
+  });
+  if (!r.ok && r.status !== 204) throw new Error(`GitHub ${r.status}`);
+  return r.status === 204 ? null : r.json();
+}
+async function chain(reason) {
+  const n = Number(env.AWK_LANJUT || 0) + 1;
+  if (n > MAX_CHAIN) { log('Batas sambungan run tercapai, berhenti'); return false; }
+  try {
+    const runs = await gh(`/actions/workflows/transfer.yml/runs?per_page=20`);
+    const waiting = (runs.workflow_runs || []).some((r) => String(r.id) !== env.GITHUB_RUN_ID && ['queued', 'pending', 'waiting', 'requested'].includes(r.status));
+    if (!waiting) {
+      await gh(`/actions/workflows/transfer.yml/dispatches`, {
+        method: 'POST',
+        body: JSON.stringify({ ref: env.GITHUB_REF_NAME || 'main', inputs: { channel: env.AWK_CHANNEL || '', lanjut: String(n) } }),
+      });
+    }
+    log(`Disambung ke run berikutnya (${reason})`);
+    return true;
+  } catch (e) {
+    log('Gagal menyambung run:', e.message);
+    return false;
+  }
+}
+
+// ---------- alat bantu ----------
+async function freeBytes(dir) {
+  try { const s = await fs.statfs(dir); return s.bavail * s.bsize; } catch { return Infinity; }
+}
+
+async function makeThumb(abs, mime, dir) {
+  const video = mime.startsWith('video/');
+  if (!video && !/^image\/(jpeg|png|webp|gif)$/.test(mime)) return null;
+  const signal = AbortSignal.timeout(90 * 1000);
+  try {
+    const pr = await sh('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', abs], { signal, quiet: true });
+    const j = JSON.parse(pr.out.slice(pr.out.indexOf('{')));
+    const w = j.streams?.[0]?.width || 0, h = j.streams?.[0]?.height || 0;
+    const dur = Math.round(Number(j.format?.duration) || 0);
+    if (!w || !h) return null;
+    const out = path.join(dir, 'awk-thumb.jpg');
+    const at = video ? String(Math.min(dur * 0.2, 20) || 1) : '0';
+    const vf = w >= h ? 'scale=320:-2' : 'scale=-2:320';
+    const r = await sh('ffmpeg', ['-y', '-v', 'error', ...(video ? ['-ss', at] : []), '-i', abs, '-frames:v', '1', '-vf', vf, '-q:v', '6', out], { signal, quiet: true });
+    if (r.code !== 0) return null;
+    const st = await fs.stat(out);
+    if (st.size > 200 * 1024) return null;
+    return { path: out, w, h, dur, video };
+  } catch {
+    return null;
+  }
+}
+
+const fmtB = (b) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(2)} GB` : `${(b / (1 << 20)).toFixed(1)} MB`);
+
+// ---------- satu pemindahan ----------
+class Job {
+  constructor(drive, data) {
+    this.drive = drive;
+    this.d = data;
+    this.lastSave = 0;
+    this.saving = null;
+  }
+  /** Simpan progres ke catatan (paling sering tiap 15 detik kecuali `force`). Pembatalan dari aplikasi dihormati. */
+  async save(force = false) {
+    if (!force && Date.now() - this.lastSave < 15000) return;
+    if (this.saving) { await this.saving.catch(() => {}); if (!force) return; }
+    this.lastSave = Date.now();
+    this.saving = (async () => {
+      const now = await this.drive.job(this.d.msgId).catch(() => null);
+      if (now?.st === 'batal' || now == null) this.cancelled = true;
+      if (this.cancelled && this.d.st !== 'batal') { this.d.st = 'batal'; this.d.cur = null; }
+      this.d.upd = Date.now();
+      await this.drive.saveJob(this.d);
+    })().finally(() => { this.saving = null; });
+    await this.saving.catch((e) => log('Catatan gagal disimpan:', e.message));
+  }
+}
+
+async function processJob(drive, d) {
+  const job = new Job(drive, d);
+  const gkey = env.GDRIVE_API_KEY || '';
+  d.st = 'jalan';
+  d.rn = (d.rn || 0) + 1;
+  d.t0 ||= Date.now();
+  d.err = '';
+  d.cur = null;
+  await job.save(true);
+  if (job.cancelled) return 'batal';
+
+  // Sisa upload setengah jadi dari run sebelumnya: buang supaya tidak dobel
+  if (d.it && drive.files.get(d.it)?.broken) { log('Membersihkan upload yang terputus'); await drive.removeItem(d.it); }
+  d.it = null;
+
+  const dest0 = d.p && d.p !== 'root' && drive.folders.get(d.p) && !drive.folders.get(d.p).t ? d.p : 'root';
+  const folderCache = new Map();
+  const folderFor = async (base, rel) => {
+    let cur = base;
+    for (const seg of rel) {
+      const k = `${cur}/${seg.toLowerCase()}`;
+      if (!folderCache.has(k)) folderCache.set(k, (await drive.ensureFolder(seg, cur)).id);
+      cur = folderCache.get(k);
+    }
+    return cur;
+  };
+
+  const links = d.links || [];
+  const single = links.length === 1;
+  let failures = [];
+  for (let pass = 1; pass <= 3; pass++) {
+    failures = [];
+    const quota = [];
+    let total = 0, totalB = 0, done = 0, doneB = 0, skipped = 0;
+    d.pass = pass;
+    for (let li = 0; li < links.length; li++) {
+      const link = links[li];
+      if (job.cancelled) return 'batal';
+      if (elapsed() > SOFT) return 'waktu';
+      let src;
+      try {
+        src = await resolveLink(link, { gkey, tmp: path.join(WORK, 'meta'), signal: hard.signal, log });
+      } catch (e) {
+        failures.push({ n: shortLink(link), e: e.message });
+        continue;
+      }
+      if (src.note && !d.notes?.includes(src.note)) d.notes = [...(d.notes || []), src.note];
+      // Nama dari pengguna dipakai untuk folder utama (satu link) atau nama file (satu file)
+      const title = single && src.folder && d.name ? d.name : src.title;
+      if (single && src.folder) d.n = title;
+      const base = src.folder && !src.bulk ? await folderFor(dest0, [clipName(title)]) : dest0;
+      total += src.entries.length;
+      totalB += src.entries.reduce((a, e) => a + (e.size || 0), 0);
+      d.ft = Math.max(d.ft || 0, total);
+      d.bt = Math.max(d.bt || 0, totalB);
+
+      // Unduhan satu file di depan sementara file sekarang diunggah
+      const dlDir = (k) => path.join(WORK, 'dl', String(k));
+      const start = (e, k) => {
+        const dir = dlDir(k);
+        const p = (async () => {
+          await fs.rm(dir, { recursive: true, force: true });
+          return e.fetch(dir, {
+            signal: hard.signal,
+            onProg: (b) => { if (d.cur?.k === k) { d.cur.b = b; d.cur.ph = 'unduh'; job.save(); } },
+          });
+        })();
+        p.catch(() => {});
+        return p;
+      };
+      const knownDone = async (e) => {
+        if (!e.name) return false;
+        const fid = await folderFor(base, e.rel.map(clipName));
+        return !!drive.existing(fid, e.name, e.size);
+      };
+
+      let ahead = null; // { idx, p }
+      for (let ei = 0; ei < src.entries.length; ei++) {
+        const e = src.entries[ei];
+        const k = `${li}-${ei}`;
+        if (job.cancelled) return 'batal';
+        if (elapsed() > SOFT) return 'waktu';
+        if (e.skip) { skipped++; done++; d.fd = done; d.sk = skipped; continue; }
+        if (await knownDone(e)) { done++; doneB += e.size || 0; d.fd = done; d.bd = doneB; await job.save(); continue; }
+
+        d.cur = { k, n: e.name || shortLink(link), ph: 'unduh', b: 0, s: e.size || 0 };
+        await job.save();
+        let files;
+        const dir = dlDir(k);
+        try {
+          const free = await freeBytes(WORK);
+          if (e.size && e.size > free - 512 * 1024 * 1024) throw new Error(`File ${fmtB(e.size)} lebih besar dari ruang disk server (${fmtB(free)})`);
+          const p = ahead?.idx === ei ? ahead.p : start(e, k);
+          ahead = null;
+          // Mulai unduh file berikutnya kalau disk cukup
+          const nx = src.entries[ei + 1];
+          if (nx && !nx.skip && !src.bulk && nx.size != null && nx.size + (e.size || 0) * 2 + 2 * 1024 ** 3 < free && !(await knownDone(nx))) {
+            ahead = { idx: ei + 1, p: start(nx, `${li}-${ei + 1}`) };
+          }
+          files = await p;
+          if (!files.length) throw new Error('Tidak ada file yang terunduh');
+          if (src.bulk && files.length > 1) { total += files.length - 1; d.ft = Math.max(d.ft || 0, total); }
+        } catch (err) {
+          await fs.rm(dir, { recursive: true, force: true });
+          if (hard.signal.aborted) return 'waktu';
+          if (err instanceof QuotaError || err.quota) quota.push(e);
+          else failures.push({ n: e.name || shortLink(link), e: err.message });
+          log('Gagal:', e.name || link, '-', err.message);
+          continue;
+        }
+
+        for (const f of files) {
+          if (job.cancelled) break;
+          const rel = src.bulk ? f.rel : e.rel;
+          const fid = await folderFor(base, rel.map(clipName));
+          let name = files.length === 1 && e.name ? e.name : f.name;
+          if (single && files.length === 1 && src.entries.length === 1 && d.name) name = d.name;
+          const size = (await fs.stat(f.abs)).size;
+          if (drive.existing(fid, name, size)) { done++; doneB += size; continue; }
+          const mime = guessMime(name);
+          d.cur = { k, n: name, ph: 'unggah', b: 0, s: size };
+          const thumb = await makeThumb(f.abs, mime, dir);
+          const itemId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+          d.it = itemId;
+          await job.save(true);
+          const t1 = Date.now();
+          try {
+            await drive.uploadFile(f.abs, {
+              name, parent: fid, mime, thumb, itemId, workers: 8, signal: hard.signal,
+              onProg: (b) => { if (d.cur) { d.cur.b = b; d.cur.v = Math.round(b / Math.max(1, (Date.now() - t1) / 1000)); } job.save(); },
+            });
+            d.it = null;
+            done++;
+            doneB += size;
+            log(`Selesai: ${name} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk)`);
+          } catch (err) {
+            if (hard.signal.aborted) return 'waktu';
+            if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(err.errorMessage || '')) throw err;
+            await drive.removeItem(itemId).catch(() => {});
+            d.it = null;
+            failures.push({ n: name, e: err.errorMessage || err.message });
+            log('Gagal unggah:', name, '-', err.errorMessage || err.message);
+          }
+          d.fd = done; d.bd = doneB;
+          await job.save();
+        }
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+      if (ahead) { await ahead.p.catch(() => {}); ahead = null; }
+    }
+    d.ft = total; d.bt = Math.max(totalB, doneB); d.fd = done; d.bd = doneB; d.sk = skipped;
+    // File yang kena batas unduhan: ditunggu lalu dicoba lagi di putaran berikutnya
+    if (quota.length) failures.push(...quota.map((e) => ({ n: e.name || 'file', e: 'Batas unduhan sumber tercapai, coba lagi nanti', q: 1 })));
+    if (!failures.length) break;
+    if (pass < 3) {
+      const wait = quota.length ? 10 * MIN : MIN;
+      if (elapsed() + wait > SOFT) return 'waktu';
+      d.cur = { n: `Menunggu ${Math.round(wait / MIN)} menit sebelum mencoba lagi ${failures.length} file`, ph: 'tunggu' };
+      await job.save(true);
+      await sleep(wait);
+    }
+  }
+  d.cur = null;
+  d.er = failures.slice(0, 15).map((f) => ({ n: String(f.n).slice(0, 80), e: String(f.e).slice(0, 120) }));
+  d.nf = failures.length;
+  d.st = failures.length && !d.fd ? 'gagal' : 'selesai';
+  d.t1 = Date.now();
+  await job.save(true);
+  return d.st;
+}
+
+// ---------- utama ----------
+async function main() {
+  await fs.mkdir(WORK, { recursive: true });
+  const sess = env.AWK_TG_SESSION || '';
+  if (!sess) fatal('Login server belum disambungkan. Buka aplikasi > Pindah dari link > Siapkan.');
+  if (!env.TG_API_ID || !env.TG_API_HASH) fatal('Secret TG_API_ID / TG_API_HASH belum diisi.');
+
+  const ss = new StringSession(sess);
+  // Sesi dibuat di aplikasi (WebSocket). Di runner dipakai TCP ke alamat IP pusat data yang sama.
+  const DC = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
+  if (DC[ss.dcId]) ss.setDC(ss.dcId, DC[ss.dcId], 443);
+  const client = new TelegramClient(ss, Number(env.TG_API_ID), env.TG_API_HASH, {
+    connectionRetries: 10, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 0,
+    deviceModel: 'Awanku Drive Server', systemVersion: 'GitHub Actions', appVersion: '1.0',
+  });
+  client.setLogLevel('error');
+  await client.connect();
+  try {
+    await client.getMe();
+  } catch (e) {
+    fatal(`Login server tidak berlaku (${e.errorMessage || e.message}). Sambungkan lagi dari aplikasi.`);
+  }
+
+  const drive = new Drive(client, { log });
+  await drive.open(env.AWK_CHANNEL || '');
+  await drive.load();
+
+  const tried = new Set();
+  for (;;) {
+    const all = await drive.jobs();
+    const want = Number(env.AWK_NOTE || 0);
+    const queue = all
+      .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid))
+      .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
+    const d = queue[0];
+    if (!d) { log('Antrean kosong'); break; }
+    tried.add(d.jid);
+    log(`Mulai pemindahan "${d.n}" (${(d.links || []).length} link)`);
+    const r = await processJob(drive, d);
+    log(`Pemindahan "${d.n}": ${r}`);
+    if (r === 'waktu') {
+      d.cur = { n: 'Melanjutkan di sesi server berikutnya…', ph: 'tunggu' };
+      d.st = 'jalan';
+      await drive.saveJob(d).catch(() => {});
+      await chain('batas waktu');
+      break;
+    }
+    if (elapsed() > SOFT) { await chain('batas waktu'); break; }
+  }
+  await client.disconnect().catch(() => {});
+}
+
+function fatal(msg) {
+  console.log(`AWK_FATAL ${msg}`);
+  process.exit(2);
+}
+
+// Mode uji: hanya baca link & unduh (tanpa Telegram), untuk mengecek alat unduh di runner.
+async function uji() {
+  const { splitLinks } = await import('./links.js');
+  for (const link of splitLinks(env.AWK_LINKS || '')) {
+    const src = await resolveLink(link, { gkey: env.GDRIVE_API_KEY || '', tmp: path.join(WORK, 'meta'), log });
+    log(`${shortLink(link)}: "${src.title}", ${src.entries.length} entri${src.note ? ` (${src.note})` : ''}`);
+    const e = src.entries.find((x) => !x.skip);
+    if (!e) continue;
+    const dir = path.join(WORK, 'uji');
+    const t = Date.now();
+    const files = await e.fetch(dir, { signal: hard.signal });
+    for (const f of files) {
+      const s = (await fs.stat(f.abs)).size;
+      console.log(`AWK_OK ${JSON.stringify({ n: [...f.rel, f.name].join('/'), s, dtk: Math.round((Date.now() - t) / 1000) })}`);
+    }
+    const th = files[0] && (await makeThumb(files[0].abs, guessMime(files[0].name), dir));
+    log('Thumbnail:', th ? `${th.w}x${th.h}` : 'tidak ada');
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+(env.AWK_UJI === 'true' ? uji() : main()).then(
+  () => process.exit(0),
+  (e) => { console.log(`AWK_FATAL ${String(e?.errorMessage || e?.message || e).slice(0, 300)}`); console.error(e); process.exit(1); },
+);

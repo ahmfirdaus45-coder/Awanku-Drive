@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { classify, splitLinks, shortLink, nameFromUrl } from '../server/links.js';
+import { caption, parseMeta, pieces, fileMeta, clipName, PART_SIZE } from '../server/meta.js';
+import { Drive, jobText, parseJob, JOB_TAG } from '../server/drive.js';
+import { walk, safeName } from '../server/sources.js';
+
+test('format pesan server sama persis dengan aplikasi (core.js)', async () => {
+  const core = await fs.readFile(new URL('../src/worker/core.js', import.meta.url), 'utf8');
+  const mine = await fs.readFile(new URL('../server/meta.js', import.meta.url), 'utf8');
+  const line = (src, start) => src.split('\n').find((l) => l.startsWith(start))?.trim();
+  for (const s of ['const caption =', 'const short =', "const TAG = '#awkdrive'"]) {
+    const a = line(core, s), b = line(mine.replace("export const TAG = '#awkdrive'", "const TAG = '#awkdrive'").replace(/^export /gm, ''), s);
+    assert.ok(a, `core.js punya ${s}`);
+    assert.equal(b, a, s);
+  }
+  assert.match(core, /PART_SIZE = 1950 \* 1024 \* 1024/);
+  assert.equal(PART_SIZE, 1950 * 1024 * 1024);
+});
+
+test('caption bisa dibaca balik dan nama panjang dipotong', () => {
+  const m = fileMeta({ id: 'x1', i: 0, count: 1, name: 'a.mkv', parent: 'root', mime: 'video/x-matroska', size: 10, cr: 5 });
+  assert.deepEqual(parseMeta(caption(m)), m);
+  assert.equal(clipName('x'.repeat(300) + '.mp4').length, 200);
+  assert.ok(clipName('x'.repeat(300) + '.mp4').endsWith('….mp4'));
+});
+
+test('pecahan file besar sama dengan aplikasi', () => {
+  const p = pieces(PART_SIZE * 2 + 5, 'film.mkv');
+  assert.equal(p.length, 3);
+  assert.deepEqual(p.map((x) => x.name), ['film.mkv.part001', 'film.mkv.part002', 'film.mkv.part003']);
+  assert.equal(p[2].end - p[2].start, 5);
+  assert.equal(pieces(100, 'a.txt')[0].name, 'a.txt');
+});
+
+test('jenis link dikenali', () => {
+  assert.equal(classify('https://drive.google.com/drive/folders/1AbCdEfGhIjKlMn?usp=sharing').kind, 'gdrive-folder');
+  assert.equal(classify('https://drive.google.com/drive/u/0/folders/1AbCdEfGhIjKlMn').kind, 'gdrive-folder');
+  const f = classify('https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=drive_link');
+  assert.equal(f.kind, 'gdrive');
+  assert.equal(f.url, 'https://drive.google.com/uc?id=1AbCdEfGhIjKlMn');
+  assert.equal(classify('https://drive.google.com/open?id=1AbCdEfGhIjKlMn').kind, 'gdrive');
+  assert.equal(classify('https://mega.nz/file/abcd1234#key-key-key-key').kind, 'mega');
+  assert.equal(classify('https://mega.nz/folder/abcd1234#key-key-key-key').label, 'Mega (folder)');
+  assert.equal(classify('https://mega.nz/file/abcd'), null); // tanpa kunci
+  const db = classify('https://www.dropbox.com/scl/fi/xyz/film.mp4?rlkey=abc&dl=0');
+  assert.equal(db.kind, 'direct');
+  assert.match(db.url, /dl=1/);
+  assert.equal(classify('https://pixeldrain.com/u/AbC123').url, 'https://pixeldrain.com/api/file/AbC123?download');
+  assert.equal(classify('https://contoh.com/a/b.zip').kind, 'direct');
+  assert.equal(classify('ftp://contoh.com/a'), null);
+  assert.equal(classify('bukan link'), null);
+});
+
+test('tempelan dipecah jadi link unik', () => {
+  const t = 'Ini dia:\nhttps://a.com/1.mp4\n\nhttps://a.com/1.mp4 (https://b.com/2.zip), teks';
+  assert.deepEqual(splitLinks(t), ['https://a.com/1.mp4', 'https://b.com/2.zip']);
+  assert.equal(splitLinks(Array.from({ length: 30 }, (_, i) => `https://a.com/${i}`).join('\n')).length, 20);
+  assert.equal(shortLink('https://www.contoh.com/path/file.mp4?token=rahasia'), 'contoh.com/path/file.mp4');
+  assert.equal(nameFromUrl('https://a.com/x/Film%20Bagus.mkv?x=1'), 'Film Bagus.mkv');
+  assert.equal(safeName('a/b'), 'a_b');
+});
+
+test('catatan pemindahan: dibaca balik, tidak terbaca sebagai item Drive, muat 4096 karakter', () => {
+  const j = { k: 'j', jid: 'j1', st: 'jalan', n: 'Anime', links: ['https://a.com/x'], er: Array.from({ length: 80 }, (_, i) => ({ n: `file ${i} `.repeat(5), e: 'Gagal '.repeat(15) })) };
+  const t = jobText(j);
+  assert.ok(t.length <= 4000);
+  assert.ok(t.includes(JOB_TAG));
+  assert.equal(parseJob(t).jid, 'j1');
+  assert.equal(parseMeta(t), null);
+  assert.equal(parseJob('#awkjob {"k":"d","jid":"x"}'), null);
+});
+
+test('folder hasil unduhan dibaca rekursif', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  await fs.mkdir(path.join(d, 'A', 'B'), { recursive: true });
+  await fs.writeFile(path.join(d, 'A', 'B', 'x.txt'), 'x');
+  await fs.writeFile(path.join(d, 'y.txt'), 'y');
+  await fs.writeFile(path.join(d, 'y.txt.aria2'), 'ctl');
+  const w = await walk(d);
+  assert.deepEqual(w.map((f) => [...f.rel, f.name].join('/')), ['A/B/x.txt', 'y.txt']);
+  await fs.rm(d, { recursive: true, force: true });
+});
+
+// Klien Telegram tiruan untuk menguji unggahan tanpa jaringan
+function fakeClient() {
+  const msgs = [];
+  let id = 100;
+  const calls = { parts: new Map(), sent: [] };
+  return {
+    msgs, calls,
+    async invoke(req) {
+      const k = req.className;
+      if (k === 'upload.SaveBigFilePart' || k === 'upload.SaveFilePart') {
+        const key = String(req.fileId);
+        if (!calls.parts.has(key)) calls.parts.set(key, { total: req.fileTotalParts, got: new Map() });
+        calls.parts.get(key).got.set(req.filePart, req.bytes.length);
+        return true;
+      }
+      if (k === 'messages.SendMedia') {
+        const m = { id: ++id, message: req.message, media: { document: { size: [...calls.parts.get(String(req.media.file.id)).got.values()].reduce((a, b) => a + b, 0) } } };
+        msgs.unshift(m);
+        calls.sent.push(req);
+        return { updates: [{ message: m }] };
+      }
+      if (k === 'messages.SendMessage') {
+        const m = { id: ++id, message: req.message };
+        msgs.unshift(m);
+        return { updates: [{ message: m }] };
+      }
+      throw new Error('tak didukung ' + k);
+    },
+    async *iterMessages() { for (const m of msgs) yield m; },
+  };
+}
+
+test('unggah dari server: bagian 512 KB, caption & pecahan sesuai, terbaca sebagai file utuh', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const f = path.join(d, 'video.mp4');
+  const size = 25 * 1024 * 1024 + 123;
+  await fs.writeFile(f, Buffer.alloc(size, 7));
+  const c = fakeClient();
+  const drive = new Drive(c, { log: () => {} });
+  drive.usePeer('1', '2');
+  const folder = await drive.ensureFolder('Anime', 'root');
+  assert.equal((await drive.ensureFolder('anime', 'root')).id, folder.id, 'folder yang sama dipakai lagi');
+  const seen = [];
+  const it = await drive.uploadFile(f, { name: 'video.mp4', parent: folder.id, mime: 'video/mp4', partSize: 10 * 1024 * 1024, onProg: (b) => seen.push(b) });
+  assert.equal(it.parts.length, 3);
+  assert.equal(seen.at(-1), size);
+  const metas = c.calls.sent.map((s) => parseMeta(s.message));
+  assert.deepEqual(metas.map((m) => m.i), [0, 1, 2]);
+  assert.equal(metas[0].c, 3);
+  assert.equal(metas[0].p, folder.id);
+  assert.equal(metas[0].s, size);
+  assert.equal(c.calls.sent[0].media.attributes[0].fileName, 'video.mp4.part001');
+  for (const p of c.calls.parts.values()) {
+    assert.equal(p.got.size, p.total ?? p.got.size, 'semua bagian terkirim');
+    for (const [i, n] of p.got) if (i < p.got.size - 1) assert.equal(n, 512 * 1024);
+  }
+  // Muat ulang dari "channel": file utuh, dan dikenali sebagai sudah ada
+  const again = new Drive(c, { log: () => {} });
+  again.usePeer('1', '2');
+  await again.load();
+  assert.equal(again.files.get(it.id).broken, false);
+  assert.ok(again.existing(folder.id, 'VIDEO.mp4', size));
+  assert.equal(again.existing(folder.id, 'video.mp4', size + 1), null);
+  assert.ok(again.childFolder('root', 'Anime'));
+  await fs.rm(d, { recursive: true, force: true });
+});

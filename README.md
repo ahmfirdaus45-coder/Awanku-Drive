@@ -33,6 +33,29 @@ APK mengecek versi baru saat dibuka (dan paling sering tiap 6 jam saat kembali d
 Info versi diambil dari `https://awanku-drive.vercel.app/api/update` (fungsi `api/update.js`), yang membaca Releases repo privat
 ini memakai token di Vercel. Tidak ada token di dalam APK. Catatan "Yang baru" diambil dari pesan commit.
 
+## Pindah dari link (jalan di server)
+
+Menu **Baru > Tambah dari link**: tempel link Google Drive (file atau folder), Mega, Dropbox, Pixeldrain,
+atau link unduhan langsung. Server GitHub Actions (workflow `Pindah dari link`, `server/transfer.js`) yang
+mengunduh lalu mengunggah ke Drive dengan format yang sama seperti aplikasi, jadi tetap jalan walau HP mati
+dan tidak memakai kuota HP. Folder ikut dengan semua subfoldernya.
+
+- Antrean disimpan sebagai pesan catatan `#awkjob` di channel Drive. Aplikasi menambah catatan dan memicu
+  workflow lewat `api/transfer.js` di Vercel; token GitHub tidak pernah ada di APK.
+- Satu job GitHub maksimal 6 jam. Server berhenti sendiri sebelum batas itu lalu menjalankan dirinya lagi,
+  melewati file yang sudah ada (nama + ukuran sama). Gagal di tengah jalan aman dilanjutkan.
+- Server memakai login Telegram tersendiri ("Awanku Drive Server"), dibuat dari tombol **Sambungkan login
+  server** di aplikasi dan disimpan sebagai secret `AWK_TG_SESSION`. Cabut kapan saja di Telegram >
+  Pengaturan > Perangkat tanpa mengeluarkan aplikasi.
+
+Pengaturan sekali:
+
+1. Token GitHub di Vercel (`AWK_GITHUB_TOKEN`, atau token terpisah `AWK_ACTIONS_TOKEN`) perlu izin
+   **Actions: Read and write** dan **Secrets: Read and write** untuk repo ini, selain Contents: Read-only.
+2. Env Vercel `AWK_TRANSFER_KEY` = kunci yang tampil di aplikasi (Pindah dari link > Pengaturan server), lalu Redeploy.
+3. Di aplikasi: **Sambungkan login server**. Opsional: kunci Google API (Drive API aktif) supaya folder
+   Google Drive besar terbaca semua; tanpa kunci hanya 50 item per folder.
+
 ## Web (Vercel) & Desktop
 Project Vercel: **awanku-drive** → https://awanku-drive.vercel.app
 1. Environment Variables (Production & Preview):

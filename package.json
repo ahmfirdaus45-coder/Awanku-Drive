@@ -13,7 +13,9 @@
     "@capacitor/android": "^9.2.0",
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",
-    "telegram": "2.26.22"
+    "blakejs": "^1.2.1",
+    "telegram": "2.26.22",
+    "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
