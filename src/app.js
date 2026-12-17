@@ -5,7 +5,7 @@ import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, reopenNative, releaseUris } from './share.js';
-import { bgSet, bgKept } from './bg.js';
+import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
@@ -621,6 +621,7 @@ export function startDrive(root, { onLogout }) {
   const active = (j) => j.st === 'go' || j.st === 'wait';
   let upMin = false;
   tg.on('netWait', (v) => { netWait = v; showSoon(); });
+  onBgWarn(() => toast('Android tidak mengizinkan upload jalan di latar. Biarkan aplikasi terbuka sampai selesai, atau izinkan Awanku Drive berjalan di latar di pengaturan baterai HP.'));
 
   // Catatan upload yang belum selesai disimpan, supaya bisa dilanjutkan setelah app ditutup.
   function saveRecs() {

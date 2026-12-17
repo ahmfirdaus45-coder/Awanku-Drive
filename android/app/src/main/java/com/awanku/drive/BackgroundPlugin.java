@@ -52,6 +52,19 @@ public class BackgroundPlugin extends Plugin {
         return !owners.isEmpty();
     }
 
+    /** true kalau ada halaman mana pun yang sedang upload/unduh. */
+    static boolean anyBusy() {
+        return anyOwner();
+    }
+
+    /** Beri tahu WebView supaya tetap dianggap terlihat (atau kembali normal). */
+    private void refreshWebView() {
+        Bridge b = getBridge();
+        if (b == null || !(b.getWebView() instanceof KeepAliveWebView)) return;
+        KeepAliveWebView wv = (KeepAliveWebView) b.getWebView();
+        wv.post(wv::refreshVisibility);
+    }
+
     /** Dipanggil saat layanan dihentikan sistem: tidak ada lagi yang dianggap berjalan. */
     static synchronized void clearOwners() {
         owners.clear();
@@ -68,6 +81,7 @@ public class BackgroundPlugin extends Plugin {
             ContextCompat.startForegroundService(ctx, i);
             running = true;
             own(getBridge(), true);
+            refreshWebView();
             call.resolve();
         } catch (Exception e) {
             call.reject("Tidak bisa menjalankan layanan latar: " + e.getMessage());
@@ -95,6 +109,7 @@ public class BackgroundPlugin extends Plugin {
         Bridge b = getBridge();
         own(b, false);
         if (!anyOwner()) getContext().stopService(new Intent(getContext(), TransferService.class));
+        refreshWebView();
         call.resolve();
         // Halaman tanpa layar yang transfernya sudah selesai: lepaskan supaya tidak memakan memori
         if (Keeper.isKept(b)) Keeper.release(b, 3000);
@@ -129,6 +144,17 @@ public class BackgroundPlugin extends Plugin {
         } catch (Exception e) {
             r.put("asked", false);
         }
+        call.resolve(r);
+    }
+
+    /** Keadaan layanan latar: fg = notifikasi latar aktif, battery = baterai tidak dibatasi. */
+    @PluginMethod
+    public void status(PluginCall call) {
+        JSObject r = new JSObject();
+        Context ctx = getContext();
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        r.put("fg", TransferService.foreground);
+        r.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
         call.resolve(r);
     }
 
