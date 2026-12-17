@@ -85,6 +85,7 @@ export function openPindah(h) {
     mo.disconnect();
     remote('cancelLinkServer').catch(() => {});
     if (changed) h.onDone?.();
+    h.onClose?.();
   });
   mo.observe(ov, { attributes: true, childList: true });
   const body = () => ov.querySelector('#pdb');
@@ -98,7 +99,8 @@ export function openPindah(h) {
     if (srv.ready && !srv.ready.session) return `<div class="pwarn">${ic('info')}<span>Login server belum disambungkan.</span><button class="btn p" data-a="setup">Sambungkan</button></div>`;
     const r = srv.runs?.[0];
     const pending = jobs.some((j) => j.st === 'antre' || j.st === 'jalan');
-    if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja</div>`;
+    if (r?.st === 'antre') return `<div class="pok"><i class="dot on"></i>Server sedang dinyalakan di GitHub, biasanya kurang dari 1 menit</div>`;
+    if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja${r?.started ? `, mulai ${esc(ago(Date.parse(r.started)))}` : ''}</div>`;
     if (r?.st === 'gagal' && srv.fatal) return `<div class="pwarn">${ic('info')}<span>${esc(srv.fatal)}</span>${pending ? '<button class="btn" data-a="kick">Jalankan lagi</button>' : ''}</div>`;
     if (pending) return `<div class="pwarn">${ic('info')}<span>Ada antrean, tapi server belum jalan.</span><button class="btn p" data-a="kick">Jalankan</button></div>`;
     return `<div class="pok"><i class="dot"></i>Server siap</div>`;
@@ -108,7 +110,7 @@ export function openPindah(h) {
     const v = jobView(j);
     const pct = v.pct == null ? null : Math.round(v.pct * 100);
     const bytes = j.bt ? `${fmt(j.bd || 0)} dari ${fmt(j.bt)}` : '';
-    const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : ''].filter(Boolean).join(' · ');
+    const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', j.st === 'jalan' && j.upd ? `diperbarui ${ago(j.upd)}` : ''].filter(Boolean).join(' · ');
     const acts = [];
     if (j.st === 'antre' || j.st === 'jalan') acts.push(`<button class="btn" data-a="stop" data-m="${j.msgId}">Batalkan</button>`);
     if (j.st === 'gagal' || j.st === 'batal' || (j.st === 'selesai' && (j.nf || j.er?.length))) acts.push(`<button class="btn" data-a="retry" data-m="${j.msgId}">Coba lagi</button>`);
