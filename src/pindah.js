@@ -222,6 +222,16 @@ export function openPindah(h) {
       saveCfg({ tkey: key() }).catch(() => {});
     }
   }
+  // Tiap detik: gambar ulang kartu dari data terakhir (bar & angka bergerak tanpa menunggu server)
+  const paintJobs = () => {
+    if (!alive) return;
+    if (view === 'main' && jobs.some((j) => j.st === 'jalan')) {
+      const list = body()?.querySelector('#plist');
+      if (list && !list.contains(document.activeElement)) list.innerHTML = jobs.map(jobCard).join('');
+    }
+    setTimeout(paintJobs, 1000);
+  };
+  setTimeout(paintJobs, 1000);
   let tick = 0;
   async function poll() {
     if (!alive) return;
@@ -239,7 +249,7 @@ export function openPindah(h) {
         if (go) go.disabled = !setupOk();
       } else render();
     }
-    timer = setTimeout(poll, busy ? 5000 : 12000);
+    timer = setTimeout(poll, busy ? 4000 : 12000);
   }
 
   async function start() {
