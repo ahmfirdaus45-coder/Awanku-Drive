@@ -52,11 +52,11 @@ export function startDrive(root, { onLogout }) {
 <input type="file" id="fd" webkitdirectory multiple hidden>
 <div class="selbar" id="sb" hidden><div class="wrap" id="sbw"></div></div>
 <div class="ov" id="ov" hidden></div>
-<div class="pv" id="pv" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
+<div class="pv" id="pv" role="dialog" aria-modal="true" aria-labelledby="pvn" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
   <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
   <button class="pvnav prev" id="pvp" aria-label="Sebelumnya" hidden>${ic('back')}</button><button class="pvnav next" id="pvnx" aria-label="Berikutnya" hidden>${ic('fwd')}</button></div>
 <div class="up" id="up" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
-<div class="toast" id="toast" hidden></div>`;
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
   const $ = (s) => root.querySelector(s);
   $('#sort').value = st.sort;
   // desktop: tampilkan nav di atas sebagai tab
@@ -325,7 +325,39 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- overlays ----------
   const ov = $('#ov');
-  const close = () => { ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov'; };
+  // Fokus kembali ke tombol yang membuka dialog, dan Tab tidak keluar dari dialog (seperti aplikasi desktop)
+  let ovRet = null;
+  const FOC = 'button:not([disabled]),input:not([disabled]),select,textarea,[href],[tabindex]:not([tabindex="-1"])';
+  const showOv = () => {
+    if (ov.hidden) ovRet = document.activeElement;
+    showOv();
+    const d = ov.firstElementChild;
+    if (d) {
+      if (!d.getAttribute('role')) d.setAttribute('role', 'dialog');
+      d.setAttribute('aria-modal', 'true');
+      const h = d.querySelector('h3');
+      if (h && !d.hasAttribute('aria-label')) { h.id = 'ovt'; d.setAttribute('aria-labelledby', 'ovt'); }
+      if (!d.contains(document.activeElement)) (d.querySelector(FOC) || d).focus?.();
+    }
+  };
+  const close = () => {
+    ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov';
+    if (ovRet?.isConnected && ovRet.offsetParent !== null) ovRet.focus?.();
+    else if (!$('#pv').hidden) $('#pvx').focus();
+    ovRet = null;
+  };
+  const trap = (box, e) => {
+    const f = [...box.querySelectorAll(FOC)].filter((x) => x.offsetParent !== null);
+    if (!f.length) return;
+    const a = f[0], z = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === a || !box.contains(document.activeElement))) { e.preventDefault(); z.focus(); }
+    else if (!e.shiftKey && (document.activeElement === z || !box.contains(document.activeElement))) { e.preventDefault(); a.focus(); }
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    if (!ov.hidden) trap(ov, e);
+    else if (!$('#pv').hidden) trap($('#pv'), e);
+  });
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
@@ -337,13 +369,13 @@ export function startDrive(root, { onLogout }) {
   function sheet(title, acts, extra = '') {
     ov.className = 'ov';
     ov.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="grab"></div><h3>${esc(title)}</h3>${extra}${acts.map((a, i) => `<button class="act${a.bad ? ' bad' : ''}" data-i="${i}">${ic(a.i)}${esc(a.t)}</button>`).join('')}</div>`;
-    ov.hidden = false;
+    showOv();
     ov.querySelectorAll('.act').forEach((b) => (b.onclick = () => { close(); acts[+b.dataset.i].f(); }));
   }
   function ask(title, val, ok, cb) {
     ov.className = 'ov c';
     ov.innerHTML = `<form class="dlg"><h3>${esc(title)}</h3><input id="dv" value="${esc(val)}" maxlength="200" required><div class="row"><button type="button" class="btn" id="dc">Batal</button><button class="btn p">${esc(ok)}</button></div></form>`;
-    ov.hidden = false;
+    showOv();
     const i = $('#dv');
     i.focus();
     const dot = val.lastIndexOf('.');
@@ -354,7 +386,7 @@ export function startDrive(root, { onLogout }) {
   function confirmD(title, text, ok, cb) {
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3><p>${esc(text)}</p><div class="row"><button class="btn" id="dc">Batal</button><button class="btn d" id="dk">${esc(ok)}</button></div></div>`;
-    ov.hidden = false;
+    showOv();
     $('#dc').onclick = close;
     $('#dk').onclick = () => { close(); cb(); };
   }
@@ -450,7 +482,7 @@ export function startDrive(root, { onLogout }) {
     let sel = items.has(initial) || initial === 'root' ? initial : 'root';
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
-    ov.hidden = false;
+    showOv();
     const mark = () => ov.querySelectorAll('.tree button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === sel));
     mark();
     ov.querySelectorAll('.tree button').forEach((b) => (b.onclick = () => { sel = b.dataset.f; mark(); }));
@@ -858,6 +890,7 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- preview ----------
   let cur = null;
+  let pvRet = null;
   let pvAbort = null;
   let pvList = []; // file lain di daftar yang sama, untuk berpindah ke sebelumnya/berikutnya
   function clearPv() {
@@ -880,7 +913,9 @@ export function startDrive(root, { onLogout }) {
     $('#pvn').textContent = it.n;
     const b = $('#pvb');
     const k = kind(it);
+    if ($('#pv').hidden) pvRet = document.activeElement;
     $('#pv').hidden = false;
+    if (!$('#pv').contains(document.activeElement)) $('#pvx').focus();
     const pi = pvList.findIndex((x) => x.id === it.id);
     $('#pvp').hidden = pi <= 0;
     $('#pvnx').hidden = pi < 0 || pi >= pvList.length - 1;
@@ -935,6 +970,8 @@ export function startDrive(root, { onLogout }) {
     clearPv();
     $('#pv').hidden = true;
     cur = null;
+    if (pvRet?.isConnected) pvRet.focus?.();
+    pvRet = null;
   }
   $('#pvp').onclick = () => pvStep(-1);
   $('#pvnx').onclick = () => pvStep(1);
