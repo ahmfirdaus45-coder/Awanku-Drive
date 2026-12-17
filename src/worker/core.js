@@ -147,11 +147,11 @@ function parseMeta(text) {
 }
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function pick(m) {
-  return { n: m.n || 'Tanpa nama', p: m.p || 'root', m: m.m || '', s: m.s || 0, st: !!m.st, t: !!m.t, c: m.cr || 0, e: m.e || m.cr || 0 };
+  return { n: m.n || 'Tanpa nama', p: m.p || 'root', m: m.m || '', s: m.s || 0, st: !!m.st, t: !!m.t, td: m.td || 0, c: m.cr || 0, e: m.e || m.cr || 0 };
 }
 /** Versi ringan item untuk UI (bisa dikirim antar thread). */
 function summary(it) {
-  const o = { id: it.id, k: it.k, n: it.n, p: it.p, m: it.m, s: it.s, st: it.st, t: it.t, c: it.c, e: it.e };
+  const o = { id: it.id, k: it.k, n: it.n, p: it.p, m: it.m, s: it.s, st: it.st, t: it.t, td: it.td, c: it.c, e: it.e };
   if (it.k === 'file') {
     o.broken = !!it.broken;
     o.pieces = it.parts.length;
