@@ -24,7 +24,7 @@ test('catatan pemindahan baru bisa dibaca lagi dan ringkasannya benar', () => {
   const run = { ...back, st: 'jalan', ft: 10, fd: 4, bt: 1000, bd: 250, upd: Date.now(), cur: { n: 'ep1.mkv', ph: 'unggah', v: 5e6 } };
   const v = jobView(run);
   assert.equal(v.pct, 0.25);
-  assert.equal(v.files, '4/10 file');
+  assert.equal(v.files, '4/10 file diproses');
   assert.equal(v.line, 'Mengunggah ep1.mkv');
   assert.equal(v.speed, 5e6);
   assert.equal(jobView({ ...run, upd: Date.now() - 20 * 60 * 1000 }).stale, true);

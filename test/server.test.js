@@ -240,3 +240,43 @@ test('jeda Telegram yang terlalu lama bisa dilewati pemanggil', async () => {
   await assert.rejects(retry(async () => { n++; throw Object.assign(new Error('FLOOD_WAIT_185'), { seconds: 185 }); }, { maxFlood: 20 }), /FLOOD_WAIT/);
   assert.equal(n, 1);
 });
+
+test('file lama dirapikan: nama diberi ekstensi dan gambar kecil ditautkan tanpa unggah ulang', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const meta = { id: 'f1', k: 'f', i: 0, c: 1, n: 'Episode 1', p: 'root', m: 'application/octet-stream', s: 9, st: false, t: false, cr: 1, e: 1 };
+  const head = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x88, 0x6d, 0x61]);
+  const msgs = [{ id: 10, message: caption(meta), media: { document: { id: 1, accessHash: 2, fileReference: Buffer.alloc(0), dcId: 4, size: 9, thumbs: [] } } }];
+  const edits = [], sends = [];
+  const client = {
+    async *iterMessages() { for (const m of msgs) yield m; },
+    async *iterDownload({ limit }) { assert.equal(limit, 1); yield head; },
+    async invoke(req) {
+      if (req.className === 'messages.EditMessage') { edits.push(parseMeta(req.message)); return {}; }
+      if (req.className === 'upload.SaveFilePart' || req.className === 'upload.SaveBigFilePart') return true;
+      if (req.className === 'messages.SendMedia') { sends.push(req); return { updates: [{ message: { id: 55 } }] }; }
+      throw new Error('tak didukung ' + req.className);
+    },
+  };
+  const drive = new Drive(client, { log: () => {} });
+  drive.usePeer('1', '2');
+  await drive.load();
+  const f = drive.files.get('f1');
+  assert.equal(f.thumb, false);
+  const p = path.join(d, 'kepala');
+  assert.equal(await drive.headTo(f, p, 4096), 9);
+  assert.deepEqual(await fs.readFile(p), head);
+  await drive.setMeta(f, { n: 'Episode 1.mkv', m: 'video/x-matroska' });
+  assert.equal(edits[0].n, 'Episode 1.mkv');
+  assert.equal(edits[0].m, 'video/x-matroska');
+  assert.equal(edits[0].s, 9, 'data lain tetap');
+  const jpg = path.join(d, 't.jpg');
+  await fs.writeFile(jpg, Buffer.alloc(3000, 1));
+  assert.equal(await drive.attachThumb(f, jpg), 55);
+  assert.equal(sends[0].media.className, 'InputMediaUploadedPhoto');
+  assert.equal(edits.at(-1).tm, 55);
+  assert.equal(edits.at(-1).n, 'Episode 1.mkv');
+  assert.ok(f.thumb);
+  // Run berikutnya: file sudah dianggap punya gambar kecil, dan nama lama tetap cocok
+  assert.ok(drive.existing('root', 'Episode 1', 9));
+  await fs.rm(d, { recursive: true, force: true });
+});

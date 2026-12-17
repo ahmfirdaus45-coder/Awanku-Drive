@@ -53,7 +53,9 @@ async function api(method, body) {
 const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '', channel: savedGet('awk_channel') || '' });
 
 const ago = (t) => {
-  const m = Math.round((Date.now() - t) / 60000);
+  const sec = Math.round((Date.now() - t) / 1000);
+  if (sec < 60) return sec < 5 ? 'baru saja' : `${sec} detik lalu`;
+  const m = Math.round(sec / 60);
   return m < 1 ? 'baru saja' : m < 60 ? `${m} menit lalu` : m < 1440 ? `${Math.round(m / 60)} jam lalu` : `${Math.round(m / 1440)} hari lalu`;
 };
 
@@ -121,9 +123,27 @@ export function openPindah(h) {
     return `<div class="pok"><i class="dot"></i>Server siap</div>`;
   }
 
+  // Waktu mulai run server yang sedang jalan: kabar lama dari run sebelumnya tidak ditampilkan sebagai keadaan sekarang
+  const runStart = () => {
+    const r = srv?.runs?.[0];
+    return r && (r.st === 'jalan' || r.st === 'antre') && r.started ? Date.parse(r.started) : 0;
+  };
+  const jamWib = (t) => new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  const pctText = (p) => { const x = p * 100; return x > 0 && x < 10 ? x.toFixed(x < 1 ? 2 : 1).replace('.', ',') : String(Math.round(x)); };
+
+  function partsLine(p) {
+    if (!p) return '';
+    const L = [`<li class="ok"><b>${p.ok}</b> file sudah masuk${p.okB ? ` (${esc(fmt(p.okB))})` : ''}</li>`];
+    if (p.held) L.push(`<li class="hold"><b>${p.held}</b> file ditahan batas unduhan Google${p.heldAt ? `, dicoba lagi otomatis sekitar pukul ${esc(jamWib(p.heldAt))}` : ', dicoba lagi otomatis'}</li>`);
+    if (p.fail) L.push(`<li class="bad"><b>${p.fail}</b> file gagal</li>`);
+    if (p.skip) L.push(`<li><b>${p.skip}</b> file dilewati</li>`);
+    if (p.left) L.push(`<li><b>${p.left}</b> file belum diproses</li>`);
+    return `<ul class="pparts">${L.join('')}</ul>`;
+  }
+
   function jobCard(j) {
-    const v = jobView(j);
-    const pct = v.pct == null ? null : Math.round(v.pct * 100);
+    const v = jobView(j, Date.now(), runStart());
+    const pct = v.pct == null ? null : pctText(v.pct);
     const bytes = j.bt ? `${fmt(Math.round((v.pct || 0) * j.bt))} dari ${fmt(j.bt)}` : '';
     const meta = [v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta), j.st === 'jalan' && j.upd ? `diperbarui ${ago(j.upd)}` : ''].filter(Boolean).join(' · ');
     const curL = v.cur ? `${fmt(v.cur.b)} dari ${fmt(v.cur.s)} · ${Math.round(v.cur.pct * 100)}%` : '';
@@ -134,11 +154,12 @@ export function openPindah(h) {
     const errs = (j.er || []).slice(0, 4).map((e) => `<li><b>${esc(e.n)}</b> ${esc(e.e)}</li>`).join('');
     return `<div class="pjob s-${esc(j.st)}">
       <div class="pjh">${ic(j.st === 'selesai' ? 'check' : 'folder')}<div><b>${esc(j.n)}</b><small>${esc(j.where ? `Ke ${j.where} · ` : '')}${esc(ago(j.t || Date.now()))}</small></div><span class="pst">${esc({ antre: 'Antre', jalan: 'Jalan', selesai: 'Selesai', gagal: 'Gagal', batal: 'Batal' }[j.st] || j.st)}</span></div>
-      ${pct != null && j.st !== 'antre' ? `<div class="pbar${v.stale ? ' idle' : ''}"><u style="width:${Math.max(2, pct)}%"></u></div>` : j.st === 'jalan' ? '<div class="pbar run"><u></u></div>' : ''}
+      ${pct != null && j.st !== 'antre' ? `<div class="pbar${v.stale ? ' idle' : ''}${v.boot ? ' run' : ''}"><u style="width:${Math.max(2, v.pct * 100)}%"></u></div>` : j.st === 'jalan' ? '<div class="pbar run"><u></u></div>' : ''}
       <p class="pl">${esc(v.line)}</p>
       ${curL ? `<div class="pbar sm"><u style="width:${Math.max(2, Math.round(v.cur.pct * 100))}%"></u></div><p class="pm">File ini: ${esc(curL)}</p>` : ''}
       ${pct != null && j.st === 'jalan' ? `<p class="pm">Total: ${pct}%</p>` : ''}
       ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
+      ${j.st !== 'antre' ? partsLine(v.parts) : ''}
       ${errs ? `<details><summary>File yang gagal</summary><ul>${errs}</ul></details>` : ''}
       ${j.notes?.length ? `<p class="pm">${esc(j.notes.join(' '))}</p>` : ''}
       <div class="pacts">${acts.join('')}</div></div>`;
@@ -236,7 +257,7 @@ export function openPindah(h) {
   async function poll() {
     if (!alive) return;
     const busy = jobs.some((j) => j.st === 'jalan' || j.st === 'antre');
-    await Promise.all([refreshJobs(), tick % 4 === 0 ? refreshSrv() : null]);
+    await Promise.all([refreshJobs(), tick % 3 === 0 ? refreshSrv() : null]);
     tick++;
     // jangan menimpa input yang sedang diketik di layar pengaturan
     if (alive && !(view === 'setup' && body().contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) {
@@ -249,7 +270,7 @@ export function openPindah(h) {
         if (go) go.disabled = !setupOk();
       } else render();
     }
-    timer = setTimeout(poll, busy ? 4000 : 12000);
+    timer = setTimeout(poll, busy ? 3000 : 12000);
   }
 
   async function start() {

@@ -66,3 +66,10 @@
 @media (max-width:600px){.ov.c:has(.pindah){align-items:flex-end}.dlg.pindah{width:100vw;max-height:92vh;border-radius:24px 24px 0 0;margin:0}}
 .pacts .pdel{color:#e5484d}
 .pbar.sm{height:4px;margin-top:6px}
+.pparts{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:3px;font-size:12px;color:var(--mut)}
+.pparts li{display:flex;gap:6px;align-items:baseline}
+.pparts li::before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.45;transform:translateY(-1px)}
+.pparts b{color:var(--ink);font-weight:600}
+.pparts .ok::before{background:#16a34a;opacity:1}
+.pparts .hold::before{background:#d97706;opacity:1}
+.pparts .bad::before{background:var(--bad);opacity:1}

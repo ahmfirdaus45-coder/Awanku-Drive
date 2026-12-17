@@ -32,6 +32,10 @@ on:
         description: 'Lama run ini dalam menit sebelum menyambung ke run berikutnya (kosong = maksimal)'
         required: false
         default: ''
+      rapikan:
+        description: 'Menit maksimal untuk merapikan file lama (ekstensi & gambar kecil) setelah antrean habis (kosong = 45)'
+        required: false
+        default: ''
       uji_links:
         description: 'Mode uji: link yang dicoba diunduh saja (tanpa Telegram)'
         required: false
@@ -118,20 +122,25 @@ jobs:
       - name: Siapkan ruang kerja
         run: |
           df -h / /mnt 2>/dev/null || true
-          # Buang alat bawaan runner yang tidak dipakai supaya file besar (puluhan GB) muat
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
-            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/microsoft /opt/google \
-            /usr/local/lib/node_modules /opt/az /usr/share/miniconda 2>/dev/null || true
-          sudo docker image prune -af > /dev/null 2>&1 || true
-          sudo swapoff -a 2>/dev/null && sudo rm -f /mnt/swapfile /swapfile 2>/dev/null || true
-          # Pakai disk yang paling lega
-          root=$(df -B1 --output=avail / | tail -1); mnt=$( [ -d /mnt ] && df -B1 --output=avail /mnt | tail -1 || echo 0)
-          if [ "$mnt" -gt "$root" ] && sudo mkdir -p /mnt/awk && sudo chown "$USER" /mnt/awk; then
+          # Alat bawaan runner yang tidak dipakai dibuang di latar belakang (butuh 2-4 menit) supaya pemindahan
+          # langsung mulai dan aplikasi segera dapat kabar. Selama berjalan, file penanda ada dan server menunggu
+          # sebelum mengambil file yang lebih besar dari ruang kosong.
+          touch /tmp/awk-cleaning
+          nohup setsid bash -c '
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+              /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/microsoft /opt/google \
+              /usr/local/lib/node_modules /opt/az /usr/share/miniconda
+            sudo docker image prune -af
+            sudo swapoff -a && sudo rm -f /mnt/swapfile /swapfile
+            rm -f /tmp/awk-cleaning
+          ' > /tmp/awk-cleaning.log 2>&1 < /dev/null &
+          # Pembersihan membebaskan disk utama; /mnt dipakai hanya kalau dari awal sudah jauh lebih lega
+          mnt=$( [ -d /mnt ] && df -B1 --output=avail /mnt | tail -1 || echo 0)
+          if [ "$mnt" -gt 60000000000 ] && sudo mkdir -p /mnt/awk && sudo chown "$USER" /mnt/awk; then
             echo "AWK_WORK=/mnt/awk" >> "$GITHUB_ENV"
           else
             mkdir -p "$HOME/awk" && echo "AWK_WORK=$HOME/awk" >> "$GITHUB_ENV"
           fi
-          df -h / /mnt 2>/dev/null || true
 
       - name: Pindahkan
         id: pindah
@@ -145,6 +154,7 @@ jobs:
           AWK_NOTE: ${{ inputs.note }}
           AWK_LANJUT: ${{ inputs.lanjut }}
           AWK_SOFT_MIN: ${{ inputs.menit }}
+          AWK_TIDY_MIN: ${{ inputs.rapikan }}
           AWK_LINKS: ${{ inputs.uji_links }}
           AWK_UJI: ${{ inputs.uji_links != '' }}
         run: node server/transfer.js
