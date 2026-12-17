@@ -5,6 +5,7 @@ import { computeCheck } from 'telegram/Password';
 import { generateRandomLong } from 'telegram/Helpers';
 import bigInt from 'big-integer';
 import { Buffer } from 'buffer';
+import { authResult, isAuthLost } from '../authstate.js';
 
 const API_ID = Number(import.meta.env.VITE_TG_API_ID || 0);
 const API_HASH = String(import.meta.env.VITE_TG_API_HASH || '');
@@ -44,13 +45,32 @@ export async function connect({ session }) {
   });
   client.setLogLevel('error');
   await client.connect();
-  return client.checkAuthorization();
+  if (!session) return authResult(false);
+  // Jangan pakai client.checkAuthorization(): error apa pun (timeout, jaringan, server sibuk) dianggap
+  // "belum login", sehingga app minta login ulang padahal sesinya masih berlaku.
+  return authResult(true, await probeAuth());
+}
+
+/** Cek sesi ke server utama Telegram. Hasil: null kalau berlaku, atau error terakhir. Dicoba beberapa kali. */
+export async function probeAuth(tries = 3) {
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    try {
+      await client.invoke(new Api.updates.GetState());
+      return null;
+    } catch (e) {
+      last = e;
+      if (isAuthLost(e)) return e; // jawaban pasti dari Telegram, tidak perlu diulang
+      if (i < tries - 1) await sleep(1500 * (i + 1));
+    }
+  }
+  return last || new Error('tidak diketahui');
 }
 
 // ---------- login ----------
 export async function sendCode(phone) {
+  // Sesi baru disimpan setelah login berhasil, supaya login yang belum selesai tidak dikira "sesi dicabut"
   const r = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, phone);
-  saveSession();
   return r.phoneCodeHash;
 }
 export async function signIn(phone, hash, code) {
@@ -86,7 +106,12 @@ export async function openStorage(saved) {
     try {
       await client.invoke(new Api.channels.GetChannels({ id: [inputChannel] }));
       return;
-    } catch {}
+    } catch (e) {
+      // Hanya cari ulang channel kalau Telegram memang menolak channel ini. Kalau cuma jaringan/timeout,
+      // pakai channel tersimpan supaya Drive tetap terbuka (daftar dari cache) dan tersinkron nanti.
+      if (isAuthLost(e)) throw e;
+      if (!/^(CHANNEL_|CHAT_|PEER_ID_INVALID)/.test(e?.errorMessage || '')) return;
+    }
   }
   for await (const d of client.iterDialogs({})) {
     const c = d.entity;

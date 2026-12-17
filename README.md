@@ -13,7 +13,7 @@ Satu kode untuk **Web**, **Android (APK)**, dan **Desktop** (install dari browse
 - **Pratinjau**: geser kiri/kanan (HP), tombol panah di layar, atau tombol ← → (desktop) untuk pindah ke file sebelumnya/berikutnya.
 - **Upload folder** (web & desktop): lewat tombol Baru → Upload folder, atau seret folder ke jendela. Susunan subfolder ikut dibuat.
 - Android: video yang formatnya tidak didukung pemutar bawaan (misalnya MKV HEVC) bisa dibuka di **aplikasi lain** seperti VLC atau MX Player.
-- Kalau sesi login dicabut (misalnya dikeluarkan lewat Telegram → Perangkat), app kembali ke layar masuk dengan pesan yang jelas. File tetap aman di channel.
+- **Cukup login sekali**: login disimpan di perangkat (APK: juga salinan terenkripsi di penyimpanan aplikasi Android) dan tidak hilang karena internet putus, timeout, atau update APK. Layar masuk hanya muncul lagi kalau kamu memilih **Keluar** atau Telegram sendiri mencabut sesinya (misalnya dikeluarkan lewat Telegram → Perangkat). File tetap aman di channel.
 - **Jangan hapus atau edit pesan di channel itu secara manual**, karena di situlah data Drive-mu tersimpan.
 
 ## Pengaturan (sekali saja)
