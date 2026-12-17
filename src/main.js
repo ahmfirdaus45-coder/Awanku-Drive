@@ -7,14 +7,18 @@ import { startAutoUpdate } from './update.js';
 import { needLogin } from './authstate.js';
 import { readPrefs, applyTheme } from './prefs.js';
 import { initLock, clearLock } from './lock.js';
+import { offlineSupported, offlineList, openOfflineList } from './offline.js';
 
 applyTheme(readPrefs().theme);
 
 const app = document.getElementById('app');
 
 function bootMsg(text, bad) {
-  app.innerHTML = `<div class="boot"><div class="logo big"></div><p>${esc(text)}</p>${bad ? '<button class="btn" style="color:#fff;text-decoration:underline" id="rt">Coba lagi</button>' : ''}</div>`;
+  // Ada file offline: bisa dibuka walau belum tersambung ke Telegram
+  const off = bad && offlineSupported && offlineList().length;
+  app.innerHTML = `<div class="boot"><div class="logo big"></div><p>${esc(text)}</p>${bad ? '<button class="btn" style="color:#fff;text-decoration:underline" id="rt">Coba lagi</button>' : ''}${off ? `<button class="btn" style="color:#fff;text-decoration:underline" id="bo">Buka file offline (${off})</button>` : ''}</div>`;
   if (bad) document.getElementById('rt').onclick = () => location.reload();
+  if (off) document.getElementById('bo').onclick = () => openOfflineList();
 }
 
 // Sesi dicabut di tengah pemakaian: lupakan login lalu kembali ke layar masuk.
@@ -37,7 +41,7 @@ async function boot() {
     bootMsg(navigator.onLine === false
       ? 'Tidak ada koneksi internet. Awanku Drive akan tersambung otomatis begitu internet kembali.'
       : 'Masih mencoba terhubung ke Telegram… Pastikan internet kamu aktif.', true);
-  }, 12000);
+  }, navigator.onLine === false ? 3000 : 12000);
   let state;
   try {
     state = await tg.connect();
