@@ -52,6 +52,20 @@ export function kind(it) {
   return 'file';
 }
 
+/** Kelompok untuk filter jenis: folder, image, video, audio, doc, archive, other. */
+export function group(it) {
+  const k = kind(it);
+  if (k === 'pdf' || k === 'text') return 'doc';
+  if (k === 'file') {
+    const m = it.m || '';
+    const n = (it.n || '').toLowerCase();
+    if (/officedocument|msword|ms-excel|ms-powerpoint|opendocument|rtf|epub/.test(m) || /\.(docx?|xlsx?|pptx?|od[tsp]|rtf|epub|pages|numbers|key)$/.test(n)) return 'doc';
+    return 'other';
+  }
+  return k;
+}
+export const GROUPS = [['folder', 'Folder'], ['image', 'Gambar'], ['video', 'Video'], ['audio', 'Audio'], ['doc', 'Dokumen'], ['archive', 'Arsip'], ['other', 'Lainnya']];
+
 export function fmt(b) {
   if (b == null) return '';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];

@@ -4,7 +4,7 @@ import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared } from './share.js';
 import { bgSet } from './bg.js';
-import { esc, ic, kind, fmt, day } from './ui.js';
+import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { uniqueName } from './names.js';
 
@@ -22,7 +22,7 @@ export function startDrive(root, { onLogout }) {
   const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => LS.set(CKEY, [...items.values()]), 800); };
   const sel = new Set(); // item yang sedang dipilih
   const pref = LS.get('awk_pref') || {};
-  const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', q: '', loading: true };
+  const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', q: '', type: '', loading: true };
   const savePref = () => LS.set('awk_pref', { view: st.view, sort: st.sort });
 
   root.innerHTML = `
@@ -38,6 +38,7 @@ export function startDrive(root, { onLogout }) {
   <div class="bar2"><nav class="crumbs" id="crumbs" aria-label="Lokasi folder"></nav>
     <div class="tools"><select id="sort" aria-label="Urutkan"><option value="name">Nama</option><option value="date">Terbaru</option><option value="size">Ukuran</option></select>
     <button class="ib" id="vw"></button></div></div>
+  <div class="chips" id="chips" role="group" aria-label="Saring menurut jenis"></div>
   <div id="msg"></div><div id="out"></div>
 </main>
 <nav class="nav" id="nav" aria-label="Menu utama">
@@ -132,8 +133,9 @@ export function startDrive(root, { onLogout }) {
     if (q) L = L.filter((it) => alive(it) && it.n.toLowerCase().includes(q));
     else if (st.tab === 'home') L = L.filter((it) => alive(it) && pid(it) === st.folder);
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
-    else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file').sort((a, b) => b.e - a.e).slice(0, 60);
+    else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type)).sort((a, b) => b.e - a.e).slice(0, 60);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
+    if (st.type) L = L.filter((it) => group(it) === st.type);
     const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0) }[st.sort];
     return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || by(a, b));
   }
@@ -176,13 +178,18 @@ export function startDrive(root, { onLogout }) {
     // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
     thObs.disconnect();
     if (st.loading && !items.size) { out.innerHTML = '<div class="empty"><span class="spin" style="width:28px;height:28px"></span><h3>Memuat Drive…</h3></div>'; return; }
+    renderChips();
     const L = rows();
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
     let top = '';
     if (st.tab === 'trash' && L.length && !st.q) top = '<div class="note"><span>Isi sampah bisa dipulihkan atau dihapus permanen.</span><button class="btn" id="empt">Kosongkan</button></div>';
     if (!L.length) {
-      out.innerHTML = top + `<div class="empty">${ic(st.q ? 'search' : st.tab === 'trash' ? 'trash' : 'cloud')}<h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div></div>`;
+      const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
+      out.innerHTML = top + (tn
+        ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`
+        : `<div class="empty">${ic(st.q ? 'search' : st.tab === 'trash' ? 'trash' : 'cloud')}<h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div></div>`);
+      $('#clrT')?.addEventListener('click', () => { st.type = ''; render(); });
       return;
     }
     const F = L.filter((x) => x.k === 'folder'), Fi = L.filter((x) => x.k !== 'folder');
@@ -206,6 +213,16 @@ export function startDrive(root, { onLogout }) {
       });
     }
   }, { rootMargin: '200px' });
+
+  function renderChips() {
+    const c = $('#chips');
+    const any = items.size > 0;
+    c.hidden = !any;
+    if (!any) return;
+    const types = st.tab === 'recent' ? GROUPS.filter((g) => g[0] !== 'folder') : GROUPS;
+    c.innerHTML = types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
+      + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '');
+  }
 
   // ---------- pilih banyak ----------
   function renderSel(L = rows()) {
@@ -987,6 +1004,13 @@ export function startDrive(root, { onLogout }) {
     if (st.tab === 'home') st.folder = 'root';
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
     render(); scrollTo(0, 0);
+  });
+  $('#chips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ty]');
+    if (!b) return;
+    st.type = st.type === b.dataset.ty ? '' : b.dataset.ty;
+    sel.clear();
+    render();
   });
   $('#vw').onclick = () => { st.view = st.view === 'grid' ? 'list' : 'grid'; savePref(); render(); };
   $('#sort').onchange = (e) => { st.sort = e.target.value; savePref(); render(); };

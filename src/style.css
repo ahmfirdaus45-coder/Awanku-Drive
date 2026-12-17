@@ -174,3 +174,11 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 .selbar b{flex:1;font-family:"Space Grotesk",sans-serif;font-size:18px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .selbar .ib{color:var(--ink)}
 .selbar .ib.bad{color:var(--bad)}
+
+/* saringan jenis */
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:6px 0 2px;margin:0 -16px;padding-inline:16px}
+.chips::-webkit-scrollbar{display:none}
+.chips button{flex:none;display:flex;align-items:center;gap:4px;min-height:34px;padding:0 14px;border:1px solid var(--line);border-radius:999px;font-size:14px;color:var(--ink);background:var(--card)}
+.chips button svg.i{width:16px;height:16px}
+.chips button[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 14%,var(--card));border-color:var(--acc);color:var(--acc);font-weight:600}
+.chips .clr{padding:0 8px}
