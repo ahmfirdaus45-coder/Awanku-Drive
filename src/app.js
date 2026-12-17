@@ -21,6 +21,7 @@ import { mountSettings, avatar, meName, meSub } from './settings.js';
 import { readPrefs, wifiHold } from './prefs.js';
 import { posMap, savePos } from './nplayer.js';
 import { resumeAt } from './resume.js';
+import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches } from './versions.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 import { docType, renderPdf, renderDocx } from './docview.js';
 
@@ -95,7 +96,7 @@ export function startDrive(root, { onLogout }) {
   /** Nama (huruf kecil) yang sudah dipakai di folder `dest`, termasuk upload yang masih antre ke sana. */
   function namesIn(dest, exceptId) {
     const s = new Set();
-    for (const x of items.values()) if (x.id !== exceptId && pid(x) === dest && alive(x)) s.add(x.n.toLowerCase());
+    for (const x of items.values()) if (x.id !== exceptId && !x.vh && pid(x) === dest && alive(x)) s.add(x.n.toLowerCase());
     for (const j of jobs) if (j.type === 'up' && j.dest === dest && j.st !== 'ok' && j.st !== 'cancel') s.add(j.name.toLowerCase());
     return s;
   }
@@ -175,7 +176,8 @@ export function startDrive(root, { onLogout }) {
   // ---------- render ----------
   function rows() {
     const q = st.q.trim().toLowerCase();
-    let L = [...items.values()];
+    // Versi lama file tidak tampil di daftar mana pun (dibuka lewat menu Versi lama)
+    let L = [...items.values()].filter((it) => !it.vh);
     if (q) L = L.filter((it) => alive(it) && it.n.toLowerCase().includes(q));
     else if (st.tab === 'home') L = L.filter((it) => alive(it) && pid(it) === st.folder);
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
@@ -394,7 +396,7 @@ export function startDrive(root, { onLogout }) {
   async function bulkDownload() {
     const list = selItems().filter((x) => !x.t);
     const seen = new Map();
-    for (const it of list) for (const x of it.k === 'folder' ? desc(it.id) : [it]) if (x.k === 'file' && !x.broken && !x.t) seen.set(x.id, x);
+    for (const it of list) for (const x of it.k === 'folder' ? desc(it.id) : [it]) if (x.k === 'file' && !x.broken && !x.t && !x.vh) seen.set(x.id, x);
     const files = [...seen.values()];
     clearSel();
     // Folder, atau banyak file di web/desktop: satu file ZIP (browser hanya mengizinkan satu dialog simpan per klik)
@@ -524,6 +526,7 @@ export function startDrive(root, { onLogout }) {
       { i: 'star', t: it.st ? 'Hapus bintang' : 'Beri bintang', f: () => act(() => tg.editMeta(it, { st: !it.st })) },
       { i: 'move', t: 'Pindahkan', f: () => moveDlg(it) },
       ...(it.k === 'file' && !it.broken ? [{ i: 'copy', t: 'Buat salinan', f: () => copyItems([it]) }] : []),
+      ...(it.k === 'file' && versionsOf(items, it).length ? [{ i: 'clock', t: `Versi lama (${versionsOf(items, it).length})`, f: () => versionsDlg(it) }] : []),
       { i: 'info', t: 'Detail', f: () => details(it) },
       { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, f: () => trash(it) },
     );
@@ -537,11 +540,15 @@ export function startDrive(root, { onLogout }) {
     });
   }
   function storage() {
-    const r = summarize(items.values(), alive);
+    const all = [...items.values()];
+    const old = all.filter((x) => x.vh && x.k === 'file');
+    const r = summarize(all.filter((x) => !x.vh), alive);
+    const oldB = old.reduce((a, x) => a + (x.s || 0), 0);
+    r.used += oldB;
     const names = Object.fromEntries(GROUPS);
     const max = r.groups[0]?.[1] || 1;
     const bars = r.groups.map(([g, b, n]) => `<div class="sg"><span>${esc(names[g] || g)}</span><b>${fmt(b)}</b><small>${n} file</small><i><u style="width:${Math.max(2, (b / max) * 100).toFixed(1)}%"></u></i></div>`).join('');
-    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
+    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
     const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
@@ -574,14 +581,59 @@ export function startDrive(root, { onLogout }) {
     const rowsD = [
       ['Jenis', it.k === 'folder' ? 'Folder' : it.m || 'File'],
       ...(it.k === 'folder'
-        ? (() => { const f = folderStats(desc(it.id)); return [['Isi', [f.folders && `${f.folders} folder`, `${f.files} file`].filter(Boolean).join(', ')], ['Ukuran', fmt(f.bytes)]]; })()
+        ? (() => { const f = folderStats(desc(it.id).filter((x) => !x.vh)); return [['Isi', [f.folders && `${f.folders} folder`, `${f.files} file`].filter(Boolean).join(', ')], ['Ukuran', fmt(f.bytes)]]; })()
         : [['Ukuran', fmt(it.s)]]),
       ...(it.k === 'file' && it.count > 1 ? [['Disimpan', `${it.count} bagian di Telegram`]] : []),
+      ...(it.k === 'file' && versionsOf(items, it).length ? [['Versi lama', `${versionsOf(items, it).length} versi`]] : []),
       ['Lokasi', 'Drive Saya' + (loc ? ' / ' + loc : '')],
       ['Dibuat', new Date(it.c || 0).toLocaleString('id-ID')],
       ['Diubah', new Date(it.e || 0).toLocaleString('id-ID')],
     ];
     sheet(it.n, [], `<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`);
+  }
+  // ---------- versi file ----------
+  function versionsDlg(it) {
+    const L = versionsOf(items, it);
+    if (!L.length) return toast('Tidak ada versi lama');
+    const when = (x) => new Date(x.c || x.e || 0).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    sheet(`Versi "${it.n}"`, L.map((v, i) => ({ i: 'clock', t: `${i === 0 ? 'Versi sebelumnya' : `Versi ${L.length - i}`} · ${when(v)} · ${fmt(v.s)}`, f: () => versionMenu(it, v) })),
+      `<p class="vnote">Sekarang: diunggah ${esc(when(it))} · ${esc(fmt(it.s))}. Versi lama tidak tampil di daftar, tapi tetap tersimpan sampai kamu menghapusnya.</p>`);
+  }
+  function versionMenu(it, v) {
+    sheet(`Versi ${new Date(v.c || 0).toLocaleString('id-ID')}`, [
+      ...(v.broken ? [] : [{ i: 'open', t: 'Buka', f: () => { pvList = [v]; preview(v); } }]),
+      ...(v.broken ? [] : [{ i: 'restore', t: 'Pulihkan versi ini', f: () => restoreVersion(it, v) }]),
+      ...(v.broken ? [] : [{ i: 'dl', t: 'Unduh ke perangkat', f: () => download(v) }]),
+      { i: 'trash', t: 'Hapus versi ini', bad: 1, f: () => confirmD('Hapus versi ini?', `Versi lama "${v.n}" (${fmt(v.s)}) akan dihapus selamanya dari Telegram. File yang sekarang tidak berubah.`, 'Hapus', () => purge([v])) },
+    ]);
+  }
+  /** Versi lama menjadi file yang tampil; file yang sekarang disimpan sebagai versi lama. */
+  function restoreVersion(it, v) {
+    act(async () => {
+      const r = restorePatches(it, v);
+      await tg.editMeta(v, r.ver);
+      try { await tg.editMeta(it, r.cur); } catch (e) { await tg.editMeta(v, { vh: 1 }).catch(() => {}); throw e; }
+      toast('Versi lama dipulihkan. Versi yang tadi disimpan sebagai versi lama.');
+    });
+  }
+  /** Sesudah upload: file baru menggantikan file bernama sama, file lama jadi versi lama. */
+  async function makeVersion(oldId, nu) {
+    const cur = currentOf(items, items.get(oldId));
+    if (!cur || cur.id === nu.id || cur.t || cur.k !== 'file') return false;
+    const r = replacePatches(cur, nu);
+    await tg.editMeta(nu, r.nu);
+    await tg.editMeta(cur, r.cur);
+    treeC = null;
+    return true;
+  }
+  /** Ada file bernama sama di folder tujuan: tanya simpan sebagai versi baru atau simpan keduanya. */
+  function askReplace(n, cb) {
+    ov.className = 'ov c';
+    ov.innerHTML = `<div class="dlg"><h3>${n > 1 ? `${n} file sudah ada` : 'File sudah ada'}</h3><p>${n > 1 ? 'Beberapa file' : 'File'} dengan nama yang sama sudah ada di folder ini. Simpan sebagai versi baru? File lama tetap disimpan sebagai versi lama dan bisa dipulihkan kapan saja.</p><div class="row col"><button class="btn p" id="dv1">Simpan sebagai versi baru</button><button class="btn" id="dv2">Simpan keduanya</button><button class="btn" id="dc">Batal</button></div></div>`;
+    showOv();
+    $('#dv1').onclick = () => { close(); cb('ver'); };
+    $('#dv2').onclick = () => { close(); cb('both'); };
+    $('#dc').onclick = () => { close(); cb(null); };
   }
   function trash(it) {
     act(async () => {
@@ -602,6 +654,8 @@ export function startDrive(root, { onLogout }) {
   function withDesc(list) {
     const seen = new Map();
     for (const it of list) { seen.set(it.id, it); if (it.k === 'folder') for (const d of desc(it.id)) seen.set(d.id, d); }
+    // File yang dihapus permanen: versi lamanya ikut dihapus (tidak ada lagi yang bisa memulihkannya)
+    for (const x of [...seen.values()]) if (x.k === 'file' && !x.vh) for (const v of versionsOf(items, x)) seen.set(v.id, v);
     return [...seen.values()];
   }
   async function purge(list) {
@@ -687,7 +741,7 @@ export function startDrive(root, { onLogout }) {
   function saveRecs() {
     const recs = jobs.filter((j) => j.type === 'up' && j.st !== 'ok' && j.st !== 'cancel')
       .filter((j) => !j.remote)
-      .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null, uri: j.f?.uri || j.uri || null }));
+      .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null, uri: j.f?.uri || j.uri || null, ver: j.ver || null }));
     if (recs.length) LS.set(JKEY, recs);
     else LS.del(JKEY);
   }
@@ -743,7 +797,7 @@ export function startDrive(root, { onLogout }) {
   function adopt(id) {
     for (const r of LS.get(id ? K.jobs + id : LEGACY) || []) {
       if (!r?.jobId || jobs.some((j) => j.jobId === r.jobId && !j.remote)) continue;
-      jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
+      jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, ver: r.ver || null, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
     }
     keysOf(id).forEach(LS.del);
     autoResume();
@@ -1007,17 +1061,31 @@ export function startDrive(root, { onLogout }) {
 
   // mark(f): tambahan data job (mis. tanda cadangan galeri); quiet: panel upload tidak dibuka paksa
   function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root', mark = null) {
+    // Cadangan galeri punya aturannya sendiri: tidak ditanya soal versi
+    if (mark) return enqueueUp(files, dest, null, mark);
+    const same = sameNameFiles(items.values(), (x) => pid(x) === dest && alive(x));
+    const n = files.filter((f) => same.has((f.name || '').toLowerCase())).length;
+    if (!n) return enqueueUp(files, dest, null);
+    askReplace(n, (how) => {
+      if (!how) return clearShared(files.filter((f) => f.shared));
+      enqueueUp(files, dest, how === 'ver' ? same : null);
+    });
+  }
+  function enqueueUp(files, dest, same, mark = null) {
     const used = namesIn(dest);
-    let ren = 0, loud = false;
+    let ren = 0, vers = 0, loud = false;
     for (const f of files) {
-      // Nama yang sudah ada di folder tujuan diberi nomor, supaya file lama tidak tertukar
-      const name = uniqueName(used, f.name || 'Tanpa nama');
+      // File bernama sama: jadi versi baru (nama tetap), atau diberi nomor kalau memilih simpan keduanya
+      const old = same?.get((f.name || '').toLowerCase());
+      const name = old ? old.n : uniqueName(used, f.name || 'Tanpa nama');
       const extra = mark ? mark(f) || {} : {};
       if (!extra.quiet) loud = true;
-      if (name !== f.name && !extra.quiet) ren++;
-      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null, uri: f.uri || null, ...extra });
+      if (old) vers++;
+      else if (name !== f.name && !extra.quiet) ren++;
+      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null, uri: f.uri || null, ver: old?.id || null, ...extra });
     }
     if (loud) upMin = false;
+    if (vers) toast(`${vers} file akan disimpan sebagai versi baru`);
     if (ren) toast(`${ren} file diberi nama baru karena namanya sudah ada di folder tujuan`);
     saveRecs();
     showJobs();
@@ -1071,8 +1139,12 @@ export function startDrive(root, { onLogout }) {
         },
       });
       items.set(it.id, it);
+      if (j.ver) {
+        try { if (await makeVersion(j.ver, it)) j.vmsg = ' · versi baru'; }
+        catch (e) { console.error(e); toast(`"${j.name}" terunggah, tapi gagal menyimpan file lama sebagai versi: ${tg.errText(e)}`); }
+      }
       j.st = 'ok';
-      j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}`;
+      j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}${j.vmsg || ''}`;
       if (j.srcFor) srcSet(j.srcFor, null);
       j.resume = null;
       render();
@@ -1132,7 +1204,7 @@ export function startDrive(root, { onLogout }) {
   function zipEntries(list) {
     const kids = new Map();
     for (const x of items.values()) {
-      if (x.t) continue;
+      if (x.t || x.vh) continue;
       const p = pid(x);
       if (!kids.has(p)) kids.set(p, []);
       kids.get(p).push(x);
@@ -1270,8 +1342,18 @@ export function startDrive(root, { onLogout }) {
       if (!groups.has(d)) groups.set(d, []);
       groups.get(d).push(x.file);
     }
-    for (const [d, fl] of groups) uploadFiles(fl, d);
     if (skipped) toast(`${skipped} file kosong dilewati`);
+    // Satu pertanyaan untuk semua folder kalau ada file bernama sama
+    const sameBy = new Map();
+    let n = 0;
+    for (const [d, fl] of groups) {
+      const same = sameNameFiles(items.values(), (x) => pid(x) === d && alive(x));
+      sameBy.set(d, same);
+      n += fl.filter((f) => same.has((f.name || '').toLowerCase())).length;
+    }
+    const go = (how) => { for (const [d, fl] of groups) enqueueUp(fl, d, how === 'ver' ? sameBy.get(d) : null); };
+    if (!n) return go(null);
+    askReplace(n, (how) => (how ? go(how) : clearShared(files.map((x) => x.file).filter((f) => f.shared))));
   }
 
   $('#fi').onchange = (e) => {
@@ -1480,6 +1562,7 @@ export function startDrive(root, { onLogout }) {
     b.setAttribute('aria-label', on ? 'Hapus bintang' : 'Beri bintang');
     b.title = on ? 'Hapus bintang' : 'Beri bintang';
     b.classList.toggle('on', on);
+    b.hidden = !!cur?.vh; // versi lama tidak bisa diberi bintang
   }
   $('#pvs').onclick = async () => {
     const it = cur;
