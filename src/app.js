@@ -4,6 +4,7 @@ import { saveItem, blobOf, openFile, native } from './save.js';
 import { onShared, clearShared } from './share.js';
 import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day } from './ui.js';
+import { makeTree } from './tree.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -66,12 +67,15 @@ export function startDrive(root, { onLogout }) {
   initStream();
 
   // ---------- helpers ----------
-  const par = (it) => (it && it.p && it.p !== 'root' ? items.get(it.p) : null);
+  // Alat bantu pohon folder (tahan siklus). Dibuat ulang setiap render, karena isi bisa berubah.
+  let treeC = null;
+  const T = () => (treeC ||= makeTree(items));
+  const par = (it) => T().par(it);
   // Item yang foldernya sudah tidak ada ditampilkan di Drive Saya, supaya tidak hilang dari pandangan.
-  const pid = (it) => (par(it)?.k === 'folder' ? it.p : 'root');
-  const alive = (it) => { let x = it, n = 0; while (x && n++ < 64) { if (x.t) return false; x = par(x); } return true; };
-  const desc = (id) => { const o = []; for (const it of items.values()) if (it.p === id) { o.push(it); if (it.k === 'folder') o.push(...desc(it.id)); } return o; };
-  const path = (id) => { const o = []; let x = items.get(id), n = 0; while (x && n++ < 64) { o.unshift(x); x = par(x); } return o; };
+  const pid = (it) => T().pid(it);
+  const alive = (it) => T().alive(it);
+  const desc = (id) => T().desc(id);
+  const path = (id) => T().path(id);
   const msg = (t, bad) => { $('#msg').innerHTML = t ? `<div class="note${bad ? ' bad' : ''}"><span>${esc(t)}</span></div>` : ''; };
   function toast(t, act, fn) {
     const el = $('#toast');
@@ -82,7 +86,7 @@ export function startDrive(root, { onLogout }) {
     toast.t = setTimeout(() => (el.hidden = true), act ? 6000 : 3500);
   }
   async function act(fn, fail = 'Gagal menyimpan perubahan') {
-    try { await fn(); render(); } catch (e) { console.error(e); toast(`${fail}: ${tg.errText(e)}`); }
+    try { await fn(); treeC = null; render(); } catch (e) { console.error(e); toast(`${fail}: ${tg.errText(e)}`); }
   }
 
   // ---------- data ----------
@@ -101,7 +105,9 @@ export function startDrive(root, { onLogout }) {
       msg('Gagal memuat isi Drive: ' + tg.errText(e), true);
     }
     st.loading = false;
-    if (st.folder !== 'root' && !items.has(st.folder)) st.folder = 'root';
+    treeC = null;
+    // Folder yang sedang dibuka dihapus atau dibuang ke sampah dari perangkat lain: kembali ke Drive Saya
+    if (st.folder !== 'root' && (!items.has(st.folder) || !alive(items.get(st.folder)))) st.folder = 'root';
     render();
   }
 
@@ -137,6 +143,7 @@ export function startDrive(root, { onLogout }) {
     trash: ['Sampah kosong', 'File yang dihapus masuk ke sini dulu sebelum dihapus permanen.'],
   };
   function render() {
+    treeC = null;
     root.querySelectorAll('#nav button').forEach((b) => (b.dataset.t === st.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
     const cr = $('#crumbs');
     if (st.q) cr.innerHTML = '<button>Hasil pencarian</button>';
@@ -152,6 +159,8 @@ export function startDrive(root, { onLogout }) {
     for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; count++; }
     $('#qt').textContent = `${fmt(used)} terpakai · ${count} file · kapasitas tanpa batas`;
     const out = $('#out');
+    // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
+    thObs.disconnect();
     if (st.loading && !items.size) { out.innerHTML = '<div class="empty"><span class="spin" style="width:28px;height:28px"></span><h3>Memuat Drive…</h3></div>'; return; }
     const L = rows();
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }

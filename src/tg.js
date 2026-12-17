@@ -88,7 +88,7 @@ export function errText(e) {
     FILE_REFERENCE_EXPIRED: 'Tautan file kedaluwarsa, coba lagi',
     MESSAGE_ID_INVALID: 'Item sudah tidak ada di Telegram. Muat ulang Drive.',
   };
-  if (e?.seconds) return `Terlalu banyak permintaan. Tunggu ${Math.ceil(e.seconds / 60)} menit.`;
+  if (e?.seconds) return e.seconds < 60 ? `Terlalu banyak permintaan. Tunggu ${e.seconds} detik.` : `Terlalu banyak permintaan. Tunggu ${Math.ceil(e.seconds / 60)} menit.`;
   if (/timeout|disconnect|network|websocket|connection/i.test(m)) return 'Koneksi internet terputus';
   return map[m] || m;
 }
