@@ -348,8 +348,7 @@ export function startDrive(root, { onLogout }) {
     else out.innerHTML = top + (st.view === 'grid'
       ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
       : `<div class="list">${L.map(card).join('')}</div>`);
-    if (st.tab === 'home' && !st.q) out.insertAdjacentHTML('beforeend', footHTML(F.length, Fi.length, L.length));
-    $('#addHere')?.addEventListener('click', () => $('#fab').click());
+    if (st.tab === 'home' && !st.q) out.insertAdjacentHTML('beforeend', footHTML(F.length, Fi.length));
     $('#empt')?.addEventListener('click', emptyTrash);
     $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
     out.querySelectorAll('[data-th]').forEach((el) => thObs.observe(el));
@@ -379,15 +378,13 @@ export function startDrive(root, { onLogout }) {
       + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '');
     chipEdges();
   }
-  /** Ringkasan isi folder + ajakan menambah file kalau isinya masih sedikit, supaya layar tidak terasa kosong. */
-  function footHTML(nF, nFi, n) {
+  /** Ringkasan isi folder di bawah daftar. Menambah file cukup lewat tombol Baru (di desktop juga bisa seret file ke sini). */
+  function footHTML(nF, nFi) {
     const parts = [];
     if (nF) parts.push(`${nF} folder`);
     if (nFi) parts.push(`${nFi} file`);
     const sum = parts.length && !st.type ? `<p class="sum">${parts.join(' · ')}</p>` : '';
-    if (n > 6 || st.type || sel.size) return sum;
-    const here = st.folder === 'root' ? 'Drive Saya' : (items.get(st.folder)?.n || 'folder ini');
-    return `${sum}<button class="addh" id="addHere">${ic('upload')}<span><b>Tambah ke ${esc(here)}</b><small>Unggah file atau buat folder baru di sini</small></span></button>`;
+    return sum;
   }
   // Pudarkan tepi kiri jalur lokasi kalau ada bagian yang tergeser keluar layar.
   function crumbEdge() {
@@ -1963,8 +1960,13 @@ export function startDrive(root, { onLogout }) {
     const pct = v.pct == null || j.st === 'antre' ? '' : ` · ${Math.round(v.pct * 100)}%`;
     const more = act.length > 1 ? ` · +${act.length - 1} lagi` : '';
     const bytes = j.bt ? `${fmt(Math.round((v.pct || 0) * j.bt))} dari ${fmt(j.bt)}` : '';
-    const sub = [v.line + pct, v.files, bytes, v.speed ? `${fmt(v.speed)}/dtk` : '', etaText(v.eta)].filter(Boolean).join(' · ');
-    el.innerHTML = `<div class="note srvj">${ic('link')}<span><b>${esc(j.n)}</b>${esc(more)}<br><small>${esc(sub)}</small>${pct ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(v.pct * 100))}%"></u></i>` : ''}</span><button class="btn">Lihat</button></div>`;
+    // Kartu ringkas: judul + persen, satu baris status, bar, lalu ukuran dan sisa waktu
+    const stat = [v.line, v.files, v.speed ? `${fmt(v.speed)}/dtk` : ''].filter(Boolean).join(' · ');
+    const eta = etaText(v.eta);
+    el.innerHTML = `<div class="srvj"><div class="srh"><span class="srvi">${ic('link')}</span><b>${esc(j.n)}<em>${esc(more)}</em></b>${pct ? `<span class="srvp">${Math.round(v.pct * 100)}%</span>` : ''}<button class="lnk">Lihat</button></div>`
+      + `<small class="srvs">${esc(stat)}</small>`
+      + (pct ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(v.pct * 100))}%"></u></i>` : '')
+      + (bytes || eta ? `<div class="srvf"><span>${esc(bytes)}</span><span>${esc(eta)}</span></div>` : '') + '</div>';
     el.querySelector('button').onclick = pindah;
     if (j.st === 'jalan') srvPaintT = setTimeout(() => (document.visibilityState === 'visible' ? srvPaint() : null), 1000);
   }
