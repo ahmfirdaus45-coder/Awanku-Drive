@@ -1772,7 +1772,14 @@ export function startDrive(root, { onLogout }) {
       toast('Gagal menyimpan bintang: ' + tg.errText(e));
     }
   };
-  $('#pvm').onclick = () => { if (cur) { const c = cur; closePv(); menu(c); } };
+  $('#pvm').onclick = () => {
+    if (!cur) return;
+    const c = cur;
+    closePv();
+    // Versi lama (dibuka dari "Versi lama"): menu versi, bukan menu file biasa (ganti nama/pindah/bintang/sampah)
+    if (c.vh) { const now = currentOf(items, c); if (now) versionMenu(now, c); else toast('File versi ini sudah tidak ada'); return; }
+    menu(c);
+  };
 
   // ---------- events ----------
   // Tekan lama (HP) atau Ctrl/Cmd+klik (desktop) untuk memilih banyak item.
