@@ -4,6 +4,7 @@ import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { live } from './core.js';
 import { JOB_TAG, parseJob, jobText, newJob } from '../jobs.js';
+import { CFG_TAG, parseCfg, cfgText } from '../cfg.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -151,4 +152,36 @@ export async function editJob(msgId, patch) {
 export async function deleteJobs(ids) {
   const { client, peer } = need();
   await client.deleteMessages(peer, ids, { revoke: true });
+}
+
+// ---------- pengaturan tersimpan di channel (#awkcfg) ----------
+let cfgMsg = 0;
+/** Catatan pengaturan terbaru di channel, atau null. */
+export async function getConfig() {
+  const { client, peer } = need();
+  let best = null;
+  const add = (m) => { const c = parseCfg(m.message); if (c && (!best || m.id > best.msgId)) best = { ...c, msgId: m.id }; };
+  try { for await (const m of client.iterMessages(peer, { search: CFG_TAG, limit: 20 })) add(m); } catch {}
+  if (!best) for await (const m of client.iterMessages(peer, { limit: 60 })) add(m);
+  cfgMsg = best?.msgId || 0;
+  return best;
+}
+
+/** Simpan pengaturan (sunting catatan yang ada, atau buat baru). */
+export async function saveConfig(cfg) {
+  const { client, peer } = need();
+  if (!cfgMsg) await getConfig();
+  const text = cfgText(cfg);
+  if (cfgMsg) {
+    try {
+      await client.invoke(new Api.messages.EditMessage({ peer, id: cfgMsg, message: text }));
+      return true;
+    } catch (e) {
+      if (e.errorMessage === 'MESSAGE_NOT_MODIFIED') return true;
+      if (!/MESSAGE_ID_INVALID|MESSAGE_EDIT_TIME_EXPIRED/.test(e.errorMessage || '')) throw e;
+    }
+  }
+  const m = await client.sendMessage(peer, { message: text, linkPreview: false });
+  cfgMsg = m.id;
+  return true;
 }
