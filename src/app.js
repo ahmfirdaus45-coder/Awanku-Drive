@@ -7,7 +7,7 @@ import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
-import { openLockSettings, skipLockOnce, lockSummary } from './lock.js';
+import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js';
 import { openShare, openShareSettings, shareSummary } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
@@ -531,12 +531,15 @@ export function startDrive(root, { onLogout }) {
   };
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
-    if (!ov.hidden) trap(ov, e);
+    if (isLocked() && document.getElementById('lk')) trap(document.querySelector('.lk-ask') || document.getElementById('lk'), e);
+    else if (!ov.hidden) trap(ov, e);
     else if (!$('#set').hidden) trap($('#set'), e);
     else if (!$('#pv').hidden) trap($('#pv'), e);
   });
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   document.addEventListener('keydown', (e) => {
+    // Layar kunci tampil: pintasan (Delete, Ctrl+A, /, Esc, panah) tidak boleh mengubah apa pun di baliknya
+    if (isLocked()) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
     const free = ov.hidden && $('#pv').hidden && $('#set').hidden && !typing;
     // Pintasan desktop: Ctrl+A pilih semua, F2 ganti nama, / cari
@@ -1812,6 +1815,7 @@ export function startDrive(root, { onLogout }) {
     else openItem(it);
   });
   $('#out').addEventListener('keydown', (e) => {
+    if (isLocked()) return;
     if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.id) {
       e.preventDefault();
       const it = items.get(e.target.dataset.id);
@@ -1941,10 +1945,12 @@ export function startDrive(root, { onLogout }) {
   const gate = exitGate(2000);
   function goBack() {
     const step = backStep({
+      lock: isLocked(), ask: !!document.querySelector('.lk-ask'),
       ov: !ov.hidden, set: !$('#set').hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
       sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder,
     });
-    if (step === 'ov') close();
+    if (step === 'ask') document.querySelector('.lk-ask')?.remove();
+    else if (step === 'ov') close();
     else if (step === 'set') closeSet();
     else if (step === 'pv') closePv();
     else if (step === 'jobs') closeUp();
@@ -1964,7 +1970,9 @@ export function startDrive(root, { onLogout }) {
   if (native) {
     // Dipanggil MainActivity.java. true = sudah ditangani; false = aplikasi boleh ditutup.
     window.awkBack = () => {
-      if (goBack() !== 'exit') return true;
+      const step = goBack();
+      if (step === 'lock') return false; // terkunci: aplikasi ke latar, layar kunci tetap
+      if (step !== 'exit') return true;
       if (gate(Date.now())) return false;
       toast(jobs.some(active) ? 'Tekan kembali sekali lagi untuk keluar. Transfer tetap jalan.' : 'Tekan kembali sekali lagi untuk keluar');
       return true;
