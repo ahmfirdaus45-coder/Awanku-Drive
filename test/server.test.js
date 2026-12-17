@@ -184,3 +184,30 @@ test('panggilan Telegram yang diam dibatasi waktu, dicatat, lalu disambung ulang
   assert.equal(heals, 1);
   assert.ok(logs.every((l) => /bagian 1\/1.*TIMEOUT/.test(l)));
 });
+
+test('unggah file dengan gambar kecil: thumb yang dikirim berupa InputFile', async () => {
+  const { Api } = await import('telegram');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-up-'));
+  const f = path.join(dir, 'a.jpg'), t = path.join(dir, 't.jpg');
+  await fs.writeFile(f, Buffer.alloc(700 * 1024, 1));
+  await fs.writeFile(t, Buffer.alloc(3000, 2));
+  const sent = [];
+  const client = {
+    async invoke(req) {
+      if (req instanceof Api.messages.SendMedia) {
+        // meniru gramJS: objek TL harus lengkap waktu dikirim
+        if (req.media.thumb && !(req.media.thumb instanceof Api.InputFile)) throw new Error('Required object thumb of InputMediaUploadedDocument is undefined');
+        sent.push(req);
+        return { updates: [{ message: { id: 50, media: { document: {} } } }] };
+      }
+      return true;
+    },
+  };
+  const d = new Drive(client, { log: () => {} });
+  d.peer = {};
+  const it = await d.uploadFile(f, { name: 'a.jpg', parent: 'root', mime: 'image/jpeg', thumb: { path: t, w: 10, h: 10 } });
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].media.thumb instanceof Api.InputFile);
+  assert.equal(it.parts[0].msgId, 50);
+  await fs.rm(dir, { recursive: true, force: true });
+});

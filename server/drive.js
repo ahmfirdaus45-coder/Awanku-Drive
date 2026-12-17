@@ -38,7 +38,9 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
         continue;
       }
       const badReq = e.code >= 400 && e.code < 500 && e.code !== 420;
-      if (badReq || FATAL.test(e.errorMessage || '') || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= tries) throw e;
+      // Kesalahan program (bukan jawaban Telegram/jaringan) tidak akan sembuh dengan diulang
+      const bug = e instanceof TypeError || /^Required object|is not a function|Cannot read prop/.test(e.message || '');
+      if (bug || badReq || FATAL.test(e.errorMessage || '') || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= tries) throw e;
       log(`Coba lagi${what ? ` ${what}` : ''} (${a + 1}): ${e.errorMessage || e.message}`);
       if (e.timeout && heal && a % 2 === 1) await heal().catch((h) => log('Sambung ulang gagal:', h.message));
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
@@ -200,7 +202,7 @@ export class Drive {
           try {
             const tb = await fs.readFile(opts.thumb.path);
             const th = await fs.open(opts.thumb.path, 'r');
-            try { thumb = await this.uploadBytes(th, 0, tb.length, 'thumb.jpg', { workers: 1, signal: opts.signal }); } finally { await th.close(); }
+            try { thumb = (await this.uploadBytes(th, 0, tb.length, 'thumb.jpg', { workers: 1, signal: opts.signal })).file; } finally { await th.close(); }
             if (opts.thumb.video) attributes.push(new Api.DocumentAttributeVideo({ duration: opts.thumb.dur || 0, w: opts.thumb.w || 0, h: opts.thumb.h || 0, supportsStreaming: true }));
             else if (opts.thumb.w) attributes.push(new Api.DocumentAttributeImageSize({ w: opts.thumb.w, h: opts.thumb.h }));
           } catch (e) {
@@ -229,6 +231,8 @@ export class Drive {
           } catch (e) {
             if (e.errorMessage === 'RANDOM_ID_DUPLICATE') { msg = await this.findSent(id, pc.i); if (msg) break; }
             const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
+            // Gambar kecil ditolak: kirim file tanpa gambar kecil daripada gagal
+            if (!miss && thumb && !opts.signal?.aborted) { this.log(`Gambar kecil ${name} ditolak (${e.errorMessage || e.message}), dikirim tanpa gambar kecil`); thumb = undefined; continue; }
             if (!miss || a > 50) throw e;
             await input.sendPart(Number(miss[1]));
           }
