@@ -2,6 +2,7 @@
 import { readSharedB64 } from './share.js';
 import { guessMime } from './mime.js';
 import { getThumb, putThumb, clearThumbs } from './thumbcache.js';
+import * as session from './session.js';
 export { guessMime };
 
 export const configured = !!(import.meta.env.VITE_TG_API_ID && import.meta.env.VITE_TG_API_HASH);
@@ -29,8 +30,8 @@ worker.onmessage = async (ev) => {
     calls.delete(m.id);
     m.ok ? c.res(m.val) : c.rej(mkErr(m.err));
   } else if (m.t === 'ev') {
-    if (m.name === 'session') LS.set('awk_session', m.data);
-    else if (m.name === 'channel') LS.set('awk_channel', m.data);
+    if (m.name === 'session') session.save('awk_session', m.data);
+    else if (m.name === 'channel') session.save('awk_channel', m.data);
     fire(m.name, m.data);
   } else if (m.t === 'req') {
     try {
@@ -53,22 +54,30 @@ function call(fn, ...args) {
 }
 
 // ---------- login ----------
-export const connect = () => call('connect', { session: LS.get('awk_session') || '' });
+/**
+ * Sambung ke Telegram dengan login tersimpan. Hasil: 'none' | 'ok' | 'lost' | 'offline' (lihat authstate.js).
+ * 'offline' tetap dianggap masuk: login tidak pernah dihapus hanya karena internet/server bermasalah.
+ */
+export async function connect() {
+  await session.restore();
+  return call('connect', { session: session.get('awk_session') || '' });
+}
 export const sendCode = (phone) => call('sendCode', phone);
 export const signIn = (phone, hash, code) => call('signIn', phone, hash, code);
 export const signInPassword = (pw) => call('signInPassword', pw);
 export async function logout() {
   try { await call('logout'); } catch {}
-  forgetLogin();
+  await forgetLogin();
 }
-/** Lupakan login dan semua cache di perangkat ini (dipakai saat keluar atau sesi dicabut). */
-export function forgetLogin() {
-  ['awk_session', 'awk_channel', 'awk_jobs', 'awk_list'].forEach(LS.del);
+/** Lupakan login dan semua cache di perangkat ini. HANYA saat pengguna Keluar atau Telegram mencabut sesi. */
+export async function forgetLogin() {
+  ['awk_jobs', 'awk_list'].forEach(LS.del);
   // catatan transfer per halaman (awk_jobs:<id>, awk_hb:<id>, awk_live:<id>, awk_cmd:<id>)
   try { Object.keys(localStorage).filter((k) => /^awk_(jobs|hb|live|cmd):/.test(k)).forEach(LS.del); } catch {}
   clearThumbs();
+  await session.forget();
 }
-export const openStorage = () => call('openStorage', LS.get('awk_channel') || '');
+export const openStorage = () => call('openStorage', session.get('awk_channel') || '');
 
 export function errText(e) {
   const m = e?.errorMessage || e?.message || String(e);

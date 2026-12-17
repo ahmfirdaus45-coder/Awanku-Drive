@@ -4,6 +4,7 @@ import * as tg from './tg.js';
 import { startDrive } from './app.js';
 import { esc } from './ui.js';
 import { startAutoUpdate } from './update.js';
+import { needLogin } from './authstate.js';
 
 const app = document.getElementById('app');
 
@@ -13,8 +14,9 @@ function bootMsg(text, bad) {
 }
 
 // Sesi dicabut di tengah pemakaian: lupakan login lalu kembali ke layar masuk.
-tg.on('authLost', () => {
-  tg.forgetLogin();
+// (Worker sudah memastikan lewat server utama Telegram, bukan karena jaringan putus.)
+tg.on('authLost', async () => {
+  await tg.forgetLogin();
   try { sessionStorage.setItem('awk_authlost', '1'); } catch {}
   location.reload();
 });
@@ -32,15 +34,20 @@ async function boot() {
       ? 'Tidak ada koneksi internet. Awanku Drive akan tersambung otomatis begitu internet kembali.'
       : 'Masih mencoba terhubung ke Telegram… Pastikan internet kamu aktif.', true);
   }, 12000);
-  let authed;
+  let state;
   try {
-    authed = await tg.connect();
+    state = await tg.connect();
   } catch (e) {
     return bootMsg('Gagal terhubung ke Telegram. Periksa koneksi internet kamu.', true);
   } finally {
     clearTimeout(slow);
   }
-  if (!authed) return login();
+  if (state === 'lost') {
+    // Telegram sendiri yang bilang sesi dicabut: baru di sini login dilupakan
+    await tg.forgetLogin();
+    try { sessionStorage.setItem('awk_authlost', '1'); } catch {}
+  }
+  if (needLogin(state)) return login();
   await enterDrive();
 }
 

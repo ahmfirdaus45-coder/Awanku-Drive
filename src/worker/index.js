@@ -1,16 +1,25 @@
 // Web Worker: menjalankan klien Telegram di luar thread UI.
 import './shim.js';
 import * as core from './core.js';
+import { isAuthLost } from '../authstate.js';
 
 const post = (msg, transfer = []) => self.postMessage(msg, transfer);
 core.setEmit((name, data) => post({ t: 'ev', name, data }));
 
 const errOut = (e) => ({ message: e?.message || String(e), errorMessage: e?.errorMessage, seconds: e?.seconds, code: e?.code });
 // Sesi dicabut (misal dikeluarkan lewat Telegram > Perangkat): beri tahu UI supaya kembali ke layar masuk.
-const AUTH_LOST = /^(AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED)/;
+// Error sesi dari satu permintaan (misal unduhan dari server file Telegram lain) dipastikan dulu ke server
+// utama. Login hanya dilupakan kalau server utama juga bilang sesi sudah tidak berlaku.
 let authLostSent = false;
+let verifying = null;
 const checkAuth = (e) => {
-  if (!authLostSent && AUTH_LOST.test(e?.errorMessage || '')) { authLostSent = true; post({ t: 'ev', name: 'authLost', data: e.errorMessage }); }
+  if (authLostSent || verifying || !isAuthLost(e)) return;
+  verifying = core.probeAuth()
+    .then((err) => {
+      if (!authLostSent && err && isAuthLost(err)) { authLostSent = true; post({ t: 'ev', name: 'authLost', data: err.errorMessage }); }
+    })
+    .catch(() => {})
+    .finally(() => { verifying = null; });
 };
 const jobs = new Map(); // jobId -> AbortController
 const cancelledEarly = new Set(); // dibatalkan sebelum upload sempat mulai
@@ -117,7 +126,7 @@ self.onmessage = async (e) => {
       if (val instanceof Uint8Array) { val = val.buffer.byteLength === val.byteLength ? val.buffer : val.slice().buffer; transfer.push(val); }
       post({ t: 'ret', id: m.id, ok: true, val }, transfer);
     } catch (err) {
-      if (m.fn !== 'logout') checkAuth(err);
+      if (m.fn !== 'logout' && m.fn !== 'connect') checkAuth(err);
       post({ t: 'ret', id: m.id, ok: false, err: errOut(err) });
     }
   } else if (m.t === 'res') {
