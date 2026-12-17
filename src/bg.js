@@ -31,3 +31,9 @@ export function bgSet(active, opts = {}) {
   if (!BG) return;
   push({ active, ...opts });
 }
+
+/** Jumlah halaman lama yang masih bekerja di latar (Android). -1 kalau tidak diketahui. */
+export async function bgKept() {
+  if (!BG) return -1;
+  try { return (await BG.kept()).count ?? -1; } catch { return -1; }
+}

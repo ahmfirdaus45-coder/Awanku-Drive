@@ -111,6 +111,7 @@ public class TransferService extends Service {
 
     @Override
     public void onDestroy() {
+        BackgroundPlugin.clearOwners();
         releaseLocks();
         super.onDestroy();
     }

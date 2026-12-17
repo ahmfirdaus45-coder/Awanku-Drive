@@ -64,6 +64,8 @@ export async function logout() {
 /** Lupakan login dan semua cache di perangkat ini (dipakai saat keluar atau sesi dicabut). */
 export function forgetLogin() {
   ['awk_session', 'awk_channel', 'awk_jobs', 'awk_list'].forEach(LS.del);
+  // catatan transfer per halaman (awk_jobs:<id>, awk_hb:<id>, awk_live:<id>, awk_cmd:<id>)
+  try { Object.keys(localStorage).filter((k) => /^awk_(jobs|hb|live|cmd):/.test(k)).forEach(LS.del); } catch {}
   clearThumbs();
 }
 export const openStorage = () => call('openStorage', LS.get('awk_channel') || '');

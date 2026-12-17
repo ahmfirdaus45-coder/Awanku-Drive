@@ -3,7 +3,8 @@ import { initStream, streamUrl } from './stream.js';
 import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared } from './share.js';
-import { bgSet } from './bg.js';
+import { bgSet, bgKept } from './bg.js';
+import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
@@ -15,6 +16,8 @@ import { updateSupported, checkUpdate, versionName } from './update.js';
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del: (k) => { try { localStorage.removeItem(k); } catch {} },
+  keys: () => { try { return Object.keys(localStorage); } catch { return []; } },
 };
 
 export function startDrive(root, { onLogout }) {
@@ -596,8 +599,11 @@ export function startDrive(root, { onLogout }) {
   // ---------- transfers (upload & unduh) ----------
   const jobs = [];
   let netWait = false;
-  const JKEY = 'awk_jobs';
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  // Tiap halaman punya catatan sendiri, supaya halaman yang masih bekerja di latar (aplikasi
+  // ditutup saat upload jalan) dan halaman baru tidak saling menimpa. Lihat live.js.
+  const me = newId();
+  const JKEY = K.jobs + me;
   const active = (j) => j.st === 'go' || j.st === 'wait';
   let upMin = false;
   tg.on('netWait', (v) => { netWait = v; showSoon(); });
@@ -605,11 +611,101 @@ export function startDrive(root, { onLogout }) {
   // Catatan upload yang belum selesai disimpan, supaya bisa dilanjutkan setelah app ditutup.
   function saveRecs() {
     const recs = jobs.filter((j) => j.type === 'up' && j.st !== 'ok' && j.st !== 'cancel')
+      .filter((j) => !j.remote)
       .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null }));
-    LS.set(JKEY, recs);
+    if (recs.length) LS.set(JKEY, recs);
+    else LS.del(JKEY);
   }
-  for (const r of LS.get(JKEY) || []) {
-    jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
+
+  // ---- halaman lain (mis. halaman lama yang tetap mengunggah setelah aplikasi ditutup) ----
+  const remotes = new Set();
+  const gone = new Set(); // transfer halaman lain yang sudah disingkirkan dari daftar
+  /** Ambil alih catatan upload halaman yang sudah berhenti: tampil sebagai "Terputus". */
+  function adopt(id) {
+    for (const r of LS.get(id ? K.jobs + id : LEGACY) || []) {
+      if (!r?.jobId || jobs.some((j) => j.jobId === r.jobId && !j.remote)) continue;
+      jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
+    }
+    keysOf(id).forEach(LS.del);
+  }
+  async function scanOthers() {
+    const ids = otherIds(LS.keys(), me);
+    if (!ids.length) return;
+    const kept = await bgKept(); // jumlah halaman latar di Android, -1 di browser
+    for (const id of ids) {
+      if (id && kept !== 0 && pageAlive(LS.get(K.hb + id), LS.get(K.live + id))) remotes.add(id);
+      else adopt(id);
+    }
+    saveRecs();
+    syncRemotes();
+    showJobs();
+  }
+  let remoteT = 0;
+  function syncRemotes() {
+    let fin = 0;
+    for (const id of [...remotes]) {
+      const live = LS.get(K.live + id);
+      fin += mergeRemote(jobs, id, live?.jobs, gone);
+      if (!pageAlive(LS.get(K.hb + id), live)) {
+        // Halaman itu sudah selesai (atau mati): yang berhasil tetap tampil, sisanya diambil alih
+        remotes.delete(id);
+        for (let i = jobs.length - 1; i >= 0; i--) {
+          const j = jobs[i];
+          if (j.remote !== id) continue;
+          if (j.st === 'ok') delete j.remote;
+          else jobs.splice(i, 1);
+        }
+        adopt(id);
+        saveRecs();
+        fin++;
+      }
+    }
+    showSoon();
+    if (fin) load();
+    clearTimeout(remoteT);
+    if (remotes.size) remoteT = setTimeout(syncRemotes, 1000);
+  }
+  // Detak + keadaan halaman ini, dibaca halaman lain; sekaligus terima permintaan batal.
+  let beatAt = 0, beating = false;
+  function beat() {
+    beatAt = Date.now();
+    if (jobs.some((j) => !j.remote && active(j))) {
+      beating = true;
+      LS.set(K.hb + me, beatAt);
+      LS.set(K.live + me, { t: beatAt, jobs: snapshot(jobs) });
+    } else if (beating) {
+      beating = false;
+      LS.set(K.live + me, { t: beatAt, done: true, jobs: snapshot(jobs) });
+      LS.del(K.hb + me);
+    }
+    checkCmd();
+  }
+  function checkCmd() {
+    const ids = LS.get(K.cmd + me);
+    if (!Array.isArray(ids) || !ids.length) return;
+    LS.del(K.cmd + me);
+    for (const id of ids) {
+      const j = jobs.find((x) => !x.remote && x.jobId === id && active(x));
+      if (j) cancelJob(j);
+    }
+  }
+  window.addEventListener('storage', (e) => {
+    if (e.key === K.cmd + me) checkCmd();
+    else if (remotes.size && e.key?.startsWith(K.live)) syncRemotes();
+  });
+  setInterval(() => { if (beating || LS.get(K.cmd + me)) beat(); }, 15000);
+  function cancelJob(j) {
+    if (j.remote) {
+      const k = K.cmd + j.remote;
+      const ids = LS.get(k);
+      LS.set(k, [...(Array.isArray(ids) ? ids : []), j.jobId]);
+      j.msg = 'Membatalkan…';
+      return;
+    }
+    if (j.type === 'dl') return j.ac?.abort();
+    j.cancelled = true;
+    if (j.st === 'wait') { j.st = 'cancel'; j.msg = 'Dibatalkan'; saveRecs(); showJobs(); }
+    else tg.cancelUpload(j.jobId);
   }
 
   function showJobs() {
@@ -624,6 +720,7 @@ export function startDrive(root, { onLogout }) {
       if (active(j)) {
         return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
       }
+      if (j.remote && (j.st === 'bad' || j.st === 'lost')) return `<div>${head}<em class="bad">${esc(j.msg || 'Belum selesai')}</em></div>`;
       if (j.st === 'bad' || j.st === 'lost') {
         const why = j.st === 'lost' ? 'Terputus. Pilih file yang sama untuk melanjutkan.' : j.msg;
         return `<div>${head}<em class="bad">${esc(why)}</em><span class="acts"><button class="btn" data-r="${i}">${j.f ? 'Coba lagi' : 'Lanjutkan'}</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
@@ -646,7 +743,8 @@ export function startDrive(root, { onLogout }) {
   let bgAt = 0;
   function notify() {
     bgAt = Date.now();
-    const run = jobs.filter(active);
+    if (Date.now() - beatAt > 800 || beating !== jobs.some((j) => !j.remote && active(j))) beat();
+    const run = jobs.filter((j) => !j.remote && active(j));
     if (!run.length) return bgSet(false);
     const sum = overall(run);
     const cur = run.find((j) => j.st === 'go') || run[0];
@@ -687,11 +785,7 @@ export function startDrive(root, { onLogout }) {
     if (o) { const j = jobs[+o.dataset.o]; if (j) openLocal(j); return; }
     if (c) {
       const j = jobs[+c.dataset.c];
-      if (!j) return;
-      if (j.type === 'dl') return j.ac.abort();
-      j.cancelled = true;
-      if (j.st === 'wait') { j.st = 'cancel'; j.msg = 'Dibatalkan'; saveRecs(); showJobs(); }
-      else tg.cancelUpload(j.jobId);
+      if (j) cancelJob(j);
     } else if (r) {
       const j = jobs[+r.dataset.r];
       if (!j) return;
@@ -709,7 +803,12 @@ export function startDrive(root, { onLogout }) {
   });
   // Tombol X: buang yang sudah selesai; kalau masih ada yang belum selesai, kecilkan panel.
   function closeUp() {
-    for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].st === 'ok' || jobs[i].st === 'cancel') jobs.splice(i, 1);
+    for (let i = jobs.length - 1; i >= 0; i--) {
+      const j = jobs[i];
+      if (j.st !== 'ok' && j.st !== 'cancel') continue;
+      if (j.remote) gone.add(j.jobId);
+      jobs.splice(i, 1);
+    }
     upMin = jobs.length > 0;
     showJobs();
   }
@@ -746,10 +845,10 @@ export function startDrive(root, { onLogout }) {
   const UP_MAX = 3, BIG = 50 * 1024 * 1024;
   function pumpUp() {
     for (;;) {
-      const run = jobs.filter((x) => x.type === 'up' && x.st === 'go');
+      const run = jobs.filter((x) => x.type === 'up' && x.st === 'go' && !x.remote);
       if (run.length >= UP_MAX) break;
       const bigRun = run.some((x) => x.size > BIG);
-      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait' && !(bigRun && x.size > BIG));
+      const j = jobs.find((x) => x.type === 'up' && x.st === 'wait' && !x.remote && !(bigRun && x.size > BIG));
       if (!j) break;
       runUp(j);
     }
@@ -979,7 +1078,7 @@ export function startDrive(root, { onLogout }) {
     }
     if (plain.length) uploadFiles(plain);
   });
-  window.addEventListener('beforeunload', (e) => { if (jobs.some(active)) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (jobs.some((j) => !j.remote && active(j))) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- preview ----------
   let cur = null;
@@ -1206,5 +1305,6 @@ export function startDrive(root, { onLogout }) {
   const pendingShare = [];
   onShared((files) => { if (shareReady) shareDlg(files); else pendingShare.push(...files); });
   if (jobs.length) showJobs();
+  scanOthers();
   load().then(() => { shareReady = true; if (pendingShare.length) shareDlg(pendingShare.splice(0)); });
 }
