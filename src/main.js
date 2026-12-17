@@ -6,6 +6,7 @@ import { esc } from './ui.js';
 import { startAutoUpdate } from './update.js';
 import { needLogin } from './authstate.js';
 import { readPrefs, applyTheme } from './prefs.js';
+import { initLock, clearLock } from './lock.js';
 
 applyTheme(readPrefs().theme);
 
@@ -61,7 +62,7 @@ async function enterDrive() {
   } catch (e) {
     return bootMsg('Gagal membuka channel penyimpanan: ' + tg.errText(e), true);
   }
-  startDrive(app, { onLogout: async () => { await tg.logout(); location.reload(); } });
+  startDrive(app, { onLogout: async () => { await tg.logout(); clearLock(); location.reload(); } });
 }
 
 function login() {
@@ -114,5 +115,7 @@ function login() {
   view('phone', lost ? 'Sesi login kamu berakhir atau dicabut dari perangkat lain. Silakan masuk lagi, file kamu tetap aman.' : '');
 }
 
+// Kunci aplikasi (PIN/sidik jari) menutupi layar sebelum apa pun tampil. Lupa PIN = keluar dari akun.
+initLock({ onForgot: async () => { try { await tg.logout(); } catch { await tg.forgetLogin().catch(() => {}); } location.reload(); } });
 boot();
 

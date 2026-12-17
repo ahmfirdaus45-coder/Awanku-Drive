@@ -7,6 +7,7 @@ import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
+import { openLockSettings, skipLockOnce, lockSummary } from './lock.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
@@ -546,6 +547,7 @@ export function startDrive(root, { onLogout }) {
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
     if (gallerySupported) acts.push({ i: 'image', t: 'Cadangan galeri', f: () => gal?.open() });
+    acts.push({ i: 'lock', t: 'Kunci aplikasi', f: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
     if (updateSupported) acts.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
     sheet('Penyimpanan', acts, extra);
     if (updateSupported) versionName().then((v) => { const p = ov.querySelector('.stor'); if (v && p && !p.querySelector('.ver')) p.insertAdjacentHTML('beforeend', `<p class="ver">Awanku Drive v${esc(v)}</p>`); });
@@ -940,6 +942,7 @@ export function startDrive(root, { onLogout }) {
   }
   /** Pilih file untuk diunggah. Di Android lewat pemilih file sistem (bisa dibuka lagi nanti). */
   async function pickFiles(accept) {
+    skipLockOnce();
     if (!native) {
       $('#fi').accept = accept;
       $('#fi').click();
@@ -1177,6 +1180,7 @@ export function startDrive(root, { onLogout }) {
     if (skipped) toast(`${skipped} file yang upload-nya belum selesai tidak ikut dimasukkan`);
   }
   function openLocal(j) {
+    skipLockOnce();
     openFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka file'));
   }
   // ---------- upload folder (web & desktop) ----------
@@ -1627,6 +1631,7 @@ export function startDrive(root, { onLogout }) {
     ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
     invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
   });
+  extras.push({ key: 'lock', i: 'lock', t: 'Kunci aplikasi', d: () => lockSummary(), open: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
   if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {

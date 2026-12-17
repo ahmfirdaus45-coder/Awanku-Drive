@@ -48,6 +48,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // Kunci aplikasi dengan sidik jari / wajah
+    implementation "androidx.biometric:biometric:1.1.0"
     // Pemutar video bawaan (MKV, MP4, AVI, TS, ...) + dekoder audio FFmpeg untuk AC3/E-AC3/DTS/TrueHD
     implementation "androidx.media3:media3-exoplayer:1.9.0"
     implementation "androidx.media3:media3-ui:1.9.0"
