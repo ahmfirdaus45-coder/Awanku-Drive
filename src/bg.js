@@ -9,11 +9,14 @@ let last = '';
 
 async function apply({ active, title = 'Awanku Drive', text = '', progress = -1 }) {
   if (active && !running) {
-    if (!asked) { asked = true; await BG.requestNotifications().catch(() => {}); }
+    // Layanan latar dulu (jalan walau izin notifikasi ditolak), baru minta izin notifikasi,
+    // supaya upload tidak menunggu jawaban dialog izin.
     await BG.start({ title, text, progress });
     running = true;
     last = `${title}|${text}|${progress}`;
+    if (!asked) { asked = true; await BG.requestNotifications().catch(() => {}); }
     await askBatteryOnce();
+    checkSoon();
   } else if (active) {
     const key = `${title}|${text}|${progress}`;
     if (key !== last) { last = key; await BG.update({ title, text, progress }); }
@@ -32,6 +35,21 @@ async function askBatteryOnce() {
     localStorage.setItem(BATT, '1');
     await BG.askBattery();
   } catch { /* tidak didukung */ }
+}
+
+// Kalau layanan latar gagal jalan, beri tahu sekali: upload bisa terjeda saat aplikasi ditinggal.
+let warned = false;
+let onWarn = null;
+export function onBgWarn(fn) { onWarn = fn; }
+function checkSoon() {
+  if (warned) return;
+  setTimeout(async () => {
+    if (!running || warned) return;
+    try {
+      const s = await BG.status();
+      if (s && s.fg === false) { warned = true; onWarn?.(); }
+    } catch { /* tidak didukung */ }
+  }, 2500);
 }
 
 // Panggilan dijalankan berurutan dan hanya keadaan terakhir yang dipakai, supaya "mulai" yang

@@ -27,6 +27,9 @@ public class TransferService extends Service {
     static final String EXTRA_TEXT = "text";
     static final String EXTRA_PROGRESS = "progress";
 
+    /** true selama layanan benar-benar berjalan sebagai layanan latar depan. */
+    static volatile boolean foreground = false;
+
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
@@ -69,7 +72,10 @@ public class TransferService extends Service {
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0;
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, n, type);
+            foreground = true;
         } catch (Exception e) {
+            foreground = false;
+            android.util.Log.w("AwankuDrive", "Layanan latar gagal dimulai", e);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -111,6 +117,7 @@ public class TransferService extends Service {
 
     @Override
     public void onDestroy() {
+        foreground = false;
         BackgroundPlugin.clearOwners();
         releaseLocks();
         super.onDestroy();
