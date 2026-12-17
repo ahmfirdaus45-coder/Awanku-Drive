@@ -79,6 +79,22 @@ export async function pickNative(accept = '', multiple = true) {
   return (await toFiles(r?.files)).filter(Boolean);
 }
 
+/**
+ * Pemilih folder Android (Upload folder): {files: [{file, rel}], dirs: [rel], more}.
+ * rel diawali nama folder yang dipilih, sama seperti webkitRelativePath di browser.
+ */
+export async function pickTreeNative() {
+  if (!ShareIn) return null;
+  const r = await ShareIn.pickTree();
+  const infos = r?.files || [];
+  const files = await toFiles(infos);
+  return {
+    files: files.map((f, i) => (f ? { file: f, rel: infos[i].rel || f.name } : null)).filter(Boolean),
+    dirs: r?.dirs || [],
+    more: !!r?.more,
+  };
+}
+
 /** Buka lagi file dari alamatnya. Hasil sesuai urutan; null untuk file yang hilang. */
 export async function reopenNative(uris) {
   if (!ShareIn || !uris.length) return uris.map(() => null);

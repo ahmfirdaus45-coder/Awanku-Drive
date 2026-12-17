@@ -209,6 +209,106 @@ public class ShareInPlugin extends Plugin {
         call.resolve(res);
     }
 
+    /** Pemilih folder Android (tombol Upload folder): semua file di dalamnya, beserta subfolder. */
+    @PluginMethod
+    public void pickTree(PluginCall call) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(call, i, "treeResult");
+        } catch (Exception e) {
+            call.reject("Pemilih folder tidak tersedia: " + e.getMessage());
+        }
+    }
+
+    private static final int TREE_MAX = 5000;
+
+    @ActivityCallback
+    private void treeResult(PluginCall call, ActivityResult result) {
+        Intent data = result.getData();
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || data == null || data.getData() == null) {
+            JSObject res = new JSObject();
+            res.put("files", new JSArray());
+            res.put("dirs", new JSArray());
+            call.resolve(res);
+            return;
+        }
+        final Uri tree = data.getData();
+        boolean kept = false;
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            kept = true;
+        } catch (Exception ignored) {}
+        final boolean persisted = kept;
+        new Thread(() -> {
+            JSArray files = new JSArray();
+            JSArray dirs = new JSArray();
+            boolean more = false;
+            try {
+                ContentResolver r = getContext().getContentResolver();
+                String rootId = android.provider.DocumentsContract.getTreeDocumentId(tree);
+                String rootName = "Folder";
+                Uri rootDoc = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
+                try (Cursor c = r.query(rootDoc, new String[] { android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
+                    if (c != null && c.moveToFirst() && !c.isNull(0)) rootName = c.getString(0);
+                } catch (Exception ignored) {}
+                rootName = rootName.replace('/', ' ');
+                dirs.put(rootName);
+                java.util.ArrayDeque<String[]> todo = new java.util.ArrayDeque<>();
+                todo.add(new String[] { rootId, rootName });
+                String[] proj = {
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                };
+                while (!todo.isEmpty()) {
+                    String[] d = todo.poll();
+                    Uri kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, d[0]);
+                    try (Cursor c = r.query(kids, proj, null, null, null)) {
+                        while (c != null && c.moveToNext()) {
+                            String id = c.getString(0);
+                            String name = c.isNull(1) ? "file" : c.getString(1).replace('/', ' ');
+                            String mime = c.isNull(2) ? "" : c.getString(2);
+                            String rel = d[1] + "/" + name;
+                            if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                                dirs.put(rel);
+                                todo.add(new String[] { id, rel });
+                                continue;
+                            }
+                            if (files.length() >= TREE_MAX) { more = true; continue; }
+                            Item it = new Item();
+                            synchronized (this) {
+                                it.id = "t" + (++counter) + "_" + System.currentTimeMillis();
+                            }
+                            it.uri = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                            it.source = it.uri;
+                            it.picked = true;
+                            it.persisted = persisted;
+                            it.name = name;
+                            it.mime = mime;
+                            it.size = c.isNull(3) ? -1 : c.getLong(3);
+                            synchronized (this) {
+                                items.put(it.id, it);
+                            }
+                            JSObject o = info(it);
+                            o.put("rel", rel);
+                            files.put(o);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            } catch (Exception e) {
+                call.reject("Gagal membaca folder: " + e.getMessage());
+                return;
+            }
+            JSObject res = new JSObject();
+            res.put("files", files);
+            res.put("dirs", dirs);
+            res.put("more", more);
+            call.resolve(res);
+        }).start();
+    }
+
     /**
      * Buka lagi file yang dipilih sebelum aplikasi dimatikan. Hasil sesuai urutan uris;
      * berisi null untuk file yang sudah tidak bisa dibaca (dihapus, izinnya dicabut).
