@@ -108,6 +108,7 @@ export async function editMeta(item, patch) {
   Object.assign(item, await call('editMeta', item.id, patch));
 }
 export const createFolder = (name, parent) => call('createFolder', name, parent);
+export const copyFile = (id, name, parent) => call('copyFile', id, name, parent);
 export const deleteItems = (list) => call('deleteItems', list.map((it) => it.id));
 export const readAt = (id, offset, length, b64 = false) => call('readAt', id, offset, length, b64);
 

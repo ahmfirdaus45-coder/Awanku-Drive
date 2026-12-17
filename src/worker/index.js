@@ -75,6 +75,7 @@ const api = {
   loadAll: core.loadAll,
   editMeta: core.editMeta,
   createFolder: core.createFolder,
+  copyFile: core.copyFile,
   deleteItems: core.deleteItems,
   thumb: core.thumb,
   async readAt(id, offset, length, b64) {
@@ -104,7 +105,7 @@ const api = {
 };
 
 // Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
-const NEED_STORE = new Set(['editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+const NEED_STORE = new Set(['copyFile', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
 
 self.onmessage = async (e) => {
   const m = e.data;

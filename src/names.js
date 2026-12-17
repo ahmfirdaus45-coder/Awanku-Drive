@@ -21,3 +21,9 @@ export function uniqueName(used, name, isDir = false) {
   used.add(cand.toLowerCase());
   return cand;
 }
+
+/** Nama salinan seperti di Windows/OneDrive: "laporan - Salinan.pdf", diberi nomor bila sudah ada. */
+export function copyName(used, name) {
+  const [base, ext] = splitExt(name);
+  return uniqueName(used, `${base} - Salinan${ext}`);
+}

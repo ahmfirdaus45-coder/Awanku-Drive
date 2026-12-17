@@ -24,3 +24,10 @@ test('folder dan nama tanpa ekstensi', () => {
   assert.deepEqual(splitExt('arsip.tar.gz'), ['arsip.tar', '.gz']);
   assert.deepEqual(splitExt('Versi 1.0 final', true), ['Versi 1.0 final', '']);
 });
+
+import { copyName } from '../src/names.js';
+test('copyName memberi akhiran Salinan dan nomor', () => {
+  const used = new Set(['laporan.pdf', 'laporan - salinan.pdf']);
+  assert.equal(copyName(used, 'laporan.pdf'), 'laporan - Salinan (1).pdf');
+  assert.equal(copyName(new Set(), 'catatan'), 'catatan - Salinan');
+});

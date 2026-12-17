@@ -7,7 +7,7 @@ import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
-import { uniqueName } from './names.js';
+import { uniqueName, copyName } from './names.js';
 import { tick, rateText } from './rate.js';
 
 const LS = {
@@ -460,6 +460,7 @@ export function startDrive(root, { onLogout }) {
       { i: 'edit', t: 'Ganti nama', f: () => renameDlg(it) },
       { i: 'star', t: it.st ? 'Hapus bintang' : 'Beri bintang', f: () => act(() => tg.editMeta(it, { st: !it.st })) },
       { i: 'move', t: 'Pindahkan', f: () => moveDlg(it) },
+      ...(it.k === 'file' && !it.broken ? [{ i: 'copy', t: 'Buat salinan', f: () => copyItems([it]) }] : []),
       { i: 'info', t: 'Detail', f: () => details(it) },
       { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, f: () => trash(it) },
     );
@@ -481,6 +482,25 @@ export function startDrive(root, { onLogout }) {
     const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     sheet('Penyimpanan', acts, extra);
+  }
+  /** Salin file ke folder yang sama (tanpa unggah ulang: Telegram memakai dokumen yang sama). */
+  async function copyItems(list) {
+    list = list.filter((x) => x.k === 'file' && !x.broken && !x.t);
+    if (!list.length) return toast('Hanya file yang bisa disalin');
+    toast(list.length > 1 ? `Menyalin ${list.length} file…` : `Menyalin "${list[0].n}"…`);
+    let ok = 0, fail = null;
+    for (const it of list) {
+      try {
+        const dest = pid(it);
+        const r = await tg.copyFile(it.id, copyName(namesIn(dest), it.n), dest);
+        items.set(r.id, r);
+        ok++;
+      } catch (e) { console.error(e); fail = e; }
+    }
+    treeC = null;
+    render();
+    if (fail) toast(`${ok} disalin, ${list.length - ok} gagal: ${tg.errText(fail)}`);
+    else toast(ok > 1 ? `${ok} salinan dibuat` : 'Salinan dibuat');
   }
   function details(it) {
     const loc = it.p && it.p !== 'root' ? path(it.p).map((x) => x.n).join(' / ') : '';
