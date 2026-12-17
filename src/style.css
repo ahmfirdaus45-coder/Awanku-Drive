@@ -212,3 +212,6 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 .row.col{flex-direction:column;align-items:stretch}
 .row.col .btn{width:100%}
 .vnote{margin:0 4px 10px;color:var(--mut);font-size:13px;line-height:1.5}
+/* cari isi dokumen: potongan teks yang cocok */
+.list .meta small.snip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;line-height:1.35;margin-top:2px;color:var(--mut);font-style:italic}
+.snip svg.i{width:12px;height:12px;vertical-align:-2px;margin-right:4px;font-style:normal}
