@@ -28,6 +28,9 @@ function newKey() {
   return 'awk_' + btoa(String.fromCharCode(...b)).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c]));
 }
 const key = () => LS.get(KEY) || (LS.set(KEY, newKey()), LS.get(KEY));
+/** Kunci pemindahan app ini (sama dengan AWK_TRANSFER_KEY di Vercel). Juga dipakai menandatangani link bagikan. */
+export const transferKey = key;
+export const serverBase = BASE;
 
 async function api(method, body) {
   let r;

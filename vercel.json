@@ -1,4 +1,9 @@
 {
+  "rewrites": [
+    { "source": "/s/:t/unduh", "destination": "/api/share?t=:t&dl=unduh" },
+    { "source": "/s/:t/lihat", "destination": "/api/share?t=:t&dl=lihat" },
+    { "source": "/s/:t", "destination": "/api/share?t=:t" }
+  ],
   "headers": [
     { "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }, { "key": "Service-Worker-Allowed", "value": "/" }] }
   ]

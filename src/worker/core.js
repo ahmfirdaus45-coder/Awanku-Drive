@@ -315,6 +315,72 @@ export async function copyFile(id, name, parent) {
   return summary(item);
 }
 
+// ---------- bagikan link ----------
+// File dikirim ulang (tanpa unggah ulang) ke channel lain milik pengguna: channel publik (link t.me)
+// atau channel privat tempat bot bagikan jadi admin (link lewat Vercel). Channel penyimpanan tidak disentuh.
+const sharePeer = (key) => {
+  const [id, hash] = String(key || '').split(':');
+  if (!id || !hash) throw new Error('Channel bagikan belum dipilih');
+  return { p: new Api.InputPeerChannel({ channelId: bigInt(id), accessHash: bigInt(hash) }), c: new Api.InputChannel({ channelId: bigInt(id), accessHash: bigInt(hash) }), id };
+};
+
+/** Channel siaran yang dikelola pengguna (selain penyimpanan Drive): [{ key, id, title, username }]. */
+export async function shareChannels() {
+  const out = [];
+  const own = peer?.channelId?.toString();
+  for await (const d of client.iterDialogs({})) {
+    const c = d.entity;
+    if (!(c instanceof Api.Channel) || !c.broadcast || c.left) continue;
+    if (!c.creator && !c.adminRights?.postMessages) continue;
+    if (c.id.toString() === own || c.title === CH_TITLE) continue;
+    out.push({ key: `${c.id}:${c.accessHash}`, id: c.id.toString(), title: c.title || '', username: c.username || c.usernames?.find((u) => u.active)?.username || '' });
+  }
+  return out;
+}
+
+/** Kirim file ke channel bagikan. Hasil: [{ i, msgId, size }] per bagian, urut. */
+export async function shareTo(id, key) {
+  const src = get(id);
+  if (src.k !== 'file' || src.broken || !src.parts.length) throw new Error('File ini tidak bisa dibagikan');
+  const { p, c } = sharePeer(key);
+  const sent = [];
+  const count = src.parts.length;
+  try {
+    for (const part of src.parts) {
+      const randomId = generateRandomLong();
+      for (let a = 0; ; a++) {
+        const d = part.doc;
+        try {
+          const r = await retry(() => client.invoke(new Api.messages.SendMedia({
+            peer: p,
+            media: new Api.InputMediaDocument({ id: new Api.InputDocument({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference }) }),
+            message: count > 1 ? `${short(src.n, 900)} (bagian ${part.i + 1} dari ${count})` : short(src.n, 1000),
+            randomId,
+          })));
+          sent.push({ i: part.i, msgId: findMsgId(r), size: part.size });
+          break;
+        } catch (e) {
+          if (e.errorMessage === 'FILE_REFERENCE_EXPIRED' && a < 2) { await refreshPart(part); continue; }
+          throw e;
+        }
+      }
+    }
+  } catch (e) {
+    const ids = sent.map((x) => x.msgId).filter(Boolean);
+    if (ids.length) await client.invoke(new Api.channels.DeleteMessages({ channel: c, id: ids })).catch(() => {});
+    throw e;
+  }
+  return sent;
+}
+
+/** Hentikan bagikan: hapus pesan salinan di channel bagikan. File di Drive tidak tersentuh. */
+export async function unshare(key, ids) {
+  const { c } = sharePeer(key);
+  const list = (ids || []).map(Number).filter((x) => x > 0);
+  if (list.length) await retry(() => client.invoke(new Api.channels.DeleteMessages({ channel: c, id: list })));
+  return true;
+}
+
 export async function deleteItems(ids) {
   const msgIds = [];
   for (const id of ids) {

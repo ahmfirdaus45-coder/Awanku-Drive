@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { encodePayload, decodePayload, splitToken, botChatId, dispo, sigText, sigEncode } from '../server/sharelink.js';
+import { signPayload, checkToken, fmtSize } from '../api/share.js';
+
+const KEY = 'awk_test-key_123';
+const info = { c: botChatId('1234567890'), m: 42, n: 'Foto liburan ✨.jpg', s: 1234567, t: 'image/jpeg' };
+
+async function webSign(payload, key) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return sigEncode(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(sigText(payload)))));
+}
+
+test('payload bolak-balik dengan nama UTF-8', () => {
+  const p = encodePayload(info);
+  assert.match(p, /^[\w-]+$/);
+  assert.deepEqual(decodePayload(p), info);
+});
+
+test('id channel Bot API', () => {
+  assert.equal(botChatId('1234567890'), '-1001234567890');
+  assert.equal(botChatId('-1001234567890'), '-1001234567890');
+});
+
+test('tanda tangan aplikasi (Web Crypto) sama dengan server (node:crypto)', async () => {
+  const p = encodePayload(info);
+  assert.equal(await webSign(p, KEY), signPayload(p, KEY));
+});
+
+test('link sah diterima, link diubah atau kunci lain ditolak', async () => {
+  const p = encodePayload(info);
+  const tok = `${p}.${await webSign(p, KEY)}`;
+  assert.deepEqual(checkToken(tok, KEY), info);
+  assert.equal(checkToken(tok, 'kunci-lain'), null);
+  const other = encodePayload({ ...info, m: 43 });
+  assert.equal(checkToken(`${other}.${tok.split('.')[1]}`, KEY), null);
+  assert.equal(checkToken(`${p}.AAAAAAAAAAAAAAAAAAAAAAAAAAA`, KEY), null);
+  assert.equal(checkToken('', KEY), null);
+  assert.equal(checkToken(tok, ''), null);
+  assert.equal(splitToken('bukan link'), null);
+});
+
+test('payload rusak ditolak', () => {
+  const bad = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  assert.equal(decodePayload(bad({ c: '12345', m: 1 })), null);
+  assert.equal(decodePayload(bad({ c: '-1001234567', m: 0 })), null);
+  assert.equal(decodePayload('!!!'), null);
+});
+
+test('nama file di header unduhan aman', () => {
+  const d = dispo('a"b\r\nc ✨.jpg');
+  assert.ok(!/[\r\n]/.test(d));
+  assert.match(d, /^attachment; filename="a_b__c _\.jpg"; filename\*=UTF-8''/);
+  assert.match(dispo('x.mp4', true), /^inline;/);
+});
+
+test('ukuran file', () => {
+  assert.equal(fmtSize(1234567), '1,2 MB');
+  assert.equal(fmtSize(500), '500 B');
+});

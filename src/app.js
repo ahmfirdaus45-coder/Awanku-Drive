@@ -8,6 +8,7 @@ import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releas
 import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary } from './lock.js';
+import { openShare, openShareSettings, shareSummary } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
@@ -613,6 +614,7 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'file' && offlineSupported) A.push(isOffline(it.id)
       ? { i: 'offline', t: 'Hapus dari offline', f: () => removeOffline(it.id).then(() => toast(`"${it.n}" tidak lagi tersedia offline`)) }
       : { i: 'offline', t: 'Tersedia offline', f: () => toOffline(it) });
+    if (it.k === 'file' && !it.broken) A.push({ i: 'link', t: 'Bagikan link', f: () => linkDlg(it) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
       { i: 'edit', t: 'Ganti nama', f: () => renameDlg(it) },
@@ -1374,6 +1376,8 @@ export function startDrive(root, { onLogout }) {
     skipLockOnce();
     return openOfflineExternal(id);
   }
+  const shareSet = (back) => openShareSettings({ ov, showOv, close: closeDlg, toast, confirm: confirmD, back });
+  const linkDlg = (it) => openShare(it, { ov, showOv, close: closeDlg, toast, confirm: confirmD, settings: () => shareSet(() => linkDlg(it)) });
   const offlineDlg = () => openOfflineList({ ov, showOv, close: closeDlg, toast, confirm: confirmD, open: openOffline });
   function openLocal(j) {
     skipLockOnce();
@@ -1900,6 +1904,7 @@ export function startDrive(root, { onLogout }) {
     ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
     invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
   });
+  extras.push({ key: 'share', i: 'link', t: 'Bagikan link', d: () => shareSummary(), open: () => shareSet() });
   extras.push({ key: 'lock', i: 'lock', t: 'Kunci aplikasi', d: () => lockSummary(), open: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
   if (offlineSupported) extras.push({ key: 'offline', i: 'offline', t: 'File offline', d: () => (offlineList().length ? `${offlineList().length} file · ${fmt(offlineBytes())} di perangkat ini` : 'Simpan file supaya bisa dibuka tanpa internet'), open: () => offlineDlg() });
   if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
