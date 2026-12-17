@@ -93,6 +93,11 @@ export async function signInPassword(pw) {
   await client.invoke(new Api.auth.CheckPassword({ password: check }));
   saveSession();
 }
+/** Profil akun Telegram yang sedang masuk (untuk halaman Akun & Pengaturan). */
+export async function me() {
+  const u = await client.getMe();
+  return { first: u?.firstName || '', last: u?.lastName || '', user: u?.username || '', phone: u?.phone || '' };
+}
 export async function logout() {
   try { await client.invoke(new Api.auth.LogOut()); } catch {}
 }

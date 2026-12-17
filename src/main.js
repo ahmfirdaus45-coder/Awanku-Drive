@@ -5,6 +5,9 @@ import { startDrive } from './app.js';
 import { esc } from './ui.js';
 import { startAutoUpdate } from './update.js';
 import { needLogin } from './authstate.js';
+import { readPrefs, applyTheme } from './prefs.js';
+
+applyTheme(readPrefs().theme);
 
 const app = document.getElementById('app');
 

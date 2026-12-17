@@ -3,6 +3,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { readAt, errText } from './tg.js';
 import { resumeAt, rememberPos } from './resume.js';
+import { readPrefs } from './prefs.js';
 
 const NP = Capacitor.isNativePlatform() ? registerPlugin('NativePlayer') : null;
 export const hasNativePlayer = () => !!NP;
@@ -35,9 +36,14 @@ function wire() {
   return wired;
 }
 
+/** Posisi tontonan tersimpan (dipakai juga pemutar di browser). */
+export const posMap = load;
+export function savePos(id, pos, dur) { save(rememberPos(load(), id, pos, dur)); }
+export function clearPos() { try { localStorage.removeItem(LS_KEY); } catch {} }
+
 /** Putar video di pemutar bawaan. closed(id) dipanggil saat pemutar ditutup. */
 export async function playNative(it, closed) {
   await wire();
   onClosed = closed;
-  await NP.open({ id: it.id, name: it.n, size: it.s, startMs: resumeAt(load(), it.id) });
+  await NP.open({ id: it.id, name: it.n, size: it.s, startMs: readPrefs().resume ? resumeAt(load(), it.id) : 0 });
 }

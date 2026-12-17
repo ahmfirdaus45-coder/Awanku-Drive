@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { backStep, exitGate } from '../src/back.js';
 
-const base = { ov: false, pv: false, jobs: false, sel: 0, q: '', type: '', tab: 'home', folder: 'root' };
+const base = { ov: false, set: false, pv: false, jobs: false, sel: 0, q: '', type: '', tab: 'home', folder: 'root' };
 const at = (o) => backStep({ ...base, ...o });
 
 test('di halaman akar tanpa apa pun terbuka: keluar', () => {
@@ -12,6 +12,8 @@ test('di halaman akar tanpa apa pun terbuka: keluar', () => {
 test('lapisan paling atas ditutup dulu', () => {
   // menu yang dibuka dari pratinjau ada di atas pratinjau
   assert.equal(at({ ov: true, pv: true, sel: 2, q: 'x', folder: 'f1' }), 'ov');
+  assert.equal(at({ ov: true, set: true, pv: true }), 'ov'); // dialog dari halaman Pengaturan
+  assert.equal(at({ set: true, pv: true, jobs: true, folder: 'f1' }), 'set');
   assert.equal(at({ pv: true, jobs: true, sel: 2, folder: 'f1' }), 'pv');
   assert.equal(at({ jobs: true, sel: 2, folder: 'f1' }), 'jobs');
   assert.equal(at({ sel: 3, q: 'x', folder: 'f1' }), 'sel');

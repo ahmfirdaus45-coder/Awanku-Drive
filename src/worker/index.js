@@ -81,6 +81,7 @@ const api = {
   signIn: core.signIn,
   signInPassword: core.signInPassword,
   logout: core.logout,
+  me: core.me,
   openStorage: core.openStorage,
   loadAll: core.loadAll,
   editMeta: core.editMeta,

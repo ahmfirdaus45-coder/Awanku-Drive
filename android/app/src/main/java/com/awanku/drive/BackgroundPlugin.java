@@ -155,7 +155,34 @@ public class BackgroundPlugin extends Plugin {
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         r.put("fg", TransferService.foreground);
         r.put("battery", pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName()));
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        r.put("notif", nm == null || nm.areNotificationsEnabled());
         call.resolve(r);
+    }
+
+    /** Buka halaman pengaturan Android untuk aplikasi ini: what = "notif" (notifikasi) atau "app" (info aplikasi). */
+    @PluginMethod
+    public void openSettings(PluginCall call) {
+        Context ctx = getContext();
+        String what = call.getString("what", "app");
+        Intent i;
+        if ("notif".equals(what)) {
+            i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            i.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+        } else {
+            i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()));
+        }
+        try {
+            getActivity().startActivity(i);
+        } catch (Exception e) {
+            try {
+                getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName())));
+            } catch (Exception ignored) {
+                call.reject("Pengaturan tidak bisa dibuka");
+                return;
+            }
+        }
+        call.resolve();
     }
 
     @PluginMethod

@@ -66,3 +66,38 @@ export async function bgKept() {
   if (!BG) return -1;
   try { return (await BG.kept()).count ?? -1; } catch { return -1; }
 }
+
+// ---------- untuk halaman Pengaturan ----------
+export const bgSupported = !!BG;
+
+/** { battery: baterai tidak dibatasi, notif: notifikasi diizinkan } atau null di web. */
+export async function bgStatus() {
+  if (!BG) return null;
+  try { const s = await BG.status(); return { battery: !!s?.battery, notif: s?.notif !== false }; } catch { return null; }
+}
+
+/** Minta izin baterai lagi (dialog Android). Kalau dialog tidak bisa muncul, buka info aplikasi. */
+export async function askBattery() {
+  if (!BG) return;
+  try { localStorage.setItem('awk_batt_asked', '1'); } catch {}
+  const r = await BG.askBattery().catch(() => null);
+  if (!r?.asked) await openAndroidSettings('app');
+}
+
+/** Izin notifikasi: minta lewat dialog dulu; kalau sudah pernah ditolak, buka pengaturan notifikasi. */
+export async function askNotif() {
+  if (!BG) return;
+  let perm = null;
+  try { perm = (await BG.checkPermissions())?.notifications; } catch {}
+  if (perm === 'prompt' || perm === 'prompt-with-rationale') {
+    await BG.requestNotifications().catch(() => {});
+    const s = await bgStatus();
+    if (s?.notif) return;
+  }
+  await openAndroidSettings('notif');
+}
+
+export async function openAndroidSettings(what) {
+  if (!BG) return;
+  try { await BG.openSettings({ what }); } catch {}
+}

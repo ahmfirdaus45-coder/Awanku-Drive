@@ -1,10 +1,11 @@
 /**
  * Tombol kembali (Android / browser): tutup lapisan paling atas dulu, baru naik folder.
- * Urutan: dialog/menu → pratinjau → daftar transfer → mode pilih → pencarian → filter jenis
+ * Urutan: dialog/menu → halaman Pengaturan → pratinjau → daftar transfer → mode pilih → pencarian → filter jenis
  * → folder induk → tab Drive Saya → keluar.
  */
 export function backStep(s) {
   if (s.ov) return 'ov';
+  if (s.set) return 'set';
   if (s.pv) return 'pv';
   if (s.jobs) return 'jobs';
   if (s.sel) return 'sel';
