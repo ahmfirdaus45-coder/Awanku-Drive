@@ -20,6 +20,8 @@ export class SharedFile {
     this.size = Number(info.size);
     this.type = info.type && info.type !== '*/*' ? info.type : guessMime(this.name);
     this.shared = true;
+    // Alamat file pilihan yang izin bacanya disimpan: bisa dibuka lagi setelah app dimatikan
+    if (info.uri) this.uri = info.uri;
   }
   async arrayBuffer() {
     const s = atob(await readSharedB64({ id: this.id, offset: 0, length: this.size }));
@@ -51,4 +53,63 @@ export async function onShared(cb) {
 export function clearShared(files) {
   if (!ShareIn) return;
   ShareIn.clear({ ids: files.map((f) => f.id) }).catch(() => {});
+}
+
+/** Siapkan daftar info dari plugin jadi SharedFile; ukuran tak diketahui disalin dulu. */
+async function toFiles(list) {
+  const out = [];
+  for (const info of list || []) {
+    if (!info) { out.push(null); continue; }
+    if (!(Number(info.size) >= 0)) {
+      try { info.size = (await ShareIn.prepare({ id: info.id })).size; }
+      catch (e) { console.error(e); out.push(null); continue; }
+    }
+    out.push(new SharedFile(info));
+  }
+  return out;
+}
+
+/**
+ * Pemilih file Android (tombol Upload). Hasilnya bisa dibuka lagi kalau aplikasi dimatikan
+ * di tengah upload. null kalau bukan aplikasi Android (pakai <input type=file> biasa).
+ */
+export async function pickNative(accept = '', multiple = true) {
+  if (!ShareIn) return null;
+  const r = await ShareIn.pick({ accept, multiple });
+  return (await toFiles(r?.files)).filter(Boolean);
+}
+
+/** Buka lagi file dari alamatnya. Hasil sesuai urutan; null untuk file yang hilang. */
+export async function reopenNative(uris) {
+  if (!ShareIn || !uris.length) return uris.map(() => null);
+  try {
+    const r = await ShareIn.reopen({ uris });
+    return await toFiles(r?.files);
+  } catch (e) {
+    console.error(e);
+    return uris.map(() => null);
+  }
+}
+
+/** Lepas izin baca file yang tidak akan dilanjutkan lagi. */
+export function releaseUris(uris) {
+  if (!ShareIn || !uris.length) return;
+  ShareIn.release({ uris }).catch(() => {});
+}
+
+/** Gambar kecil foto/video dibuat di Android. null kalau tidak bisa. */
+export async function nativeThumb(file, mime) {
+  if (!ShareIn || !file?.shared) return null;
+  try {
+    const r = await ShareIn.thumb({ id: file.id, mime });
+    if (!r?.data) return null;
+    const s = atob(r.data);
+    const u = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    const t = { buf: u.buffer, w: r.w, h: r.h };
+    if (r.dur) t.dur = r.dur;
+    return t;
+  } catch {
+    return null;
+  }
 }

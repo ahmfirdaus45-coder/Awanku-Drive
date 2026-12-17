@@ -66,3 +66,18 @@ export function mergeRemote(jobs, id, list, gone = new Set()) {
   for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].remote === id && !seen.has(jobs[i].jobId)) jobs.splice(i, 1);
   return fin;
 }
+
+/**
+ * Pasangkan upload yang terhenti dengan file yang berhasil dibuka lagi (urutan sama).
+ * ok: [job, file] yang bisa dilanjutkan; drop: file yang tidak cocok (ukuran beda / sudah ada).
+ */
+export function matchReopened(todo, files) {
+  const ok = [], drop = [];
+  todo.forEach((j, i) => {
+    const f = files[i];
+    if (!f) return;
+    if (f.size !== j.size || j.st !== 'lost' || j.f) drop.push(f);
+    else ok.push([j, f]);
+  });
+  return { ok, drop };
+}

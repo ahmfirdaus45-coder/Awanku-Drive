@@ -1,5 +1,5 @@
 // Proksi di thread UI: semua kerja Telegram dikirim ke Web Worker.
-import { readSharedB64 } from './share.js';
+import { readSharedB64, nativeThumb } from './share.js';
 import { guessMime } from './mime.js';
 import { getThumb, putThumb, clearThumbs } from './thumbcache.js';
 import * as session from './session.js';
@@ -185,6 +185,10 @@ export async function uploadFile(file, parent, { jobId, resume, onProg, onState,
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, r) => setTimeout(() => r(new Error('timeout')), ms))]);
 async function makeThumb(file, mime) {
+  if (file.shared && (mime.startsWith('image/') || mime.startsWith('video/'))) {
+    const t = await nativeThumb(file, mime);
+    if (t) return t;
+  }
   if (file.shared) {
     if (!mime.startsWith('image/') || file.size > 20 * 1024 * 1024) return null;
     file = new Blob([await file.arrayBuffer()], { type: mime });

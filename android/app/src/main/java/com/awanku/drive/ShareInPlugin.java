@@ -8,11 +8,13 @@ import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileInputStream;
@@ -28,6 +30,10 @@ import java.util.List;
 /**
  * Menerima file dari menu "Bagikan" Android dan memberi akses baca per potongan ke JavaScript,
  * supaya file berukuran besar (GB) bisa diunggah tanpa disalin atau dimuat utuh ke memori.
+ *
+ * Juga pemilih file untuk tombol Upload (pick): izin baca file yang dipilih disimpan permanen,
+ * jadi kalau aplikasi sempat dimatikan sistem di tengah upload, file itu bisa dibuka lagi
+ * (reopen) dan uploadnya lanjut sendiri tanpa memilih ulang.
  */
 @CapacitorPlugin(name = "ShareIn")
 public class ShareInPlugin extends Plugin {
@@ -46,6 +52,9 @@ public class ShareInPlugin extends Plugin {
         InputStream seq;
         long seqPos;
         File copy; // salinan sementara kalau ukuran file sumber tidak diketahui
+        Uri source; // alamat asli (untuk dibuka lagi setelah aplikasi dimatikan)
+        boolean picked; // dari pemilih file aplikasi, bukan menu Bagikan
+        boolean persisted; // izin bacanya disimpan permanen
     }
 
     private final LinkedHashMap<String, Item> items = new LinkedHashMap<>();
@@ -92,47 +101,160 @@ public class ShareInPlugin extends Plugin {
             if (l != null) uris.addAll(l);
         }
         if (uris.isEmpty()) return false;
-        ContentResolver r = getContext().getContentResolver();
         synchronized (this) {
-            for (Uri u : uris) {
-                Item it = new Item();
-                it.id = "s" + (++counter) + "_" + System.currentTimeMillis();
-                it.uri = u;
-                try {
-                    it.mime = r.getType(u);
-                } catch (Exception ignored) {}
-                try (Cursor c = r.query(u, null, null, null, null)) {
-                    if (c != null && c.moveToFirst()) {
-                        int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                        int si = c.getColumnIndex(OpenableColumns.SIZE);
-                        if (ni >= 0) it.name = c.getString(ni);
-                        if (si >= 0 && !c.isNull(si)) it.size = c.getLong(si);
-                    }
-                } catch (Exception ignored) {}
-                if (it.size < 0) {
-                    try (ParcelFileDescriptor p = r.openFileDescriptor(u, "r")) {
-                        if (p != null) it.size = p.getStatSize();
-                    } catch (Exception ignored) {}
-                }
-                if (it.name == null || it.name.isEmpty()) {
-                    String seg = u.getLastPathSegment();
-                    it.name = seg != null ? seg : "file";
-                }
-                items.put(it.id, it);
-            }
+            for (Uri u : uris) add(u, false);
         }
         return true;
+    }
+
+
+    /** Daftarkan satu file; null kalau file tidak bisa dibaca. */
+    private synchronized Item add(Uri u, boolean picked) {
+        ContentResolver r = getContext().getContentResolver();
+        Item it = new Item();
+        it.id = (picked ? "p" : "s") + (++counter) + "_" + System.currentTimeMillis();
+        it.uri = u;
+        it.source = u;
+        it.picked = picked;
+        try {
+            it.mime = r.getType(u);
+        } catch (Exception ignored) {}
+        boolean found = false;
+        try (Cursor c = r.query(u, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                found = true;
+                int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int si = c.getColumnIndex(OpenableColumns.SIZE);
+                if (ni >= 0) it.name = c.getString(ni);
+                if (si >= 0 && !c.isNull(si)) it.size = c.getLong(si);
+            }
+        } catch (Exception ignored) {}
+        if (it.size < 0) {
+            try (ParcelFileDescriptor p = r.openFileDescriptor(u, "r")) {
+                if (p != null) {
+                    found = true;
+                    it.size = p.getStatSize();
+                }
+            } catch (Exception ignored) {}
+        }
+        if (picked && !found) return null;
+        if (it.name == null || it.name.isEmpty()) {
+            String seg = u.getLastPathSegment();
+            it.name = seg != null ? seg : "file";
+        }
+        items.put(it.id, it);
+        return it;
+    }
+
+    private static JSObject info(Item it) {
+        JSObject o = new JSObject();
+        o.put("id", it.id);
+        o.put("name", it.name);
+        o.put("size", it.size);
+        o.put("type", it.mime == null ? "" : it.mime);
+        if (it.persisted) o.put("uri", it.source.toString());
+        return o;
+    }
+
+    /** Pemilih file Android untuk tombol Upload. accept: "" atau "image/*,video/*". */
+    @PluginMethod
+    public void pick(PluginCall call) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        String accept = call.getString("accept", "");
+        if (accept != null && !accept.trim().isEmpty()) {
+            String[] types = accept.split("\\s*,\\s*");
+            if (types.length == 1) i.setType(types[0]);
+            else i.putExtra(Intent.EXTRA_MIME_TYPES, types);
+        }
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, call.getBoolean("multiple", true));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(call, i, "pickResult");
+        } catch (Exception e) {
+            call.reject("Pemilih file tidak tersedia: " + e.getMessage());
+        }
+    }
+
+    @ActivityCallback
+    private void pickResult(PluginCall call, ActivityResult result) {
+        JSArray arr = new JSArray();
+        Intent data = result.getData();
+        if (result.getResultCode() == android.app.Activity.RESULT_OK && data != null) {
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int k = 0; k < data.getClipData().getItemCount(); k++) {
+                    Uri u = data.getClipData().getItemAt(k).getUri();
+                    if (u != null) uris.add(u);
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            ContentResolver r = getContext().getContentResolver();
+            for (Uri u : uris) {
+                boolean kept = false;
+                try {
+                    r.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    kept = true;
+                } catch (Exception ignored) {}
+                Item it = add(u, true);
+                if (it == null) continue;
+                it.persisted = kept;
+                arr.put(info(it));
+            }
+        }
+        JSObject res = new JSObject();
+        res.put("files", arr);
+        call.resolve(res);
+    }
+
+    /**
+     * Buka lagi file yang dipilih sebelum aplikasi dimatikan. Hasil sesuai urutan uris;
+     * berisi null untuk file yang sudah tidak bisa dibaca (dihapus, izinnya dicabut).
+     */
+    @PluginMethod
+    public void reopen(PluginCall call) {
+        JSArray uris = call.getArray("uris");
+        JSArray arr = new JSArray();
+        try {
+            for (int k = 0; uris != null && k < uris.length(); k++) {
+                Item it = null;
+                try {
+                    it = add(Uri.parse(uris.getString(k)), true);
+                } catch (Exception ignored) {}
+                if (it != null) it.persisted = true;
+                arr.put(it == null ? org.json.JSONObject.NULL : info(it));
+            }
+        } catch (Exception e) {
+            call.reject("Gagal membuka file: " + e.getMessage());
+            return;
+        }
+        JSObject res = new JSObject();
+        res.put("files", arr);
+        call.resolve(res);
+    }
+
+    /** Lepas izin baca permanen untuk file yang uploadnya sudah selesai atau dibuang. */
+    @PluginMethod
+    public void release(PluginCall call) {
+        JSArray uris = call.getArray("uris");
+        try {
+            for (int k = 0; uris != null && k < uris.length(); k++) releaseUri(Uri.parse(uris.getString(k)));
+        } catch (Exception ignored) {}
+        call.resolve();
+    }
+
+    private void releaseUri(Uri u) {
+        try {
+            getContext().getContentResolver().releasePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {}
     }
 
     private synchronized JSObject list() {
         JSArray arr = new JSArray();
         for (Item it : items.values()) {
-            JSObject o = new JSObject();
-            o.put("id", it.id);
-            o.put("name", it.name);
-            o.put("size", it.size);
-            o.put("type", it.mime == null ? "" : it.mime);
-            arr.put(o);
+            if (!it.picked) arr.put(info(it));
         }
         JSObject res = new JSObject();
         res.put("files", arr);
@@ -150,12 +272,23 @@ public class ShareInPlugin extends Plugin {
         synchronized (this) {
             try {
                 if (ids == null) {
-                    for (Item it : items.values()) { close(it); dropCopy(it); }
-                    items.clear();
+                    // Hanya file dari menu Bagikan; file pilihan dilepas lewat id-nya
+                    java.util.Iterator<Item> iter = items.values().iterator();
+                    while (iter.hasNext()) {
+                        Item it = iter.next();
+                        if (it.picked) continue;
+                        close(it);
+                        dropCopy(it);
+                        iter.remove();
+                    }
                 } else {
                     for (int i = 0; i < ids.length(); i++) {
                         Item it = items.remove(ids.getString(i));
-                        if (it != null) { close(it); dropCopy(it); }
+                        if (it != null) {
+                            close(it);
+                            dropCopy(it);
+                            if (it.persisted) releaseUri(it.source);
+                        }
                     }
                 }
             } catch (Exception ignored) {}
@@ -208,6 +341,76 @@ public class ShareInPlugin extends Plugin {
                 o.put("size", it.size);
                 call.resolve(o);
             }
+        }).start();
+    }
+
+
+    /**
+     * Gambar kecil (JPEG, sisi terpanjang 320 px) untuk foto/video, dibuat di sisi Android supaya
+     * file besar tidak perlu dimuat ke halaman. Mengembalikan kosong kalau tidak bisa.
+     */
+    @PluginMethod
+    public void thumb(PluginCall call) {
+        String id = call.getString("id");
+        final Item it;
+        synchronized (this) {
+            it = items.get(id);
+        }
+        if (it == null) {
+            call.resolve(new JSObject());
+            return;
+        }
+        final String given = call.getString("mime", it.mime);
+        new Thread(() -> {
+            JSObject o = new JSObject();
+            String mime = given == null ? "" : given;
+            android.graphics.Bitmap bmp = null;
+            int w = 0, h = 0;
+            long durMs = 0;
+            try {
+                if (mime.startsWith("video/")) {
+                    android.media.MediaMetadataRetriever mr = new android.media.MediaMetadataRetriever();
+                    try {
+                        mr.setDataSource(getContext(), it.uri);
+                        String d = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        durMs = d == null ? 0 : Long.parseLong(d);
+                        long at = Math.min(durMs / 5, 20000) * 1000;
+                        bmp = mr.getFrameAtTime(at > 0 ? at : 1000000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    } finally {
+                        try { mr.release(); } catch (Exception ignored) {}
+                    }
+                } else if (mime.startsWith("image/")) {
+                    ContentResolver r = getContext().getContentResolver();
+                    android.graphics.BitmapFactory.Options op = new android.graphics.BitmapFactory.Options();
+                    op.inJustDecodeBounds = true;
+                    try (InputStream in = r.openInputStream(it.uri)) {
+                        android.graphics.BitmapFactory.decodeStream(in, null, op);
+                    }
+                    int big = Math.max(op.outWidth, op.outHeight);
+                    int sample = 1;
+                    while (big / (sample * 2) >= 320) sample *= 2;
+                    android.graphics.BitmapFactory.Options op2 = new android.graphics.BitmapFactory.Options();
+                    op2.inSampleSize = sample;
+                    try (InputStream in = r.openInputStream(it.uri)) {
+                        bmp = android.graphics.BitmapFactory.decodeStream(in, null, op2);
+                    }
+                }
+                if (bmp != null) {
+                    w = bmp.getWidth();
+                    h = bmp.getHeight();
+                    float sc = Math.min(1f, 320f / Math.max(w, h));
+                    android.graphics.Bitmap small = sc < 1f
+                        ? android.graphics.Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)), true)
+                        : bmp;
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, bos);
+                    o.put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
+                    o.put("w", w);
+                    o.put("h", h);
+                    if (durMs > 0) o.put("dur", Math.round(durMs / 1000.0));
+                }
+            } catch (Throwable ignored) {}
+            call.resolve(o);
         }).start();
     }
 

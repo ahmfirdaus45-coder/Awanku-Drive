@@ -4,7 +4,10 @@ import android.Manifest;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
@@ -102,6 +105,30 @@ public class BackgroundPlugin extends Plugin {
     public void kept(PluginCall call) {
         JSObject r = new JSObject();
         r.put("count", Keeper.count());
+        call.resolve(r);
+    }
+
+    /**
+     * Minta Android tidak membatasi baterai aplikasi ini (dialog sistem, pengguna yang memilih).
+     * Tanpa ini banyak HP mematikan aplikasi di latar walau sedang upload.
+     */
+    @PluginMethod
+    public void askBattery(PluginCall call) {
+        JSObject r = new JSObject();
+        Context ctx = getContext();
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        if (pm == null || pm.isIgnoringBatteryOptimizations(ctx.getPackageName()) || Keeper.isKept(getBridge())) {
+            r.put("asked", false);
+            call.resolve(r);
+            return;
+        }
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.getPackageName()));
+            getActivity().startActivity(i);
+            r.put("asked", true);
+        } catch (Exception e) {
+            r.put("asked", false);
+        }
         call.resolve(r);
     }
 

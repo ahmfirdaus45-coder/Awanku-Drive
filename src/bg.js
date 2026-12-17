@@ -13,6 +13,7 @@ async function apply({ active, title = 'Awanku Drive', text = '', progress = -1 
     await BG.start({ title, text, progress });
     running = true;
     last = `${title}|${text}|${progress}`;
+    await askBatteryOnce();
   } else if (active) {
     const key = `${title}|${text}|${progress}`;
     if (key !== last) { last = key; await BG.update({ title, text, progress }); }
@@ -21,6 +22,16 @@ async function apply({ active, title = 'Awanku Drive', text = '', progress = -1 
     last = '';
     await BG.stop();
   }
+}
+
+// Sekali saja: minta Android tidak membatasi baterai, supaya upload tidak dimatikan di latar.
+const BATT = 'awk_batt_asked';
+async function askBatteryOnce() {
+  try {
+    if (localStorage.getItem(BATT) || document.visibilityState !== 'visible') return;
+    localStorage.setItem(BATT, '1');
+    await BG.askBattery();
+  } catch { /* tidak didukung */ }
 }
 
 // Panggilan dijalankan berurutan dan hanya keadaan terakhir yang dipakai, supaya "mulai" yang
