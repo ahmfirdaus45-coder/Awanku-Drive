@@ -111,12 +111,15 @@ function need() {
 
 export async function listJobs() {
   const { client, peer } = need();
-  const out = [];
-  for await (const m of client.iterMessages(peer, { search: JOB_TAG, limit: 100 })) {
+  // Pencarian Telegram kadang belum memuat catatan yang baru dikirim: baca juga pesan terbaru.
+  const out = new Map();
+  const add = (m) => {
     const j = parseJob(m.message);
-    if (j) out.push({ ...j, msgId: m.id, date: m.date });
-  }
-  return out;
+    if (j && !out.has(m.id)) out.set(m.id, { ...j, msgId: m.id, date: m.date });
+  };
+  for await (const m of client.iterMessages(peer, { limit: 60 })) add(m);
+  try { for await (const m of client.iterMessages(peer, { search: JOB_TAG, limit: 100 })) add(m); } catch {}
+  return [...out.values()];
 }
 
 export async function addJob(opts) {

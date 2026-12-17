@@ -1,6 +1,7 @@
 // Layar "Pindah dari link": tempel link, server (GitHub Actions) yang mengunduh lalu mengunggah ke Drive.
 // HP cuma mengirim daftar link. Prosesnya tetap jalan walau aplikasi ditutup atau HP mati.
 import { remote, errText } from './tg.js';
+import { get as savedGet } from './session.js';
 import { splitLinks, classify } from '../server/links.js';
 import { jobView } from './jobs.js';
 import { esc, ic, fmt } from './ui.js';
@@ -47,7 +48,8 @@ async function api(method, body) {
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { code: j.error || 'http' });
   return j;
 }
-const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '' });
+// channel = channel Drive yang dibuka app ini, supaya server pasti membuka channel yang sama
+const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '', channel: savedGet('awk_channel') || '' });
 
 const ago = (t) => {
   const m = Math.round((Date.now() - t) / 60000);

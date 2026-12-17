@@ -259,13 +259,24 @@ export class Drive {
   // Pesan teks biasa di channel yang sama. Aplikasi mengabaikannya di daftar Drive
   // (tidak ada tag #awkdrive), tapi membacanya untuk menampilkan antrean & progres.
 
-  async jobs() {
-    const out = [];
-    for await (const m of this.client.iterMessages(this.peer, { search: JOB_TAG, limit: 200 })) {
-      const j = parseJob(m.message);
-      if (j) out.push({ ...j, msgId: m.id });
+  /**
+   * Semua catatan pemindahan. Pencarian Telegram (#awkjob) kadang belum memuat pesan yang baru saja
+   * dikirim, jadi catatan yang diminta (want) diambil langsung, dan pesan terbaru dibaca tanpa pencarian.
+   */
+  async jobs(want = 0) {
+    const out = new Map();
+    const add = (m) => {
+      const j = m && parseJob(m.message);
+      if (j && !out.has(m.id)) out.set(m.id, { ...j, msgId: m.id });
+    };
+    if (want) {
+      try { const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [want] })); add(m); } catch {}
     }
-    return out;
+    for await (const m of this.client.iterMessages(this.peer, { limit: 300 })) add(m);
+    try {
+      for await (const m of this.client.iterMessages(this.peer, { search: JOB_TAG, limit: 200 })) add(m);
+    } catch (e) { this.log?.(`Pencarian antrean gagal: ${e.errorMessage || e.message}`); }
+    return [...out.values()];
   }
 
   async job(msgId) {

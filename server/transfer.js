@@ -314,13 +314,13 @@ async function main() {
 
   const tried = new Set();
   for (;;) {
-    const all = await drive.jobs();
     const want = Number(env.AWK_NOTE || 0);
+    const all = await drive.jobs(want);
     const queue = all
       .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid))
       .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
     const d = queue[0];
-    if (!d) { log('Antrean kosong'); break; }
+    if (!d) { log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`); break; }
     tried.add(d.jid);
     log(`Mulai pemindahan "${d.n}" (${(d.links || []).length} link)`);
     const r = await processJob(drive, d);
