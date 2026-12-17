@@ -4,7 +4,7 @@ import { hasNativePlayer, playNative } from './nplayer.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
-import { onShared, clearShared, pickNative, reopenNative, releaseUris } from './share.js';
+import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
@@ -1180,12 +1180,32 @@ export function startDrive(root, { onLogout }) {
     openFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka file'));
   }
   // ---------- upload folder (web & desktop) ----------
-  const canFolder = !native && 'webkitdirectory' in document.createElement('input');
+  const canFolder = native || 'webkitdirectory' in document.createElement('input');
   $('#fd').onchange = (e) => {
     const list = [...e.target.files].map((f) => ({ file: f, rel: f.webkitRelativePath || f.name }));
     e.target.value = '';
     if (list.length) uploadTree(list);
   };
+  /** Upload satu folder beserta subfoldernya (APK: pemilih folder Android; web: input folder). */
+  async function pickFolder() {
+    if (!native) return $('#fd').click();
+    let r;
+    try {
+      msg('Membaca isi folder…');
+      r = await pickTreeNative();
+    } catch (e) {
+      console.error(e);
+      return toast('Gagal membaca folder: ' + (e?.message || e));
+    } finally {
+      msg('');
+    }
+    if (!r || (!r.files.length && r.dirs.length <= 1)) {
+      if (r?.dirs.length) toast('Folder itu kosong');
+      return;
+    }
+    if (r.more) toast('Folder berisi lebih dari 5.000 file. Yang diunggah 5.000 file pertama dulu.');
+    uploadTree(r.files, r.dirs);
+  }
   async function walkEntries(entries) {
     const out = [];
     const dirs = [];
@@ -1600,7 +1620,7 @@ export function startDrive(root, { onLogout }) {
     { i: 'newf', t: 'Folder baru', f: newFolder },
     { i: 'upload', t: 'Upload file', f: () => pickFiles('') },
     { i: 'image', t: 'Upload foto atau video', f: () => pickFiles('image/*,video/*') },
-    ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: () => $('#fd').click() }] : []),
+    ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: pickFolder }] : []),
     { i: 'link', t: 'Tambah dari link', f: pindah },
   ]);
   gal = initGallery({
