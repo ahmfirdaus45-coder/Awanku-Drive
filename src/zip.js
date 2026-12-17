@@ -1,6 +1,8 @@
 // Penulis ZIP sederhana tanpa kompresi (mode "store"), dialirkan sedikit demi sedikit,
 // jadi folder sebesar apa pun bisa diunduh tanpa ditampung di memori. Mendukung ZIP64 (> 4 GB).
 
+import { uniqueName } from './names.js';
+
 const CRC_T = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -41,15 +43,8 @@ export function zipSafe(n) {
   return s || 'tanpa nama';
 }
 
-/** Nama unik di dalam satu folder: "foto.jpg", "foto (1).jpg", ... (tidak peka huruf besar/kecil). */
-export function uniqueIn(used, name, isDir = false) {
-  const dot = isDir ? -1 : name.lastIndexOf('.');
-  const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-  let cand = name;
-  for (let i = 1; used.has(cand.toLowerCase()); i++) cand = `${base} (${i})${ext}`;
-  used.add(cand.toLowerCase());
-  return cand;
-}
+/** Nama unik di dalam satu folder ZIP (sama dengan aturan nama di Drive). */
+export const uniqueIn = uniqueName;
 
 /**
  * Buat penulis ZIP. `write(Uint8Array)` boleh async dan dipanggil berurutan.
