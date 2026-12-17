@@ -8,7 +8,7 @@ import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
-import { tick, rateText } from './rate.js';
+import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 
@@ -615,11 +615,14 @@ export function startDrive(root, { onLogout }) {
   function showJobs() {
     const run = jobs.filter(active);
     const left = jobs.filter((j) => j.st === 'bad' || j.st === 'lost').length;
-    $('#uph').textContent = run.length ? (netWait ? 'Menunggu koneksi internet…' : `${run.length} proses berjalan…`) : left ? `${left} belum selesai` : 'Selesai';
+    const sum = overall(run);
+    $('#uph').textContent = run.length ? (netWait ? `Menunggu koneksi internet… · ${sum.pct}%` : `${runLabel(run)} · ${overallText(sum, fmt)}`) : left ? `${left} belum selesai` : 'Selesai';
+    $('#up').classList.toggle('run', run.length > 0);
+    $('#up').style.setProperty('--pct', `${run.length ? sum.pct : 0}%`);
     $('#upl').innerHTML = jobs.map((j, i) => {
       const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
       if (active(j)) {
-        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
+        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
       }
       if (j.st === 'bad' || j.st === 'lost') {
         const why = j.st === 'lost' ? 'Terputus. Pilih file yang sama untuk melanjutkan.' : j.msg;
@@ -634,22 +637,41 @@ export function startDrive(root, { onLogout }) {
     $('#upx').setAttribute('aria-label', upMin ? 'Tampilkan daftar' : 'Tutup daftar');
     if (upMin) $('#upx').onclick = () => { upMin = false; showJobs(); };
     else $('#upx').onclick = closeUp;
-    // notifikasi + layanan latar Android
-    if (run.length) {
-      const tot = run.reduce((a, j) => a + (j.size || 0), 0);
-      const done = run.reduce((a, j) => a + j.p * (j.size || 0), 0);
-      const pct = tot ? Math.floor((done / tot) * 100) : -1;
-      const cur = run.find((j) => j.st === 'go') || run[0];
-      const ups = run.filter((j) => j.type === 'up').length;
-      bgSet(true, {
-        title: netWait ? 'Menunggu koneksi internet…' : ups ? `Mengunggah ${ups} file` : `Mengunduh ${run.length} file`,
-        text: `${cur.name} · ${pct}%`,
-        progress: pct,
-      });
-    } else bgSet(false);
+    notify();
   }
   let showT = 0;
   const showSoon = () => { if (!showT) showT = setTimeout(() => { showT = 0; showJobs(); }, 300); };
+  // Notifikasi Android: diperbarui langsung dari setiap kabar progres (bukan dari pewaktu),
+  // karena pewaktu diperlambat sistem saat aplikasi di latar.
+  let bgAt = 0;
+  function notify() {
+    bgAt = Date.now();
+    const run = jobs.filter(active);
+    if (!run.length) return bgSet(false);
+    const sum = overall(run);
+    const cur = run.find((j) => j.st === 'go') || run[0];
+    bgSet(true, {
+      title: netWait ? 'Menunggu koneksi internet…' : runLabel(run),
+      text: `${overallText(sum, fmt)} · ${cur.name}`,
+      progress: sum.pct,
+    });
+  }
+  function started(j) { return j.p > 0 || j.m?.t != null; }
+  /** Penerima progres untuk satu transfer: perbarui angka, panel, dan notifikasi. */
+  function prog(j) {
+    return (p) => {
+      j.p = p;
+      tick(j.m ||= {}, p * (j.size || 0));
+      showSoon();
+      if (Date.now() - bgAt > 1000) notify();
+    };
+  }
+  function runLabel(run) {
+    const ups = run.filter((j) => j.type === 'up').length;
+    const dls = run.length - ups;
+    if (ups && dls) return `${run.length} transfer berjalan`;
+    return ups ? `Mengunggah ${ups} file` : `Mengunduh ${dls} file`;
+  }
 
   let pickFor = null; // job yang menunggu dipilihkan file untuk dilanjutkan
   function askFile(j) {
@@ -742,7 +764,7 @@ export function startDrive(root, { onLogout }) {
         jobId: j.jobId,
         name: j.name,
         resume: j.resume,
-        onProg: (p) => { j.p = p; tick(j.m ||= {}, p * (j.size || 0)); showSoon(); },
+        onProg: prog(j),
         onState: (s) => { j.resume = s; saveRecs(); },
       });
       items.set(it.id, it);
@@ -787,7 +809,7 @@ export function startDrive(root, { onLogout }) {
     jobs.push(j);
     showJobs();
     try {
-      const r = await saveItem(it, (p) => { j.p = p; tick(j.m ||= {}, p * (j.size || 0)); showSoon(); }, j.ac.signal);
+      const r = await saveItem(it, prog(j), j.ac.signal);
       j.st = 'ok';
       j.msg = `Tersimpan di ${r.where}`;
       j.uri = r.uri || '';
@@ -834,7 +856,7 @@ export function startDrive(root, { onLogout }) {
     jobs.push(j);
     showJobs();
     try {
-      const r = await saveZip(name, entries, (p) => { j.p = p; tick(j.m ||= {}, p * (j.size || 0)); showSoon(); }, j.ac.signal);
+      const r = await saveZip(name, entries, prog(j), j.ac.signal);
       j.st = 'ok';
       j.msg = `${files.length} file · tersimpan di ${r.where}`;
       j.uri = r.uri || '';
