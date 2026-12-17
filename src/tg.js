@@ -121,7 +121,7 @@ export async function editMeta(item, patch) {
 export const createFolder = (name, parent) => call('createFolder', name, parent);
 export const copyFile = (id, name, parent) => call('copyFile', id, name, parent);
 export const deleteItems = (list) => call('deleteItems', list.map((it) => it.id));
-export const readAt = (id, offset, length, b64 = false) => call('readAt', id, offset, length, b64);
+export const readAt = (id, offset, length, b64 = false, prefetch = 3) => call('readAt', id, offset, length, b64, prefetch);
 
 /** Iterasi isi file per potongan 512 KB (Uint8Array, atau base64 kalau b64). */
 export async function* iterFile(item, signal, b64 = false) {

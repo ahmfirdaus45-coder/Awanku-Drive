@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OpenerPlugin.class);
         registerPlugin(UpdaterPlugin.class);
         registerPlugin(SessionVaultPlugin.class);
+        registerPlugin(NativePlayerPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         hideStatusBar();

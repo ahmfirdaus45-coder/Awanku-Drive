@@ -87,8 +87,8 @@ const api = {
   copyFile: core.copyFile,
   deleteItems: core.deleteItems,
   thumb: core.thumb,
-  async readAt(id, offset, length, b64) {
-    const u = await core.readRange(id, offset, offset + length - 1, 3);
+  async readAt(id, offset, length, b64, prefetch = 3) {
+    const u = await core.readRange(id, offset, offset + length - 1, prefetch);
     return b64 ? toB64(u) : u;
   },
   async uploadFile(opts) {

@@ -9,3 +9,13 @@ export function guessMime(name) {
   })[ext] || 'application/octet-stream';
 }
 
+
+/**
+ * Tipe yang dipakai untuk <video> di browser. MKV dilaporkan sebagai video/webm kalau browser tidak
+ * mengenal video/x-matroska: Chrome/Edge memutar MKV berisi H.264/HEVC/VP9/AAC/Opus lewat jalur WebM.
+ */
+export function videoMime(it, canPlay = (t) => (typeof document === 'undefined' ? '' : document.createElement('video').canPlayType(t))) {
+  const mkv = /\.mkv$/i.test(it.n || '') || it.m === 'video/x-matroska';
+  if (!mkv) return it.m || guessMime(it.n || '');
+  return canPlay('video/x-matroska') ? 'video/x-matroska' : 'video/webm';
+}
