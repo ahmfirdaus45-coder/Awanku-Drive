@@ -21,6 +21,7 @@ import { readPrefs, wifiHold } from './prefs.js';
 import { posMap, savePos } from './nplayer.js';
 import { resumeAt } from './resume.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
+import { docType, renderPdf, renderDocx } from './docview.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -1313,6 +1314,7 @@ export function startDrive(root, { onLogout }) {
     pvKeep = null;
     pvAbort?.abort();
     const b = $('#pvb');
+    b.classList.remove('doc');
     b.querySelectorAll('video,audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
     b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
     b.innerHTML = '';
@@ -1374,9 +1376,26 @@ export function startDrive(root, { onLogout }) {
       });
       return;
     }
-    // WebView Android tidak bisa menampilkan PDF di dalam aplikasi
-    if (k === 'pdf' && native) return fallback('PDF dibuka pakai aplikasi pembaca PDF di HP kamu.');
-    if (['image', 'pdf', 'text'].includes(k)) {
+    // PDF dan Word: digambar di dalam aplikasi (web & APK), tanpa aplikasi lain
+    const dt = docType(it);
+    if (dt) {
+      if (it.s > 100 * 1024 * 1024) return fallback('Dokumen terlalu besar untuk dipratinjau.');
+      b.innerHTML = '<div class="nopv"><span class="spin" style="width:28px;height:28px"></span><p>Membuka dokumen…</p></div>';
+      try {
+        const blob = await blobOf(it, sig);
+        if (cur !== it) return;
+        b.classList.add('doc');
+        if (dt === 'pdf') await renderPdf(b, blob, { signal: sig });
+        else await renderDocx(b, blob);
+      } catch (e) {
+        if (cur !== it || e.message === 'CANCELLED') return;
+        console.error(e);
+        b.classList.remove('doc');
+        fallback(/password/i.test(e?.name || e?.message || '') ? 'PDF ini dikunci kata sandi.' : 'Dokumen ini tidak bisa ditampilkan: ' + tg.errText(e));
+      }
+      return;
+    }
+    if (['image', 'text'].includes(k)) {
       if (it.s > 150 * 1024 * 1024) return fallback('File terlalu besar untuk dipratinjau.');
       b.innerHTML = '<div class="nopv"><span class="spin" style="width:28px;height:28px"></span><p>Memuat…</p></div>';
       try {
@@ -1389,9 +1408,8 @@ export function startDrive(root, { onLogout }) {
           b.querySelector('pre').textContent = t;
         } else {
           const u = URL.createObjectURL(blob);
-          b.innerHTML = k === 'image' ? `<img src="${u}" alt="${esc(it.n)}">` : `<iframe src="${u}" title="${esc(it.n)}"></iframe>`;
-          if (k === 'pdf') b.querySelector('iframe').addEventListener('error', () => fallback('PDF tidak bisa ditampilkan di sini.'));
-          else b.querySelector('img').addEventListener('error', () => { if (cur === it) fallback('Format gambar ini belum bisa ditampilkan di sini.'); });
+          b.innerHTML = `<img src="${u}" alt="${esc(it.n)}">`;
+          b.querySelector('img').addEventListener('error', () => { if (cur === it) fallback('Format gambar ini belum bisa ditampilkan di sini.'); });
         }
       } catch (e) {
         if (cur === it && e.message !== 'CANCELLED') fallback('Gagal memuat: ' + tg.errText(e));
@@ -1411,7 +1429,9 @@ export function startDrive(root, { onLogout }) {
   $('#pvnx').onclick = () => pvStep(1);
   // Geser kiri/kanan di layar sentuh (kecuali di atas video/audio, supaya tidak bentrok dengan seek)
   let sw = null;
-  $('#pvb').addEventListener('touchstart', (e) => { sw = e.target.closest('video,audio') || e.touches.length > 1 ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
+  $('#pvb').addEventListener('touchstart', (e) => {
+    const dv = e.target.closest('.dv');
+    sw = e.target.closest('video,audio') || e.touches.length > 1 || (dv && dv.scrollWidth > dv.clientWidth + 2) ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
   $('#pvb').addEventListener('touchend', (e) => {
     if (!sw) return;
     const t = e.changedTouches[0];
