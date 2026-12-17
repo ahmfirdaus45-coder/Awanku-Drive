@@ -20,6 +20,7 @@ import { mountSettings, avatar, meName, meSub } from './settings.js';
 import { readPrefs, wifiHold } from './prefs.js';
 import { posMap, savePos } from './nplayer.js';
 import { resumeAt } from './resume.js';
+import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -118,6 +119,7 @@ export function startDrive(root, { onLogout }) {
   let loadP = null;
   function load() { return (loadP ||= loadInner().finally(() => { loadP = null; st.lastLoad = Date.now(); })); }
   async function loadInner() {
+    let fresh = false;
     st.loading = true;
     render();
     if (items.size) msg('Menyinkronkan dengan Telegram…');
@@ -126,6 +128,7 @@ export function startDrive(root, { onLogout }) {
       items.clear();
       for (const [k, v] of all) items.set(k, v);
       msg('');
+      fresh = true;
     } catch (e) {
       msg('Gagal memuat isi Drive: ' + tg.errText(e), true);
     }
@@ -134,6 +137,37 @@ export function startDrive(root, { onLogout }) {
     // Folder yang sedang dibuka dihapus atau dibuang ke sampah dari perangkat lain: kembali ke Drive Saya
     if (st.folder !== 'root' && (!items.has(st.folder) || !alive(items.get(st.folder)))) st.folder = 'root';
     render();
+    // Hanya sesudah daftar terbaru dari Telegram terbaca (bukan dari cache perangkat)
+    if (fresh) autoCleanTrash();
+  }
+  /**
+   * Sampah 30 hari: hapus permanen yang sudah lewat 30 hari. Item yang dibuang sebelum fitur ini
+   * ada belum punya tanggal: diberi tanggal hari ini dulu, jadi baru dihapus 30 hari lagi.
+   */
+  let cleaning = false;
+  async function autoCleanTrash() {
+    if (cleaning) return;
+    cleaning = true;
+    try {
+      treeC = null;
+      const top = [...items.values()].filter((it) => it.t && !par(it)?.t);
+      const { expired, undated } = sortTrash(top);
+      for (const it of undated.slice(0, 100)) {
+        try { await tg.editMeta(it, { td: Date.now() }); } catch (e) { console.error(e); break; }
+      }
+      if (expired.length) {
+        const all = withDesc(expired);
+        await tg.deleteItems(all);
+        all.forEach((it) => items.delete(it.id));
+        treeC = null;
+        render();
+        toast(`${expired.length} item yang sudah 30 hari di sampah dihapus otomatis`);
+      } else if (undated.length && st.tab === 'trash') render();
+    } catch (e) {
+      console.error('bersihkan sampah', e);
+    } finally {
+      cleaning = false;
+    }
   }
 
   // ---------- render ----------
@@ -152,7 +186,8 @@ export function startDrive(root, { onLogout }) {
   }
   function card(it) {
     const k = kind(it);
-    const sub = it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
+    const sub = it.t && st.tab === 'trash' && !st.q ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
+      : it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
     const star = it.st ? ic('star', 'stari') : '';
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
     const on = sel.has(it.id);
@@ -167,7 +202,7 @@ export function startDrive(root, { onLogout }) {
     home: ['Folder ini masih kosong', 'Ketuk tombol Baru untuk mengunggah file atau membuat folder.'],
     star: ['Belum ada yang berbintang', 'Beri bintang pada file penting supaya gampang dicari.'],
     recent: ['Belum ada file', 'File yang baru diunggah atau diubah akan muncul di sini.'],
-    trash: ['Sampah kosong', 'File yang dihapus masuk ke sini dulu sebelum dihapus permanen.'],
+    trash: ['Sampah kosong', 'File yang dihapus disimpan di sini 30 hari, lalu dihapus permanen otomatis.'],
   };
   function render() {
     treeC = null;
@@ -203,7 +238,7 @@ export function startDrive(root, { onLogout }) {
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
     let top = '';
-    if (st.tab === 'trash' && L.length && !st.q) top = `<div class="note"><span>Isi sampah (${fmt(L.reduce((a, x) => a + (x.k === 'folder' ? folderStats(desc(x.id).map((d) => ({ ...d, t: false }))).bytes : x.s || 0), 0))}) bisa dipulihkan atau dihapus permanen.</span><button class="btn" id="empt">Kosongkan</button></div>`;
+    if (st.tab === 'trash' && L.length && !st.q) top = `<div class="note"><span>Isi sampah (${fmt(L.reduce((a, x) => a + (x.k === 'folder' ? folderStats(desc(x.id).map((d) => ({ ...d, t: false }))).bytes : x.s || 0), 0))}) bisa dipulihkan. Item yang sudah 30 hari di sampah dihapus permanen otomatis.</span><button class="btn" id="empt">Kosongkan</button></div>`;
     if (!L.length) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
@@ -339,9 +374,10 @@ export function startDrive(root, { onLogout }) {
     });
   }
   async function bulkTrash() {
-    const { okL, fail } = await bulk(selItems(), (it) => tg.editMeta(it, { t: true }));
+    const now = Date.now();
+    const { okL, fail } = await bulk(selItems(), (it) => tg.editMeta(it, trashPatch(now)));
     toast(`${okL.length} item dipindahkan ke sampah${failNote(fail)}`, 'Urungkan', async () => {
-      const r = await bulk(okL, (it) => tg.editMeta(it, { t: false }));
+      const r = await bulk(okL, (it) => tg.editMeta(it, untrashPatch()));
       toast(`${r.okL.length} item dikembalikan${failNote(r.fail)}`);
     });
   }
@@ -542,23 +578,27 @@ export function startDrive(root, { onLogout }) {
   }
   function trash(it) {
     act(async () => {
-      await tg.editMeta(it, { t: true });
-      toast(`"${it.n}" dipindahkan ke sampah`, 'Urungkan', () => act(() => tg.editMeta(it, { t: false })));
+      await tg.editMeta(it, trashPatch());
+      toast(`"${it.n}" dipindahkan ke sampah`, 'Urungkan', () => act(() => tg.editMeta(it, untrashPatch())));
     });
   }
   function restorePatch(it) {
     const p = par(it);
-    const patch = { t: false };
+    const patch = untrashPatch();
     if (it.p && it.p !== 'root' && (!p || !alive(p))) patch.p = 'root';
     return patch;
   }
   function restore(it) {
     act(async () => { await tg.editMeta(it, restorePatch(it)); toast(`"${it.n}" dipulihkan`); });
   }
-  async function purge(list) {
+  /** Item beserta seluruh isi foldernya (tanpa dobel). */
+  function withDesc(list) {
     const seen = new Map();
     for (const it of list) { seen.set(it.id, it); if (it.k === 'folder') for (const d of desc(it.id)) seen.set(d.id, d); }
-    const all = [...seen.values()];
+    return [...seen.values()];
+  }
+  async function purge(list) {
+    const all = withDesc(list);
     await act(async () => {
       await tg.deleteItems(all);
       all.forEach((it) => items.delete(it.id));
