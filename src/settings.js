@@ -2,6 +2,7 @@
 // Hanya berisi pengaturan yang benar-benar dipakai aplikasi.
 import { esc, ic, fmt } from './ui.js';
 import { readPrefs, writePrefs, applyTheme, knowsNetType, UP_CHOICES } from './prefs.js';
+import { cfgChanged } from './cfgsync.js';
 import { bgSupported, bgStatus, askBattery, askNotif } from './bg.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { clearThumbs } from './thumbcache.js';
@@ -120,12 +121,13 @@ export function mountSettings(el, h) {
     const v = t.dataset.v;
     if (a === 'close') return h.close();
     if (a.startsWith('x:')) return (h.extras?.() || []).find((x) => 'x:' + x.key === a)?.open();
-    if (a === 'theme') { applyTheme(writePrefs({ theme: v }).theme); return paint(); }
+    if (a === 'theme') { applyTheme(writePrefs({ theme: v }).theme); cfgChanged(); return paint(); }
     if (a === 'view') { h.setView(v); return paint(); }
     if (a === 'sort') { h.setSort(v); return paint(); }
-    if (a === 'upMax') { writePrefs({ upMax: Number(v) }); h.onPrefs(); return paint(); }
+    if (a === 'upMax') { writePrefs({ upMax: Number(v) }); cfgChanged(); h.onPrefs(); return paint(); }
     if (a === 'wifiOnly' || a === 'resume' || a === 'autoUpd') {
       const P = writePrefs({ [a]: !readPrefs()[a] });
+      cfgChanged();
       if (a === 'wifiOnly') { h.onPrefs(); h.toast(P.wifiOnly ? 'Upload hanya jalan lewat Wi-Fi' : 'Upload juga jalan lewat data seluler'); }
       return paint();
     }

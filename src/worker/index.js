@@ -99,6 +99,8 @@ const api = {
   addJob: remote.addJob,
   editJob: remote.editJob,
   deleteJobs: remote.deleteJobs,
+  getConfig: remote.getConfig,
+  saveConfig: remote.saveConfig,
   async readAt(id, offset, length, b64, prefetch = 3) {
     const u = await core.readRange(id, offset, offset + length - 1, prefetch);
     return b64 ? toB64(u) : u;
@@ -126,7 +128,7 @@ const api = {
 };
 
 // Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
-const NEED_STORE = new Set(['listJobs', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+const NEED_STORE = new Set(['getConfig', 'saveConfig', 'listJobs', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
 
 self.onmessage = async (e) => {
   const m = e.data;

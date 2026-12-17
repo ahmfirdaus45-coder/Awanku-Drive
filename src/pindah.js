@@ -4,6 +4,7 @@ import { remote, errText } from './tg.js';
 import { get as savedGet } from './session.js';
 import { splitLinks, classify } from '../server/links.js';
 import { jobView, etaText } from './jobs.js';
+import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
 import './pindah.css';
 
@@ -193,6 +194,19 @@ export function openPindah(h) {
   }
   async function refreshSrv() {
     try { srv = await api('GET'); srvErr = null; } catch (e) { srvErr = e; srv = null; }
+    if (srvErr?.code === 'kunci_salah') {
+      // App baru dipasang ulang: pakai kunci yang tersimpan di channel Drive kalau itu yang cocok dengan Vercel
+      await syncCfg().catch(() => {});
+      const old = savedKey(), mine = key();
+      if (old && old !== mine) {
+        LS.set(KEY, old);
+        try { srv = await api('GET'); srvErr = null; toast('Kunci pemindahan dipulihkan dari Drive'); }
+        catch (e) { LS.set(KEY, mine); srvErr = e; srv = null; }
+      }
+    } else if (srv && savedKey() !== key()) {
+      // Kunci di HP ini terbukti cocok dengan Vercel: simpan di Drive untuk pemasangan berikutnya
+      saveCfg({ tkey: key() }).catch(() => {});
+    }
   }
   let tick = 0;
   async function poll() {

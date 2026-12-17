@@ -22,7 +22,8 @@ import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah } from './pindah.js';
 import { jobView, etaText } from './jobs.js';
 import { mountSettings, avatar, meName, meSub } from './settings.js';
-import { readPrefs, wifiHold } from './prefs.js';
+import { readPrefs, wifiHold, applyTheme } from './prefs.js';
+import { syncCfg, cfgChanged } from './cfgsync.js';
 import { posMap, savePos } from './nplayer.js';
 import { resumeAt } from './resume.js';
 import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches } from './versions.js';
@@ -48,7 +49,7 @@ export function startDrive(root, { onLogout }) {
   const scrollMem = new Map(); // posisi gulir folder induk, dipulihkan saat kembali
   const pref = LS.get('awk_pref') || {};
   const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', rev: !!pref.rev, q: '', type: '', loading: true };
-  const savePref = () => LS.set('awk_pref', { view: st.view, sort: st.sort, rev: st.rev });
+  const savePref = () => { LS.set('awk_pref', { view: st.view, sort: st.sort, rev: st.rev }); cfgChanged(); };
 
   root.innerHTML = `
 <header><div class="wrap">
@@ -146,7 +147,19 @@ export function startDrive(root, { onLogout }) {
     if (st.folder !== 'root' && (!items.has(st.folder) || !alive(items.get(st.folder)))) st.folder = 'root';
     render();
     // Hanya sesudah daftar terbaru dari Telegram terbaca (bukan dari cache perangkat)
-    if (fresh) { autoCleanTrash(); srvWatch(); }
+    if (fresh) {
+      autoCleanTrash();
+      srvWatch();
+      // Pengaturan & kunci pemindahan ikut tersimpan di channel: setelah pasang ulang, kembali sendiri
+      syncCfg({
+        onRestore: (keys) => {
+          if (keys.includes('set')) applyTheme(readPrefs().theme);
+          if (keys.includes('pref')) { const p = LS.get('awk_pref') || {}; st.view = p.view || st.view; st.sort = p.sort || st.sort; st.rev = !!p.rev; }
+          if (keys.includes('tkey')) srvWatch();
+          render();
+        },
+      });
+    }
   }
   /**
    * Sampah 30 hari: hapus permanen yang sudah lewat 30 hari. Item yang dibuang sebelum fitur ini
