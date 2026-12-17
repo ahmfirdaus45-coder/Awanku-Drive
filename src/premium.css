@@ -286,15 +286,8 @@ button.srow:active{background:var(--zone)}
 .fold>svg.i{flex:none;width:24px;height:24px}
 .fold b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3;font-size:14px;overflow-wrap:anywhere}
 .fold .stari{flex:none}
-/* Ringkasan isi dan ajakan menambah file di bawah daftar */
-.sum{margin:18px 2px 0;text-align:center;font-size:12.5px;color:var(--mut)}
-.addh{display:flex;align-items:center;gap:14px;width:100%;margin-top:14px;padding:16px;border-radius:18px;border:1.5px dashed color-mix(in srgb,var(--acc) 35%,var(--line));background:color-mix(in srgb,var(--acc) 5%,transparent);color:var(--ink);text-align:start;transition:background .2s,border-color .2s}
-.addh>svg.i{flex:none;width:40px;height:40px;padding:9px;border-radius:12px;background:color-mix(in srgb,var(--acc) 14%,transparent);color:var(--acc)}
-.addh b{display:block;font-weight:600;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.addh small{display:block;color:var(--mut);font-size:12.5px;margin-top:2px}
-.addh>span{min-width:0;flex:1}
-.addh:active{background:color-mix(in srgb,var(--acc) 10%,transparent)}
-@media (hover:hover){.addh:hover{border-color:var(--acc)}}
+/* Ringkasan isi di bawah daftar */
+.sum{margin:20px 2px 0;text-align:center;font-size:12px;color:var(--mut);letter-spacing:.01em}
 
 @media (max-width:899px){
   /* Header ringkas: tidak lagi memakan sepertiga layar */
@@ -316,4 +309,44 @@ button.srow:active{background:var(--zone)}
   .crumbs button:not(:last-child){font-size:13.5px}
   .tools{gap:0}
   .tools select{padding:0 6px 0 10px}
+}
+
+
+/* ---------- Drive Saya ala Google Drive: kartu pemindahan, folder, file, jarak ---------- */
+/* Kartu progres pemindahan: judul + persen, satu baris status, bar, ukuran dan sisa waktu */
+.srvj{display:flex;flex-direction:column;gap:6px;margin-top:8px;padding:12px 12px 12px 14px;background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh1)}
+.srh{display:flex;align-items:center;gap:10px;min-width:0}
+.srvi{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc)}
+.srvi svg.i{width:17px;height:17px}
+.srh b{flex:1;min-width:0;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srh b em{font-style:normal;font-weight:500;color:var(--mut);font-size:12.5px}
+.srvp{flex:none;font-size:13px;font-weight:600;color:var(--acc);font-variant-numeric:tabular-nums}
+.srh .lnk{flex:none;font-weight:600;padding:6px 4px 6px 8px;min-height:32px}
+.srvs{display:block;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:42px}
+.srvj .srvbar{margin:2px 0 0 42px;height:5px;border-radius:9px;background:var(--zone)}
+.srvj .srvbar u{border-radius:9px;background:linear-gradient(90deg,var(--accb,var(--acc)),var(--accb2,var(--acc)))}
+.srvf{display:flex;justify-content:space-between;gap:10px;padding-left:42px;font-size:11.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.srvf span:last-child{text-align:end}
+/* Jarak antarbagian seragam */
+#msg:empty,#srv:empty{display:none}
+.sec{margin:18px 2px 8px}
+/* Kartu folder lebih pendek */
+.fold{min-height:52px;padding:4px 0 4px 12px;gap:10px;border-radius:14px}
+.fold>svg.i{width:22px;height:22px}
+.fold b{font-size:13.5px}
+.grid{gap:10px}
+/* Kartu file tidak raksasa: gambar lebih pendek, nama satu baris rapat */
+.grid .thumb{aspect-ratio:16/10}
+.grid .card:not(.fold){border-radius:14px}
+.grid .card:not(.fold) .meta{min-height:40px;padding:8px 40px 8px 12px}
+.grid .card:not(.fold) .meta b{font-size:13.5px}
+.grid .thumb .play{width:34px;height:34px}
+.grid .thumb .play svg{width:16px;height:16px}
+/* Chip terakhir pudar lebih lebar, jelas bisa digeser */
+.chips.fr{--fr:56px}
+@media (max-width:899px){
+  /* Header biru tinggal judul + kotak cari; pemakaian ada di Akun > Penyimpanan */
+  .quota{display:none}
+  header,.deep header{padding-bottom:12px}
+  .top{margin-bottom:8px}
 }
