@@ -61,13 +61,6 @@ export function startDrive(root, { onLogout }) {
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
   const $ = (s) => root.querySelector(s);
   $('#sort').value = st.sort;
-  // desktop: tampilkan nav di atas sebagai tab
-  if (matchMedia('(min-width:900px)').matches) {
-    const nav = $('#nav');
-    nav.style.cssText = 'display:flex;position:static;border:0;background:none;justify-content:flex-start;gap:4px;padding:8px 0 0';
-    $('#main').prepend(nav);
-    nav.querySelectorAll('button').forEach((b) => { b.style.cssText = 'flex:none;flex-direction:row;gap:8px;padding:0 14px;font-size:14px;border-radius:999px'; });
-  }
 
   initStream();
 
@@ -152,7 +145,7 @@ export function startDrive(root, { onLogout }) {
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}" ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
       <div class="meta"><b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
   const EMPTY = {

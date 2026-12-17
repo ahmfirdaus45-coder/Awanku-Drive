@@ -1,0 +1,149 @@
+/* ==========================================================================
+   Tampilan premium: lapisan di atas style.css (warna, kedalaman, gerak, tata letak desktop).
+   Semua fungsi tetap sama; hanya rupa yang berubah. Ramah HP: target sentuh tetap >= 44px.
+   ========================================================================== */
+:root{
+  --bg:light-dark(#f5f6fb,#07090f);
+  --ink:light-dark(#0d1222,#eef1ff);
+  --mut:light-dark(#5d6480,#97a0c0);
+  --zone:light-dark(#edf0fb,#121729);
+  --line:light-dark(#e3e6f2,#1c2238);
+  --acc:light-dark(#3044d6,#8fa3ff);
+  --acc2:light-dark(#6a3fd6,#b597ff);
+  --card:light-dark(#ffffff,#0e1220);
+  --accb:light-dark(#3044d6,#4559ea);
+  --accb2:light-dark(#6a3fd6,#7650e2);
+  --hero:linear-gradient(135deg,#121b5c 0%,#2437c4 52%,#5b39c9 100%);
+  --sh1:0 1px 2px light-dark(rgba(16,24,64,.06),rgba(0,0,0,.4)),0 1px 1px light-dark(rgba(16,24,64,.04),rgba(0,0,0,.3));
+  --sh2:0 2px 4px light-dark(rgba(16,24,64,.05),rgba(0,0,0,.35)),0 10px 28px light-dark(rgba(16,24,64,.10),rgba(0,0,0,.55));
+  --sh3:0 18px 48px light-dark(rgba(16,24,64,.20),rgba(0,0,0,.7));
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --side:0px;
+}
+body{font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased;letter-spacing:-.003em}
+h1,h2,h3{letter-spacing:-.02em}
+::selection{background:color-mix(in srgb,var(--acc) 28%,transparent)}
+
+/* layar muat & masuk */
+.boot{background:var(--hero)!important;color:#fff}
+.boot p{opacity:.85;font-size:15px}
+.logo.big{box-shadow:0 12px 32px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.25);animation:pop .6s var(--ease) both}
+.login{background:var(--bg)}
+.login .hero{background:var(--hero);color:#fff;position:relative;overflow:hidden;padding-bottom:56px}
+.login .hero::after{content:"";position:absolute;inset:auto -20% -60% 30%;height:120%;background:radial-gradient(closest-side,rgba(255,255,255,.18),transparent);pointer-events:none}
+.login .hero h1{font-size:44px}
+.login form{background:var(--card);border-radius:24px;margin-top:-28px;box-shadow:var(--sh2);position:relative;border:1px solid var(--line)}
+.login input{background:var(--bg);transition:border-color .2s,box-shadow .2s}
+.login input:focus{box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent)}
+
+/* tombol */
+.btn{border-radius:12px;transition:background .2s,transform .15s var(--ease),box-shadow .2s}
+.btn.p{background:linear-gradient(135deg,var(--accb),var(--accb2));color:#fff;box-shadow:0 6px 16px color-mix(in srgb,var(--acc) 30%,transparent)}
+.btn.p:hover{box-shadow:0 8px 22px color-mix(in srgb,var(--acc) 40%,transparent)}
+.btn.d{color:#fff}
+.btn:active,.ib:active,.card:active{transform:scale(.97)}
+.ib{border-radius:14px;transition:background .15s,color .15s}
+
+/* kepala */
+header{background:var(--hero);color:#fff;position:relative;overflow:hidden;padding-bottom:22px}
+header::before{content:"";position:absolute;width:520px;height:520px;right:-160px;top:-300px;background:radial-gradient(closest-side,rgba(255,255,255,.16),transparent);pointer-events:none}
+header .wrap{position:relative}
+.top .ib{color:#fff}
+.top .ib:hover{background:rgba(255,255,255,.14)}
+.logo{background:rgba(255,255,255,.95);color:#2437c4;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+.top h1{font-size:24px;font-weight:600}
+.srch{background:var(--card);color:var(--ink);box-shadow:0 8px 24px rgba(6,10,40,.25);border:1px solid rgba(255,255,255,.4);transition:box-shadow .2s}
+.srch:focus-within{box-shadow:0 0 0 4px rgba(255,255,255,.28),0 10px 28px rgba(6,10,40,.3)}
+.srch>svg.i{color:var(--mut)}
+.quota{color:#fff;opacity:1;display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 12px;margin-top:14px;border-radius:999px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.2);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);font-size:13px;text-decoration:none;cursor:pointer}
+
+/* bilah alat & isi */
+.bar2{padding-top:16px}
+.crumbs button{border-radius:10px}
+.crumbs button:hover{background:var(--zone)}
+.tools select{background:var(--card);box-shadow:var(--sh1);border-color:var(--line)}
+.sec{text-transform:uppercase;letter-spacing:.08em;font-size:11.5px;margin:20px 2px 10px}
+.grid{gap:14px;grid-template-columns:repeat(auto-fill,minmax(156px,1fr))}
+.card{border-radius:18px;box-shadow:var(--sh1);border-color:var(--line);transition:box-shadow .25s var(--ease),transform .25s var(--ease),border-color .2s}
+@media (hover:hover){.grid .card:hover{transform:translateY(-2px);box-shadow:var(--sh2);border-color:color-mix(in srgb,var(--acc) 35%,var(--line))}}
+.thumb{background:linear-gradient(160deg,var(--zone),color-mix(in srgb,var(--zone) 60%,var(--card)))}
+.thumb img{transition:transform .5s var(--ease)}
+@media (hover:hover){.grid .card:hover .thumb img{transform:scale(1.04)}}
+.meta b,.fold b{font-weight:550}
+.fold{min-height:60px}
+.fold>svg.i{color:#f2b33d;fill:color-mix(in srgb,#f2b33d 28%,transparent)}
+.thumb[data-k=image]{color:#e0457b}.thumb[data-k=video]{color:#e5484d}.thumb[data-k=audio]{color:#8e4ec6}
+.thumb[data-k=pdf]{color:#d93025}.thumb[data-k=text]{color:var(--acc)}.thumb[data-k=archive]{color:#b7791f}.thumb[data-k=file]{color:var(--mut)}
+.thumb .play{background:rgba(10,12,30,.55);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.list{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:var(--sh1);margin-top:10px}
+.list .card{box-shadow:none;border-radius:0;transition:background .15s}
+.list .card:last-child{border-bottom:0}
+@media (hover:hover){.list .card:hover{background:var(--zone)}}
+.list .thumb{border-radius:12px}
+.note{background:var(--card);border:1px solid var(--line);box-shadow:var(--sh1)}
+.empty svg.i{color:var(--acc);opacity:.55}
+.empty h3{font-size:21px}
+.chips button{box-shadow:var(--sh1);transition:background .2s,border-color .2s,color .2s}
+.chips button[aria-pressed=true]{background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 16%,var(--card)),color-mix(in srgb,var(--acc2) 12%,var(--card)))}
+.card.sel{box-shadow:0 0 0 2px var(--acc),var(--sh2)}
+
+/* navigasi bawah (HP): kaca buram */
+.nav{background:color-mix(in srgb,var(--card) 82%,transparent);backdrop-filter:saturate(1.6) blur(18px);-webkit-backdrop-filter:saturate(1.6) blur(18px);border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+.nav button{transition:color .2s}
+.nav button svg{transition:background .25s var(--ease),padding .25s var(--ease)}
+.nav button[aria-current=page] svg{background:color-mix(in srgb,var(--acc) 14%,transparent)}
+.fab{background:linear-gradient(135deg,var(--accb),var(--accb2));color:#fff;border-radius:20px;box-shadow:0 10px 26px color-mix(in srgb,var(--acc) 42%,transparent),0 2px 6px rgba(0,0,0,.12);transition:transform .2s var(--ease),box-shadow .2s}
+@media (hover:hover){.fab:hover{transform:translateY(-2px);box-shadow:0 14px 32px color-mix(in srgb,var(--acc) 50%,transparent)}}
+
+/* lembar & dialog */
+.ov{background:rgba(6,9,24,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:fade .2s ease both}
+.sheet{border-radius:26px 26px 0 0;box-shadow:var(--sh3);border:1px solid var(--line);border-bottom:0;animation:up .32s var(--ease) both}
+.sheet .act{border-radius:14px;transition:background .15s}
+.sheet .act svg.i{color:var(--mut)}
+.sheet .act.bad svg.i{color:inherit}
+.dlg{border-radius:24px;box-shadow:var(--sh3);border:1px solid var(--line);animation:pop .25s var(--ease) both}
+.dlg input{background:var(--bg);transition:border-color .2s,box-shadow .2s}
+.dlg input:focus{box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent)}
+.tree button{border-radius:12px}
+@media(min-width:640px){.ov:not(.c){align-items:center}.sheet{border-radius:24px;border-bottom:1px solid var(--line);animation-name:pop;padding-bottom:12px}.sheet .grab{display:none}}
+
+/* panel transfer & notifikasi */
+.up{border-radius:20px;box-shadow:var(--sh3);border-color:var(--line);animation:up .3s var(--ease) both}
+.uph{background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 10%,var(--card)),color-mix(in srgb,var(--acc2) 8%,var(--card)))}
+.upl .pb{height:5px}
+.upl .pb i{background:linear-gradient(90deg,var(--acc),var(--acc2))}
+.toast{background:color-mix(in srgb,#0d1222 92%,transparent);color:#fff;border-radius:16px;box-shadow:var(--sh3);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);animation:up .25s var(--ease) both}
+.toast button{color:#b9c6ff;text-decoration:none}
+.selbar{background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:saturate(1.6) blur(18px);-webkit-backdrop-filter:saturate(1.6) blur(18px);box-shadow:var(--sh2);animation:down .25s var(--ease) both}
+
+/* pratinjau */
+.pv{background:radial-gradient(120% 80% at 50% 0%,#141a33 0%,#05070f 60%)}
+.pvh{background:linear-gradient(rgba(0,0,0,.35),transparent)}
+.pvh button{border-radius:14px}
+.pvh button:hover{background:rgba(255,255,255,.1)}
+.pvnav{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.pvb img,.pvb video{border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+
+/* desktop: bilah samping seperti Google Drive/OneDrive, berlaku juga saat jendela diperbesar */
+@media(min-width:900px){
+  :root{--side:252px}
+  header,main.wrap{margin-left:var(--side)}
+  main.wrap,header .wrap{max-width:none;padding-inline:32px}
+  header{border-radius:0 0 0 28px}
+  .nav{display:flex;position:fixed;top:0;bottom:0;left:0;right:auto;width:var(--side);flex-direction:column;justify-content:flex-start;gap:4px;padding:calc(96px + var(--st)) 14px 20px;border-top:0;border-right:1px solid var(--line);background:var(--card);z-index:8}
+  .nav button{flex:none;flex-direction:row;gap:14px;padding:0 16px;min-height:46px;font-size:14.5px;border-radius:999px;color:var(--ink)}
+  .nav button:hover{background:var(--zone)}
+  .nav button[aria-current=page]{background:color-mix(in srgb,var(--acc) 13%,transparent);color:var(--acc)}
+  .nav button[aria-current=page] svg{background:none;padding:0;width:22px}
+  .fab{position:fixed;left:16px;top:calc(22px + var(--st));right:auto;bottom:auto;height:56px;z-index:9;padding:0 24px 0 18px}
+  .selbar{left:var(--side)}
+  main{padding-bottom:40px}
+  .toast{left:calc(50% + var(--side) / 2);bottom:28px}
+  .up{bottom:24px;right:24px}
+  .chips{margin:0;padding-inline:0}
+}
+
+@keyframes up{from{transform:translateY(16px);opacity:0}}
+@keyframes down{from{transform:translateY(-12px);opacity:0}}
+@keyframes pop{from{transform:scale(.96);opacity:0}}
+@keyframes fade{from{opacity:0}}
