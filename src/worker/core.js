@@ -3,6 +3,7 @@ import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { generateRandomLong } from 'telegram/Helpers';
+import { MTProtoSender } from 'telegram/network';
 import bigInt from 'big-integer';
 import { Buffer } from 'buffer';
 import { authResult, isAuthLost } from '../authstate.js';
@@ -376,6 +377,76 @@ const decodeBits = (s, n) => {
   return b;
 };
 
+// ---------- koneksi tambahan khusus upload ----------
+// Satu koneksi ke Telegram cuma sanggup mengirim beberapa ratus KB/detik karena tiap bagian ditunggu
+// balasannya. Aplikasi Telegram resmi memakai beberapa koneksi sekaligus untuk upload; di sini juga.
+// Koneksi memakai kunci sesi yang sudah ada (hanya dibaca, sesi tidak diubah) ke server media DC sendiri.
+const UP_CONNS = 4; // koneksi tambahan
+const UP_PER_CONN = 2; // bagian yang dikirim bersamaan per koneksi
+const UP_IDLE_MS = 60 * 1000;
+let upPool = null; // Promise<sender[]>
+let upUsers = 0;
+let upIdle = null;
+
+let openUpSender = async () => {
+  const dcId = client.session.dcId;
+  const key = client.session.getAuthKey(dcId);
+  if (!dcId || !key?.getKey?.()) return null;
+  const sender = new MTProtoSender(key, {
+    logger: client._log,
+    dcId,
+    retries: 2,
+    delay: 1000,
+    autoReconnect: true,
+    connectTimeout: 10,
+    authKeyCallback: () => {}, // jangan pernah menyimpan kunci baru ke sesi
+    isMainSender: false,
+    onConnectionBreak: () => { sender.__dead = true; },
+    client,
+    securityChecks: true,
+    _exportedSenderPromises: new Map(),
+    reconnectRetries: 3,
+  });
+  const dc = await client.getDC(dcId, true);
+  await Promise.race([
+    sender.connect(new client._connection({
+      ip: dc.ipAddress,
+      port: dc.port,
+      dcId,
+      loggers: client._log,
+      proxy: client._proxy,
+      testServers: client.testServers,
+      socket: client.networkSocket,
+    }), false),
+    sleep(15000).then(() => { throw new Error('timeout'); }),
+  ]);
+  sender.dcId = dcId;
+  sender.userDisconnected = false;
+  return sender;
+};
+const closeUpSender = (s) => { try { s.disconnect(); } catch {} };
+
+async function borrowUpSenders() {
+  upUsers++;
+  clearTimeout(upIdle);
+  if (!upPool) {
+    upPool = Promise.all(Array.from({ length: UP_CONNS }, () => openUpSender().catch(() => null)))
+      .then((list) => list.filter(Boolean));
+  }
+  return upPool;
+}
+function releaseUpSenders() {
+  upUsers = Math.max(0, upUsers - 1);
+  if (upUsers || !upPool) return;
+  clearTimeout(upIdle);
+  upIdle = setTimeout(async () => {
+    if (upUsers || !upPool) return;
+    const p = upPool;
+    upPool = null;
+    (await p.catch(() => [])).forEach(closeUpSender);
+  }, UP_IDLE_MS);
+}
+
 async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } = {}) {
   const total = Math.max(1, Math.ceil(blob.size / UP_PART));
   const big = blob.size > 10 * 1024 * 1024;
@@ -384,27 +455,50 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
   const partLen = (i) => Math.min(UP_PART, blob.size - i * UP_PART);
   let sent = 0;
   for (let i = 0; i < total; i++) if (bits[i]) sent += partLen(i);
-  const sendPart = async (i) => {
-    const bytes = Buffer.from(await blob.slice(i * UP_PART, (i + 1) * UP_PART).arrayBuffer());
-    await retry(() => client.invoke(big
-      ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
-      : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes })), signal);
-  };
   const queue = [];
   for (let i = 0; i < total; i++) if (!bits[i]) queue.push(i);
+  // File kecil cukup lewat koneksi utama; mulai ~4 MB pakai koneksi tambahan.
+  const pooled = queue.length >= 8;
+  const senders = pooled ? await borrowUpSenders() : [];
+  const make = (i, bytes) => (big
+    ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
+    : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));
+  // Kirim lewat koneksi tambahan ke-`slot`; kalau koneksinya putus, pakai koneksi utama.
+  const send = (req, slot) => {
+    const s = senders.length ? senders[slot % senders.length] : null;
+    if (s && !s.__dead && s.isConnected()) return client.invokeWithSender(req, s);
+    return client.invoke(req);
+  };
+  const sendPart = async (i, slot = 0) => {
+    const bytes = Buffer.from(await blob.slice(i * UP_PART, (i + 1) * UP_PART).arrayBuffer());
+    await retry(() => send(make(i, bytes), slot), signal);
+  };
   onProg?.(sent);
-  const worker = async () => {
-    while (queue.length) {
+  // Baca bagian berikutnya selagi bagian sekarang dikirim, supaya jaringan tidak menunggu pembacaan file.
+  const read = (i) => blob.slice(i * UP_PART, (i + 1) * UP_PART).arrayBuffer().then((b) => Buffer.from(b));
+  const worker = async (slot) => {
+    let next = queue.length ? queue.shift() : -1;
+    let nextBytes = next >= 0 ? read(next) : null;
+    while (next >= 0) {
       if (signal?.aborted) throw new Error('CANCELLED');
-      const i = queue.shift();
-      await sendPart(i);
+      const i = next;
+      const bytes = await nextBytes;
+      next = queue.length ? queue.shift() : -1;
+      nextBytes = next >= 0 ? read(next) : null;
+      nextBytes?.catch(() => {});
+      await retry(() => send(make(i, bytes), slot), signal);
       bits[i] = 1;
       sent += partLen(i);
       onProg?.(sent);
       onPart?.(bits);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(big ? 3 : 1, Math.max(1, queue.length)) }, worker));
+  const lanes = senders.length ? senders.length * UP_PER_CONN : big ? 4 : 3;
+  try {
+    await Promise.all(Array.from({ length: Math.min(lanes, Math.max(1, queue.length)) }, (_, k) => worker(k)));
+  } finally {
+    if (pooled) releaseUpSenders();
+  }
   const input = big
     ? new Api.InputFileBig({ id: fileId, parts: total, name })
     : new Api.InputFile({ id: fileId, parts: total, name, md5Checksum: '' });
