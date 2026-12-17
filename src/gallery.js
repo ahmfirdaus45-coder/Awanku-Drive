@@ -29,10 +29,10 @@ const ago = (t) => {
 
 /**
  * h: { ov, showOv, close, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render, invalidate }
- * Hasil: { open(), run(why), hold(job), ended(job) }
+ * Hasil: { open(), run(why), hold(job), ended(job), summary() }
  */
 export function initGallery(h) {
-  if (!G) return { open() {}, run() {}, hold: () => false, ended() {} };
+  if (!G) return { open() {}, run() {}, hold: () => false, ended() {}, summary: () => '' };
   const { items, alive, pid, jobs, toast } = h;
   let cfg = load();
   let net = { online: true, wifi: true };
@@ -265,5 +265,7 @@ export function initGallery(h) {
     };
   }
 
-  return { open, run, hold, ended };
+  /** Satu baris untuk Pengaturan. */
+  const summary = () => (cfg.on ? `Aktif · ${status().t}` : 'Foto dan video baru otomatis diunggah ke Drive');
+  return { open, run, hold, ended, summary };
 }

@@ -41,7 +41,8 @@ const group = (title, body) => (body ? `<h3 class="sh">${esc(title)}</h3><div cl
 
 /**
  * Siapkan halaman Pengaturan di `el` (sekali saja); show() mengisi ulang saat dibuka. h = penghubung ke aplikasi:
- * me, view, sort, usage {used, files}, setView, setSort, onPrefs, openStorage, logout, confirm, toast, close
+ * me, view, sort, usage {used, files}, setView, setSort, onPrefs, openStorage, logout, confirm, toast, close,
+ * extras() = fitur tambahan [{key, i, t, d, right, open}] untuk grup "Cadangan dan keamanan"
  */
 export function mountSettings(el, h) {
   const live = { bg: null, ver: null, est: null, busy: '' };
@@ -77,6 +78,7 @@ export function mountSettings(el, h) {
     + rowWide('grid', 'Tampilan file', '', seg('view', 'Tampilan file', [['grid', 'Kisi'], ['list', 'Daftar']], h.view()))
     + rowWide('list', 'Urutkan file', '', seg('sort', 'Urutkan file', [['name', 'Nama'], ['date', 'Terbaru'], ['size', 'Ukuran']], h.sort())))}
   ${group('Upload dan transfer', up)}
+  ${group('Cadangan dan keamanan', (h.extras?.() || []).map((x) => link('x:' + x.key, x.i, x.t, x.d, x.right || '')).join(''))}
   ${group('Pemutar video',
     sw('resume', 'play', 'Lanjutkan dari terakhir ditonton', 'Video dibuka lagi dari posisi terakhir kamu berhenti.', P.resume)
     + link('clearpos', 'clock', 'Hapus riwayat tontonan', 'Semua video mulai lagi dari awal.'))}
@@ -117,6 +119,7 @@ export function mountSettings(el, h) {
     const a = t.dataset.a;
     const v = t.dataset.v;
     if (a === 'close') return h.close();
+    if (a.startsWith('x:')) return (h.extras?.() || []).find((x) => 'x:' + x.key === a)?.open();
     if (a === 'theme') { applyTheme(writePrefs({ theme: v }).theme); return paint(); }
     if (a === 'view') { h.setView(v); return paint(); }
     if (a === 'sort') { h.setSort(v); return paint(); }

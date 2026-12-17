@@ -671,6 +671,10 @@ export function startDrive(root, { onLogout }) {
   const active = (j) => j.st === 'go' || j.st === 'wait';
   let upMin = false;
   let gal = null; // cadangan galeri (gallery.js), diisi setelah semua fungsi siap
+  // Fitur tambahan yang tampil di Pengaturan > Cadangan dan keamanan
+  const extras = [];
+  /** Tutup dialog; kalau Pengaturan terbuka di belakangnya, perbarui isinya. */
+  const closeDlg = () => { close(); if (!$('#set').hidden) setPage.paint(); };
   tg.on('netWait', (v) => { netWait = v; showSoon(); });
   onBgWarn(() => toast('Android tidak mengizinkan upload jalan di latar. Biarkan aplikasi terbuka sampai selesai, atau izinkan Awanku Drive berjalan di latar di pengaturan baterai HP.'));
 
@@ -1520,6 +1524,7 @@ export function startDrive(root, { onLogout }) {
     confirm: confirmD,
     toast,
     close: () => closeSet(),
+    extras: () => extras.filter((x) => !x.show || x.show()).map((x) => ({ ...x, d: typeof x.d === 'function' ? x.d() : x.d })),
   });
   let setRet = null;
   function openSet() {
@@ -1551,9 +1556,10 @@ export function startDrive(root, { onLogout }) {
     { i: 'link', t: 'Tambah dari link', f: pindah },
   ]);
   gal = initGallery({
-    ov, showOv, close, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
+    ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
     invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
   });
+  if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {
     const f = st.tab === 'home' && st.folder !== 'root' ? items.get(st.folder) : null;
