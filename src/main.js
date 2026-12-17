@@ -1,4 +1,5 @@
 import './style.css';
+import './premium.css';
 import * as tg from './tg.js';
 import { startDrive } from './app.js';
 import { esc } from './ui.js';
