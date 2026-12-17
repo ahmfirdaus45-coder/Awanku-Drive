@@ -418,6 +418,12 @@ async function main() {
   await drive.open(env.AWK_CHANNEL || '');
   await drive.load();
 
+  // File lama dirapikan bersamaan dengan pemindahan (ekstensi dari isi file dan gambar kecil),
+  // jadi tidak perlu menunggu antrean ratusan GB habis dulu
+  const tidying = TIDY_MAX > 0 && !hard.signal.aborted
+    ? tidy(drive, Math.min(TIDY_MAX, SOFT - elapsed())).catch((e) => log('Merapikan file berhenti:', e.errorMessage || e.message))
+    : Promise.resolve();
+
   const tried = new Set();
   let chained = false;
   for (;;) {
@@ -441,11 +447,7 @@ async function main() {
     }
     if (elapsed() > SOFT) { chained = await chain('batas waktu'); break; }
   }
-  // Sisa waktu run dipakai merapikan file lama: ekstensi dari isi file dan gambar kecil video/gambar
-  if (!chained && !hard.signal.aborted) {
-    const budget = Math.min(TIDY_MAX, SOFT - elapsed());
-    if (budget > 2 * 60 * 1000) await tidy(drive, budget).catch((e) => log('Merapikan file berhenti:', e.errorMessage || e.message));
-  }
+  await tidying;
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
     const left = await drive.jobs(0).then((l) => l.filter((j) => j.st === 'antre' || j.st === 'jalan'), () => []);
@@ -456,6 +458,7 @@ async function main() {
 }
 
 const TIDY_MAX = Number(env.AWK_TIDY_MIN || 45) * 60 * 1000;
+const TIDY_GAP = Number(env.AWK_TIDY_GAP ?? 2500);
 const HEAD_VIDEO = 24 * 1024 * 1024;
 const HEAD_IMAGE = 25 * 1024 * 1024;
 
@@ -487,6 +490,7 @@ async function tidy(drive, budget) {
       } else {
         await drive.setMeta(f, { tc: 1 });
       }
+      await sleep(TIDY_GAP); // jarak antar-edit supaya catatan progres tetap bisa diperbarui tanpa kena batas Telegram
     } catch (e) {
       failed++;
       log('Gagal memeriksa jenis', f.n, '-', e.errorMessage || e.message);
@@ -512,6 +516,7 @@ async function tidy(drive, budget) {
         await drive.setMeta(f, { tt: 1 });
         log(`Gambar kecil tidak bisa dibuat dari awal file: ${f.n}`);
       }
+      await sleep(TIDY_GAP);
     } catch (e) {
       failed++;
       log('Gagal membuat gambar kecil', f.n, '-', e.errorMessage || e.message);
