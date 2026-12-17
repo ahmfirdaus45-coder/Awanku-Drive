@@ -6,6 +6,7 @@ import { onShared, clearShared } from './share.js';
 import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day } from './ui.js';
 import { makeTree } from './tree.js';
+import { uniqueName } from './names.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -77,6 +78,18 @@ export function startDrive(root, { onLogout }) {
   const alive = (it) => T().alive(it);
   const desc = (id) => T().desc(id);
   const path = (id) => T().path(id);
+  /** Nama (huruf kecil) yang sudah dipakai di folder `dest`, termasuk upload yang masih antre ke sana. */
+  function namesIn(dest, exceptId) {
+    const s = new Set();
+    for (const x of items.values()) if (x.id !== exceptId && pid(x) === dest && alive(x)) s.add(x.n.toLowerCase());
+    for (const j of jobs) if (j.type === 'up' && j.dest === dest && j.st !== 'ok' && j.st !== 'cancel') s.add(j.name.toLowerCase());
+    return s;
+  }
+  /** Perubahan untuk memindah item ke `dest`; nama diberi nomor kalau sudah ada yang sama di sana. */
+  function movePatch(it, dest, used) {
+    const n = uniqueName(used, it.n, it.k === 'folder');
+    return n === it.n ? { p: dest } : { p: dest, n };
+  }
   const msg = (t, bad) => { $('#msg').innerHTML = t ? `<div class="note${bad ? ' bad' : ''}"><span>${esc(t)}</span></div>` : ''; };
   function toast(t, act, fn) {
     const el = $('#toast');
@@ -257,8 +270,14 @@ export function startDrive(root, { onLogout }) {
     folderPicker({
       title: `Pindahkan ${list.length} item`, exclude, initial: st.tab === 'home' ? st.folder : 'root', ok: 'Pindahkan',
       onOk: async (dest) => {
-        const { okL, fail } = await bulk(list.filter((it) => (it.p || 'root') !== dest), (it) => tg.editMeta(it, { p: dest }));
-        toast(`${okL.length} item dipindahkan${failNote(fail)}`);
+        const used = namesIn(dest);
+        let ren = 0;
+        const { okL, fail } = await bulk(list.filter((it) => pid(it) !== dest), (it) => {
+          const patch = movePatch(it, dest, used);
+          if (patch.n) ren++;
+          return tg.editMeta(it, patch);
+        });
+        toast(`${okL.length} item dipindahkan${failNote(fail)}${ren ? `, ${ren} diberi nama baru karena namanya sudah ada` : ''}`);
       },
     });
   }
@@ -353,7 +372,11 @@ export function startDrive(root, { onLogout }) {
     if (it.k !== 'folder' && native) A.push({ i: 'ext', t: 'Buka di aplikasi lain', f: () => download(it, { open: true }) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
-      { i: 'edit', t: 'Ganti nama', f: () => ask('Ganti nama', it.n, 'Simpan', (v) => act(() => tg.editMeta(it, { n: v }))) },
+      { i: 'edit', t: 'Ganti nama', f: () => ask('Ganti nama', it.n, 'Simpan', (v) => {
+        if (v === it.n) return;
+        if (v.toLowerCase() !== it.n.toLowerCase() && namesIn(pid(it), it.id).has(v.toLowerCase())) return toast(`Sudah ada "${v}" di folder ini. Pakai nama lain.`);
+        act(() => tg.editMeta(it, { n: v }));
+      }) },
       { i: 'star', t: it.st ? 'Hapus bintang' : 'Beri bintang', f: () => act(() => tg.editMeta(it, { st: !it.st })) },
       { i: 'move', t: 'Pindahkan', f: () => moveDlg(it) },
       { i: 'info', t: 'Detail', f: () => details(it) },
@@ -421,7 +444,11 @@ export function startDrive(root, { onLogout }) {
     const exclude = new Set([it.id, ...(it.k === 'folder' ? desc(it.id).map((x) => x.id) : [])]);
     folderPicker({
       title: `Pindahkan "${it.n}"`, exclude, initial: it.p || 'root', ok: 'Pindahkan',
-      onOk: (sel) => { if (sel !== (it.p || 'root')) act(async () => { await tg.editMeta(it, { p: sel }); toast('Dipindahkan'); }); },
+      onOk: (sel) => {
+        if (sel === pid(it)) return;
+        const patch = movePatch(it, sel, namesIn(sel, it.id));
+        act(async () => { await tg.editMeta(it, patch); toast(patch.n ? `Dipindahkan sebagai "${patch.n}"` : 'Dipindahkan'); });
+      },
     });
   }
   function shareDlg(files) {
@@ -437,7 +464,14 @@ export function startDrive(root, { onLogout }) {
   }
   function newFolder() {
     const parent = st.tab === 'home' ? st.folder : 'root';
-    ask('Folder baru', 'Folder tanpa judul', 'Buat', (v) => act(async () => { const f = await tg.createFolder(v, parent); items.set(f.id, f); }, 'Gagal membuat folder'));
+    ask('Folder baru', uniqueName(namesIn(parent), 'Folder tanpa judul', true), 'Buat', (v) => {
+      const n = uniqueName(namesIn(parent), v, true);
+      act(async () => {
+        const f = await tg.createFolder(n, parent);
+        items.set(f.id, f);
+        if (n !== v) toast(`Sudah ada "${v}", folder dibuat sebagai "${n}"`);
+      }, 'Gagal membuat folder');
+    });
   }
 
   // ---------- transfers (upload & unduh) ----------
@@ -542,7 +576,15 @@ export function startDrive(root, { onLogout }) {
 
   function uploadFiles(files, dest = st.tab === 'home' && !st.q ? st.folder : 'root') {
     upMin = false;
-    for (const f of files) jobs.push({ type: 'up', jobId: newId(), f, name: f.name, size: f.size, dest, st: 'wait', p: 0, resume: null });
+    const used = namesIn(dest);
+    let ren = 0;
+    for (const f of files) {
+      // Nama yang sudah ada di folder tujuan diberi nomor, supaya file lama tidak tertukar
+      const name = uniqueName(used, f.name || 'Tanpa nama');
+      if (name !== f.name) ren++;
+      jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null });
+    }
+    if (ren) toast(`${ren} file diberi nama baru karena namanya sudah ada di folder tujuan`);
     saveRecs();
     showJobs();
     pumpUp();
@@ -578,6 +620,7 @@ export function startDrive(root, { onLogout }) {
     try {
       const it = await tg.uploadFile(j.f, j.dest, {
         jobId: j.jobId,
+        name: j.name,
         resume: j.resume,
         onProg: (p) => { j.p = p; showSoon(); },
         onState: (s) => { j.resume = s; saveRecs(); },
@@ -733,8 +776,14 @@ export function startDrive(root, { onLogout }) {
       for (const pth of sorted) {
         msg(`Membuat folder ${++n} dari ${sorted.length}…`);
         const i = pth.lastIndexOf('/');
-        const f = await tg.createFolder(pth.slice(i + 1), ids.get(i < 0 ? '' : pth.slice(0, i)) || dest);
+        const name = pth.slice(i + 1);
+        const parent = ids.get(i < 0 ? '' : pth.slice(0, i)) || dest;
+        // Folder dengan nama sama sudah ada: isinya digabung ke sana, seperti Dropbox
+        const ex = [...items.values()].find((x) => x.k === 'folder' && pid(x) === parent && alive(x) && x.n.toLowerCase() === name.toLowerCase());
+        if (ex) { ids.set(pth, ex.id); continue; }
+        const f = await tg.createFolder(name, parent);
         items.set(f.id, f);
+        treeC = null;
         ids.set(pth, f.id);
       }
     } catch (e) {

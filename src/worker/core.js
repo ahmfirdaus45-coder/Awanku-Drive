@@ -337,11 +337,11 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
  * Upload file (dipecah otomatis kalau > ~1,9 GB). Bisa melanjutkan dari `resume`:
  * { itemId, cr, piecesDone, cur: { piece, fileId, done } }.
  */
-export async function uploadFile({ file, parent, mime, thumb, resume }, { onProg, onState, signal }) {
+export async function uploadFile({ file, parent, mime, thumb, resume, name: wanted }, { onProg, onState, signal }) {
   const size = file.size;
   if (!(size > 0)) throw new Error(size === 0 ? 'File kosong tidak bisa diunggah' : 'Ukuran file tidak diketahui, tidak bisa diunggah');
   const count = Math.max(1, Math.ceil(size / PART_SIZE));
-  const name = clipName(file.name);
+  const name = clipName(wanted || file.name);
   const st = resume ? { ...resume } : { itemId: rid(), cr: Date.now(), piecesDone: 0, cur: null };
   const ex = store.get(st.itemId);
   if (ex?.k === 'file') {

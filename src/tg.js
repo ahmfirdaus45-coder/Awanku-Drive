@@ -155,7 +155,7 @@ export function cancelUpload(jobId) {
  * Upload file. opts: { jobId, resume, onProg(p), onState(st) }.
  * file: File biasa, atau SharedFile dari menu Bagikan.
  */
-export async function uploadFile(file, parent, { jobId, resume, onProg, onState }) {
+export async function uploadFile(file, parent, { jobId, resume, onProg, onState, name }) {
   const mime = file.type || guessMime(file.name);
   const thumb = resume?.piecesDone ? null : await makeThumb(file, mime).catch(() => null);
   const onP = (d) => { if (d.jobId === jobId) onProg?.(d.p); };
@@ -164,7 +164,7 @@ export async function uploadFile(file, parent, { jobId, resume, onProg, onState 
   on('upState', onS);
   try {
     const payload = file.shared ? { shared: true, id: file.id, name: file.name, size: file.size } : file;
-    return await call('uploadFile', { jobId, file: payload, parent, mime, thumb, resume });
+    return await call('uploadFile', { jobId, file: payload, parent, mime, thumb, resume, name: name || file.name });
   } finally {
     listeners.get('upProg')?.delete(onP);
     listeners.get('upState')?.delete(onS);
