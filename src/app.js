@@ -23,8 +23,8 @@ export function startDrive(root, { onLogout }) {
   const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => LS.set(CKEY, [...items.values()]), 800); };
   const sel = new Set(); // item yang sedang dipilih
   const pref = LS.get('awk_pref') || {};
-  const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', q: '', type: '', loading: true };
-  const savePref = () => LS.set('awk_pref', { view: st.view, sort: st.sort });
+  const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', rev: !!pref.rev, q: '', type: '', loading: true };
+  const savePref = () => LS.set('awk_pref', { view: st.view, sort: st.sort, rev: st.rev });
 
   root.innerHTML = `
 <header><div class="wrap">
@@ -38,7 +38,7 @@ export function startDrive(root, { onLogout }) {
 <main class="wrap" id="main">
   <div class="bar2"><nav class="crumbs" id="crumbs" aria-label="Lokasi folder"></nav>
     <div class="tools"><select id="sort" aria-label="Urutkan"><option value="name">Nama</option><option value="date">Terbaru</option><option value="size">Ukuran</option></select>
-    <button class="ib" id="vw"></button></div></div>
+    <button class="ib" id="dir"></button><button class="ib" id="vw"></button></div></div>
   <div class="chips" id="chips" role="group" aria-label="Saring menurut jenis"></div>
   <div id="msg"></div><div id="out"></div>
 </main>
@@ -138,7 +138,8 @@ export function startDrive(root, { onLogout }) {
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
     if (st.type) L = L.filter((it) => group(it) === st.type);
     const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0) }[st.sort];
-    return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || by(a, b));
+    const d = st.rev ? -1 : 1;
+    return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || a.n.localeCompare(b.n, 'id', { numeric: true }));
   }
   function card(it) {
     const k = kind(it);
@@ -168,6 +169,13 @@ export function startDrive(root, { onLogout }) {
       cr.innerHTML = ['<button data-f="root">Drive Saya</button>', ...path(st.folder).map((x) => `<span>›</span><button data-f="${esc(x.id)}">${esc(x.n)}</button>`)].join('');
       cr.scrollLeft = cr.scrollWidth;
     } else cr.innerHTML = `<button>${{ star: 'Berbintang', recent: 'Terbaru', trash: 'Sampah' }[st.tab]}</button>`;
+    // Arah urutan bawaan: nama A-Z, terbaru dulu, terbesar dulu. Tombol panah membaliknya.
+    const asc = (st.sort === 'name') !== st.rev;
+    $('#dir').innerHTML = ic(asc ? 'up' : 'down');
+    const dirTxt = { name: asc ? 'A ke Z' : 'Z ke A', date: asc ? 'terlama dulu' : 'terbaru dulu', size: asc ? 'terkecil dulu' : 'terbesar dulu' }[st.sort];
+    $('#dir').setAttribute('aria-label', `Urutan: ${dirTxt}. Ketuk untuk membalik`);
+    $('#dir').title = `Urutan: ${dirTxt}`;
+    $('#dir').hidden = st.tab === 'recent' && !st.q;
     $('#vw').innerHTML = ic(st.view === 'grid' ? 'list' : 'grid');
     $('#vw').setAttribute('aria-label', st.view === 'grid' ? 'Tampilan daftar' : 'Tampilan grid');
     $('#fab').hidden = (st.loading && !items.size) || st.tab === 'trash' || !!st.q || sel.size > 0;
@@ -254,9 +262,20 @@ export function startDrive(root, { onLogout }) {
     on('sR', bulkRestore);
     on('sP', () => { const L2 = selItems(); confirmD(`Hapus permanen ${L2.length} item?`, 'Item yang dipilih (beserta isi foldernya) akan dihapus selamanya dari Telegram.', 'Hapus', () => { clearSel(); purge(L2); }); });
   }
+  /** Shift+klik: pilih semua item di antara item terakhir yang dipilih dan item ini. */
+  function rangeSel(it) {
+    const L = rows();
+    const a = L.findIndex((x) => x.id === anchor);
+    const b = L.findIndex((x) => x.id === it.id);
+    if (a < 0 || b < 0) return toggleSel(it);
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) sel.add(L[i].id);
+    render();
+  }
   const selItems = () => [...sel].map((id) => items.get(id)).filter(Boolean);
   function clearSel() { if (!sel.size) return; sel.clear(); render(); }
+  let anchor = null; // item terakhir yang dipilih, untuk Shift+klik
   function toggleSel(it) {
+    anchor = it.id;
     if (sel.has(it.id)) sel.delete(it.id); else sel.add(it.id);
     if (sel.size === 1 && navigator.vibrate) try { navigator.vibrate(15); } catch {}
     render();
@@ -361,6 +380,21 @@ export function startDrive(root, { onLogout }) {
   });
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   document.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    const free = ov.hidden && $('#pv').hidden && !typing;
+    // Pintasan desktop: Ctrl+A pilih semua, F2 ganti nama, / cari
+    if (free && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      const L = rows();
+      if (L.length) { e.preventDefault(); L.forEach((x) => sel.add(x.id)); render(); }
+      return;
+    }
+    if (free && e.key === 'F2' && sel.size === 1 && !(st.tab === 'trash' && !st.q)) {
+      e.preventDefault();
+      const it = selItems()[0];
+      if (it && !it.t) { clearSel(); renameDlg(it); }
+      return;
+    }
+    if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
     if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
@@ -422,17 +456,20 @@ export function startDrive(root, { onLogout }) {
     if (it.k !== 'folder' && native) A.push({ i: 'ext', t: 'Buka di aplikasi lain', f: () => download(it, { open: true }) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
-      { i: 'edit', t: 'Ganti nama', f: () => ask('Ganti nama', it.n, 'Simpan', (v) => {
-        if (v === it.n) return;
-        if (v.toLowerCase() !== it.n.toLowerCase() && namesIn(pid(it), it.id).has(v.toLowerCase())) return toast(`Sudah ada "${v}" di folder ini. Pakai nama lain.`);
-        act(() => tg.editMeta(it, { n: v }));
-      }) },
+      { i: 'edit', t: 'Ganti nama', f: () => renameDlg(it) },
       { i: 'star', t: it.st ? 'Hapus bintang' : 'Beri bintang', f: () => act(() => tg.editMeta(it, { st: !it.st })) },
       { i: 'move', t: 'Pindahkan', f: () => moveDlg(it) },
       { i: 'info', t: 'Detail', f: () => details(it) },
       { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, f: () => trash(it) },
     );
     sheet(it.n, A);
+  }
+  function renameDlg(it) {
+    ask('Ganti nama', it.n, 'Simpan', (v) => {
+      if (v === it.n) return;
+      if (v.toLowerCase() !== it.n.toLowerCase() && namesIn(pid(it), it.id).has(v.toLowerCase())) return toast(`Sudah ada "${v}" di folder ini. Pakai nama lain.`);
+      act(() => tg.editMeta(it, { n: v }));
+    });
   }
   function details(it) {
     const loc = it.p && it.p !== 'root' ? path(it.p).map((x) => x.n).join(' / ') : '';
@@ -1024,7 +1061,8 @@ export function startDrive(root, { onLogout }) {
     if (!c) return;
     const it = items.get(c.dataset.id);
     if (!it) return;
-    if (sel.size || e.ctrlKey || e.metaKey) toggleSel(it);
+    if (e.shiftKey && anchor) rangeSel(it);
+    else if (sel.size || e.ctrlKey || e.metaKey) toggleSel(it);
     else openItem(it);
   });
   $('#out').addEventListener('keydown', (e) => {
@@ -1052,7 +1090,8 @@ export function startDrive(root, { onLogout }) {
     render();
   });
   $('#vw').onclick = () => { st.view = st.view === 'grid' ? 'list' : 'grid'; savePref(); render(); };
-  $('#sort').onchange = (e) => { st.sort = e.target.value; savePref(); render(); };
+  $('#sort').onchange = (e) => { st.sort = e.target.value; st.rev = false; savePref(); render(); };
+  $('#dir').onclick = () => { st.rev = !st.rev; savePref(); render(); };
   $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; render(); };
   $('#qx').onclick = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
