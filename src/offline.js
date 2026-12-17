@@ -10,6 +10,7 @@ const native = Capacitor.isNativePlatform();
 const Opener = native ? registerPlugin('Opener') : null;
 const KEY = 'awk_offline';
 const CACHE = 'awk-offline';
+const hasCaches = () => typeof caches !== 'undefined';
 const webUrl = (id) => `/__offline/${encodeURIComponent(id)}`;
 const fname = (id) => `offline/${String(id).replace(/[^\w.-]/g, '_')}`;
 
@@ -59,14 +60,20 @@ export async function removeOffline(id) {
   delete m[id];
   write(m);
   if (native) await Filesystem.deleteFile({ path: fname(id), directory: Directory.Data }).catch(() => {});
-  else await caches.open(CACHE).then((c) => c.delete(webUrl(id))).catch(() => {});
+  else if (hasCaches()) await caches.open(CACHE).then((c) => c.delete(webUrl(id))).catch(() => {});
   emit();
+}
+
+/** File yang dihapus permanen dari Drive: buang juga salinan offline-nya dari perangkat ini. */
+export async function forgetOffline(ids) {
+  const m = read();
+  for (const id of ids) if (m[id]) await removeOffline(id);
 }
 
 export async function clearOffline() {
   for (const r of offlineList()) await removeOffline(r.id);
   if (native) await Filesystem.rmdir({ path: 'offline', directory: Directory.Data, recursive: true }).catch(() => {});
-  else await caches.delete(CACHE).catch(() => {});
+  else if (hasCaches()) await caches.delete(CACHE).catch(() => {});
   write({});
   emit();
 }
