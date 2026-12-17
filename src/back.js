@@ -1,9 +1,12 @@
 /**
  * Tombol kembali (Android / browser): tutup lapisan paling atas dulu, baru naik folder.
+ * Saat aplikasi terkunci: hanya tutup dialog "Lupa PIN?"; selain itu jangan sentuh apa pun di balik layar kunci
+ * ('lock' = biarkan aplikasi ke latar, layar kunci tetap tampil).
  * Urutan: dialog/menu → halaman Pengaturan → pratinjau → daftar transfer → mode pilih → pencarian → filter jenis
  * → folder induk → tab Drive Saya → keluar.
  */
 export function backStep(s) {
+  if (s.lock) return s.ask ? 'ask' : 'lock';
   if (s.ov) return 'ov';
   if (s.set) return 'set';
   if (s.pv) return 'pv';

@@ -50,3 +50,10 @@ test('tekan dua kali untuk keluar', () => {
   assert.equal(gate(5000), false); // terlalu lama: hitung sebagai tekanan pertama lagi
   assert.equal(gate(6000), true);
 });
+
+test('saat terkunci, tombol kembali tidak menyentuh apa pun di balik layar kunci', () => {
+  const busy = { ov: true, pv: true, sel: 3, q: 'a', tab: 'trash', folder: 'x' };
+  assert.equal(backStep({ ...busy, lock: true }), 'lock');
+  assert.equal(backStep({ ...busy, lock: true, ask: true }), 'ask');
+  assert.equal(backStep({ ...busy, lock: false, ask: true }), 'ov');
+});
