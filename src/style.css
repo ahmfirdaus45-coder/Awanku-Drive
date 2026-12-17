@@ -37,7 +37,7 @@ header{background:var(--acc);color:var(--on);padding:calc(14px + var(--st)) 0 18
 .top .ib{color:var(--on)}
 .srch{display:flex;align-items:center;gap:8px;background:var(--on);color:var(--ink);border-radius:999px;padding:0 6px 0 14px}
 .srch input{flex:1;border:0;background:none;height:46px;font-size:16px;outline:none}
-.quota{margin-top:12px;font-size:13px;opacity:.95}
+.quota{margin-top:12px;font-size:13px;opacity:.95;display:block;padding:0;text-align:start;color:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;min-height:32px}
 
 /* toolbar & list */
 .bar2{display:flex;align-items:center;gap:6px;padding:12px 0 4px;flex-wrap:wrap}
@@ -183,3 +183,11 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 .chips button svg.i{width:16px;height:16px}
 .chips button[aria-pressed=true]{background:color-mix(in srgb,var(--acc) 14%,var(--card));border-color:var(--acc);color:var(--acc);font-weight:600}
 .chips .clr{padding:0 8px}
+
+.stor{padding:0 14px 6px;font-size:14px}
+.stor p{margin:0 0 12px;color:var(--mut);line-height:1.5}.stor p b{color:var(--ink);font-size:18px}
+.stor .sec{margin:16px 0 4px}
+.sg{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin:10px 0}
+.sg small{grid-column:1/-1;color:var(--mut);font-size:12px;order:3}
+.sg i{grid-column:1/-1;height:6px;border-radius:9px;background:var(--zone);overflow:hidden}
+.sg u{display:block;height:100%;border-radius:9px;background:var(--acc)}
