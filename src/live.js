@@ -81,3 +81,26 @@ export function matchReopened(todo, files) {
   });
   return { ok, drop };
 }
+
+/**
+ * Catatan file sumber per upload yang belum selesai (id item -> { uri, name, size }), supaya
+ * "Lanjutkan upload" bisa membuka file yang sama lagi tanpa memilih ulang. Paling banyak `max`
+ * catatan; yang paling lama dibuang dan uri-nya dikembalikan di `dropped` untuk dilepas.
+ */
+export function srcPut(map, id, v, max = 40) {
+  const m = { ...(map || {}) };
+  const dropped = [];
+  const old = m[id];
+  delete m[id];
+  if (old?.uri && (!v || old.uri !== v.uri)) dropped.push(old.uri);
+  if (v) m[id] = { ...v, at: Date.now() };
+  const ids = Object.keys(m).sort((a, b) => (m[a].at || 0) - (m[b].at || 0));
+  while (ids.length > max) {
+    const k = ids.shift();
+    if (m[k]?.uri) dropped.push(m[k].uri);
+    delete m[k];
+  }
+  // uri yang masih dipakai catatan lain jangan dilepas
+  const used = new Set(Object.values(m).map((x) => x.uri));
+  return { map: m, dropped: [...new Set(dropped)].filter((u) => !used.has(u)) };
+}
