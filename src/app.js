@@ -7,6 +7,7 @@ import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { uniqueName } from './names.js';
+import { tick, rateText } from './rate.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -549,7 +550,7 @@ export function startDrive(root, { onLogout }) {
     $('#upl').innerHTML = jobs.map((j, i) => {
       const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
       if (active(j)) {
-        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
+        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
       }
       if (j.st === 'bad' || j.st === 'lost') {
         const why = j.st === 'lost' ? 'Terputus. Pilih file yang sama untuk melanjutkan.' : j.msg;
@@ -664,6 +665,7 @@ export function startDrive(root, { onLogout }) {
   }
   async function runUp(j) {
     j.st = 'go';
+    j.m = {};
     j.msg = '';
     showJobs();
     try {
@@ -671,7 +673,7 @@ export function startDrive(root, { onLogout }) {
         jobId: j.jobId,
         name: j.name,
         resume: j.resume,
-        onProg: (p) => { j.p = p; showSoon(); },
+        onProg: (p) => { j.p = p; tick(j.m ||= {}, p * (j.size || 0)); showSoon(); },
         onState: (s) => { j.resume = s; saveRecs(); },
       });
       items.set(it.id, it);
@@ -716,7 +718,7 @@ export function startDrive(root, { onLogout }) {
     jobs.push(j);
     showJobs();
     try {
-      const r = await saveItem(it, (p) => { j.p = p; showSoon(); }, j.ac.signal);
+      const r = await saveItem(it, (p) => { j.p = p; tick(j.m ||= {}, p * (j.size || 0)); showSoon(); }, j.ac.signal);
       j.st = 'ok';
       j.msg = `Tersimpan di ${r.where}`;
       j.uri = r.uri || '';
@@ -763,7 +765,7 @@ export function startDrive(root, { onLogout }) {
     jobs.push(j);
     showJobs();
     try {
-      const r = await saveZip(name, entries, (p) => { j.p = p; showSoon(); }, j.ac.signal);
+      const r = await saveZip(name, entries, (p) => { j.p = p; tick(j.m ||= {}, p * (j.size || 0)); showSoon(); }, j.ac.signal);
       j.st = 'ok';
       j.msg = `${files.length} file · tersimpan di ${r.where}`;
       j.uri = r.uri || '';
