@@ -6,7 +6,7 @@ import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
-import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened } from './live.js';
+import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
@@ -632,6 +632,50 @@ export function startDrive(root, { onLogout }) {
     else LS.del(JKEY);
   }
 
+  // File sumber upload yang belum selesai, per item di Drive. Dipakai "Lanjutkan" supaya file
+  // yang sama dibuka lagi otomatis (izin baca permanen dari pemilih file Android).
+  const SRC = 'awk_src';
+  const srcOf = (itemId) => (itemId && (LS.get(SRC) || {})[itemId]) || null;
+  function srcSet(itemId, v) {
+    if (!itemId) return;
+    const { map, dropped } = srcPut(LS.get(SRC), itemId, v);
+    if (Object.keys(map).length) LS.set(SRC, map);
+    else LS.del(SRC);
+    const live = new Set(jobs.map((j) => j.uri).filter(Boolean));
+    releaseUris(dropped.filter((u) => !live.has(u)));
+  }
+  /** Buka lagi file sumber upload ini tanpa memilih ulang. Berhasil: true. */
+  async function reopenFor(j) {
+    const uri = j.uri || srcOf(j.resume?.itemId)?.uri;
+    if (!native || !uri) return false;
+    const [f] = await reopenNative([uri]);
+    if (!f) return false;
+    if (f.size !== j.size || j.f || (j.st !== 'lost' && j.st !== 'bad')) { clearShared([f]); return false; }
+    j.f = f;
+    j.uri = uri;
+    return true;
+  }
+  /** Lanjutkan upload: buka file yang sama kalau bisa, kalau tidak baru minta pilih file. */
+  async function continueUp(j) {
+    if (j.opening) return;
+    j.opening = true;
+    try {
+      if (!j.f && await reopenFor(j)) toast(`Melanjutkan "${j.name}" dari bagian terakhir`);
+    } finally {
+      j.opening = false;
+    }
+    if (j.f) {
+      j.st = 'wait';
+      j.cancelled = false;
+      saveRecs();
+      showJobs();
+      pumpUp();
+      return;
+    }
+    if (native && (j.uri || srcOf(j.resume?.itemId))) toast(`File "${j.name}" sudah tidak bisa dibuka. Pilih file yang sama (${fmt(j.size)}), bagian yang sudah terkirim tidak diulang.`);
+    askFile(j);
+  }
+
   // ---- halaman lain (mis. halaman lama yang tetap mengunggah setelah aplikasi ditutup) ----
   const remotes = new Set();
   const gone = new Set(); // transfer halaman lain yang sudah disingkirkan dari daftar
@@ -776,7 +820,7 @@ export function startDrive(root, { onLogout }) {
       }
       if (j.remote && (j.st === 'bad' || j.st === 'lost')) return `<div>${head}<em class="bad">${esc(j.msg || 'Belum selesai')}</em></div>`;
       if (j.st === 'bad' || j.st === 'lost') {
-        const why = j.st === 'lost' ? 'Terputus. Pilih file yang sama untuk melanjutkan.' : j.msg;
+        const why = j.st === 'lost' ? (native && (j.uri || srcOf(j.resume?.itemId)) ? 'Terputus. Ketuk Lanjutkan untuk meneruskan dari bagian terakhir.' : 'Terputus. Pilih file yang sama untuk melanjutkan.') : j.msg;
         return `<div>${head}<em class="bad">${esc(why)}</em><span class="acts"><button class="btn" data-r="${i}">${j.f ? 'Coba lagi' : 'Lanjutkan'}</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
       }
       const openBtn = j.st === 'ok' && j.uri ? `<span class="acts"><button class="btn" data-o="${i}">Buka</button></span>` : '';
@@ -862,14 +906,17 @@ export function startDrive(root, { onLogout }) {
     } else if (r) {
       const j = jobs[+r.dataset.r];
       if (!j) return;
-      if (j.f) { j.st = 'wait'; j.cancelled = false; showJobs(); pumpUp(); }
-      else askFile(j);
+      continueUp(j);
     } else if (x) {
       const j = jobs[+x.dataset.x];
       if (!j) return;
       jobs.splice(+x.dataset.x, 1);
-      if (j.f?.shared) clearShared([j.f]);
-      else if (j.uri) releaseUris([j.uri]);
+      // Upload yang sudah sebagian terkirim tetap bisa dilanjutkan dari menu filenya, jadi izin
+      // baca file sumbernya disimpan; selain itu dilepas.
+      const keep = j.resume?.piecesDone || j.resume?.cur;
+      if (keep && j.uri) srcSet(j.resume.itemId, { uri: j.uri, name: j.name, size: j.size });
+      if (j.f?.shared && !keep) clearShared([j.f]);
+      else if (j.uri && !keep) releaseUris([j.uri]);
       saveRecs();
       showJobs();
       if (j.resume?.piecesDone) toast('Bagian yang sudah terkirim ada di Drive sebagai "Upload belum selesai". Hapus dari menunya kalau tidak dipakai.');
@@ -919,8 +966,7 @@ export function startDrive(root, { onLogout }) {
       saveRecs();
       showJobs();
     }
-    if (j.f) { j.st = 'wait'; pumpUp(); showJobs(); }
-    else askFile(j);
+    continueUp(j);
   }
   // Beberapa upload berjalan bersamaan: sampai 3 file, tapi file besar (>50 MB) satu per satu,
   // supaya banyak file kecil cepat selesai tanpa membuat koneksi kewalahan.
@@ -946,11 +992,19 @@ export function startDrive(root, { onLogout }) {
         name: j.name,
         resume: j.resume,
         onProg: prog(j),
-        onState: (s) => { j.resume = s; saveRecs(); },
+        onState: (s) => {
+          j.resume = s;
+          if (j.uri && s?.itemId && j.srcFor !== s.itemId) {
+            j.srcFor = s.itemId;
+            srcSet(s.itemId, { uri: j.uri, name: j.name, size: j.size });
+          }
+          saveRecs();
+        },
       });
       items.set(it.id, it);
       j.st = 'ok';
       j.msg = `${fmt(j.size)}${it.count > 1 ? ` · ${it.count} bagian` : ''}`;
+      if (j.srcFor) srcSet(j.srcFor, null);
       j.resume = null;
       render();
     } catch (e) {
@@ -959,6 +1013,7 @@ export function startDrive(root, { onLogout }) {
         j.st = 'cancel';
         j.msg = 'Dibatalkan';
         if (j.resume?.piecesDone) load();
+        if (j.srcFor && !j.resume?.piecesDone) srcSet(j.srcFor, null);
         j.resume = null;
       } else {
         j.st = 'bad';

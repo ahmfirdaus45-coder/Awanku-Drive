@@ -51,3 +51,20 @@ test('matchReopened melanjutkan file yang sama ukurannya saja', () => {
   assert.deepEqual(ok, [[a, fa]]);
   assert.deepEqual(drop, [fb, fd]);
 });
+
+test('srcPut menyimpan, mengganti, dan membuang catatan file sumber', async () => {
+  const { srcPut } = await import('../src/live.js');
+  let r = srcPut(null, 'a', { uri: 'u1', name: 'a', size: 1 });
+  assert.deepEqual(Object.keys(r.map), ['a']);
+  assert.deepEqual(r.dropped, []);
+  r = srcPut(r.map, 'a', { uri: 'u2', name: 'a', size: 1 });
+  assert.equal(r.map.a.uri, 'u2');
+  assert.deepEqual(r.dropped, ['u1']);
+  r = srcPut(r.map, 'b', { uri: 'u2', name: 'b', size: 1 });
+  r = srcPut(r.map, 'a', null);
+  assert.deepEqual(r.dropped, [], 'uri yang masih dipakai catatan lain tidak dilepas');
+  let m = {};
+  for (let i = 0; i < 5; i++) { m = srcPut(m, `k${i}`, { uri: `x${i}` }, 3).map; m[`k${i}`].at = i; }
+  r = srcPut(m, 'k9', { uri: 'x9' }, 3);
+  assert.deepEqual(Object.keys(r.map).sort(), ['k3', 'k4', 'k9']);
+});
