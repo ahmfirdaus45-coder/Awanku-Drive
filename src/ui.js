@@ -37,6 +37,8 @@ const P = {
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   up: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  chevu: '<path d="m6 15 6-6 6 6"/>',
+  chevd: '<path d="m6 9 6 6 6-6"/>',
   down: '<path d="M12 5v14m-6-6 6 6 6-6"/>',
   all: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
 };

@@ -177,3 +177,38 @@ header .wrap{position:relative}
 .up .uph{position:relative}
 .up.run .uph::after{content:"";position:absolute;left:0;bottom:0;height:3px;width:var(--pct,0%);background:linear-gradient(90deg,var(--acc),var(--acc2));border-radius:0 3px 3px 0;transition:width .4s var(--ease)}
 .uph span{font-variant-numeric:tabular-nums}
+
+/* ---------- Rapikan tampilan HP: panel transfer, tombol Baru, chip, tab Terbaru ---------- */
+/* Judul panel transfer: satu baris judul + baris ringkas, tidak terpotong jadi dua baris */
+.uph{gap:2px;min-height:56px;padding:6px 4px 6px 14px}
+.uph span{display:flex;flex-direction:column;justify-content:center;gap:1px;overflow:hidden}
+.uph span b{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uph span small{font-weight:500;font-size:12.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.uph .ib{min-width:40px;min-height:40px;border-radius:12px}
+.uph .ib svg.i{width:20px;height:20px}
+.up.min .uph{background:var(--card)}
+.upl{max-height:min(240px,34vh)}
+.upl>div{column-gap:12px;padding:10px 6px 10px 12px}
+.upl>div>svg.i{grid-row:1/span 2;align-self:center;width:36px;height:36px;padding:8px;border-radius:12px;background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc)}
+.upl b{font-weight:500}
+.upl em{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+
+/* Deretan chip: tepi memudar kalau masih bisa digeser */
+.chips{--fl:0px;--fr:0px;-webkit-mask-image:linear-gradient(90deg,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent);mask-image:linear-gradient(90deg,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent)}
+.chips.fl{--fl:28px}.chips.fr{--fr:40px}
+.chips button{min-height:36px}
+
+/* Pilihan urutan: pil ringkas, bukan kotak besar */
+.tools select{height:40px;border-radius:999px;padding:0 12px;font-size:14px;font-weight:500}
+
+@media (max-width:899px){
+  /* Panel transfer menempel di atas navigasi bawah, selebar layar */
+  .up{left:10px;right:10px;bottom:calc(76px + var(--sb));max-width:none;margin:0;border-radius:20px}
+  /* Tombol Baru naik di atas panel dan menjadi tombol bulat selama panel tampil */
+  .fab{bottom:calc(84px + var(--sb));transition:bottom .3s var(--ease),width .3s var(--ease),transform .2s var(--ease),box-shadow .2s}
+  .has-up .fab{bottom:calc(88px + var(--sb) + var(--upH,0px));width:56px;height:56px;padding:0;justify-content:center;right:16px}
+  .has-up .fab span{display:none}
+  /* Akhir daftar dan toast tidak tertutup panel/tombol */
+  main{padding-bottom:calc(110px + var(--sb) + var(--upH,0px))}
+  .toast{bottom:calc(152px + var(--sb) + var(--upH,0px))}
+}
