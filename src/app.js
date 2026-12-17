@@ -1194,6 +1194,7 @@ export function startDrive(root, { onLogout }) {
   async function pickFolder() {
     if (!native) return $('#fd').click();
     let r;
+    skipLockOnce();
     try {
       msg('Membaca isi folder…');
       r = await pickTreeNative();
