@@ -11,10 +11,8 @@
 // Token: env AWK_ACTIONS_TOKEN, atau AWK_GITHUB_TOKEN yang sama dengan fitur update, dengan izin
 // Actions: Read and write (+ Secrets: Read and write untuk tombol Sambungkan).
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
-
-// Versi ESM libsodium-wrappers 0.7.16 rusak (file libsodium.mjs tidak ikut), jadi dimuat sebagai CommonJS.
-const sodium = createRequire(import.meta.url)('libsodium-wrappers');
+import nacl from 'tweetnacl';
+import blake from 'blakejs';
 
 const REPO = process.env.AWK_GITHUB_REPO || 'ahmfirdaus45-coder/awanku-drive';
 const WF = 'transfer.yml';
@@ -82,13 +80,23 @@ async function lastFatal(runs) {
   }
 }
 
+/**
+ * Enkripsi "sealed box" (crypto_box_seal libsodium) yang diminta GitHub untuk secret:
+ * kunci sementara + nonce = BLAKE2b-24(kunci_sementara || kunci_publik).
+ */
+export function sealedBox(text, pubB64) {
+  const pk = Buffer.from(pubB64, 'base64');
+  const eph = nacl.box.keyPair();
+  const nonce = blake.blake2b(Buffer.concat([Buffer.from(eph.publicKey), pk]), null, 24);
+  const box = nacl.box(new TextEncoder().encode(text), nonce, pk, eph.secretKey);
+  return Buffer.concat([Buffer.from(eph.publicKey), Buffer.from(box)]).toString('base64');
+}
+
 async function setSecret(name, value) {
-  await sodium.ready;
   const key = await (await gh('/actions/secrets/public-key')).json();
-  const sealed = sodium.crypto_box_seal(sodium.from_string(value), sodium.from_base64(key.key, sodium.base64_variants.ORIGINAL));
   await gh(`/actions/secrets/${name}`, {
     method: 'PUT',
-    body: JSON.stringify({ encrypted_value: sodium.to_base64(sealed, sodium.base64_variants.ORIGINAL), key_id: key.key_id }),
+    body: JSON.stringify({ encrypted_value: sealedBox(value, key.key), key_id: key.key_id }),
   });
 }
 

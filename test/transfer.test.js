@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newJob, jobText, parseJob, jobView } from '../src/jobs.js';
-import { createRequire } from 'node:module';
+import nacl from 'tweetnacl';
+import blake from 'blakejs';
 import handler, { sameKey, runInfo, fatalFrom } from '../api/transfer.js';
-const require = createRequire(import.meta.url);
+
+// Buka sealed box seperti crypto_box_seal_open libsodium (dicek cocok dengan libsodium asli)
+function openSealed(b64, kp) {
+  const c = Buffer.from(b64, 'base64');
+  const epk = c.subarray(0, 32);
+  const nonce = blake.blake2b(Buffer.concat([epk, Buffer.from(kp.publicKey)]), null, 24);
+  return Buffer.from(nacl.box.open(c.subarray(32), nonce, epk, kp.secretKey)).toString();
+}
 
 test('catatan pemindahan baru bisa dibaca lagi dan ringkasannya benar', () => {
   const j = newJob({ links: ['https://drive.google.com/drive/folders/abcdefghijk'], name: 'Anime', parent: 'f1', where: 'Video' });
@@ -67,15 +75,13 @@ test('endpoint menolak tanpa kunci, memicu workflow, dan menyimpan secret terenk
     await handler({ method: 'GET', headers: { 'x-awk-key': 'salah' } }, r);
     assert.equal(r.code, 401);
 
-    const sodium = require('libsodium-wrappers');
-    await sodium.ready;
-    const kp = sodium.crypto_box_keypair();
+    const kp = nacl.box.keyPair();
     globalThis.fetch = async (url, init = {}) => {
       calls.push({ url, init });
       const json = (b, status = 200) => ({ ok: status < 300, status, json: async () => b, text: async () => '' });
       if (url.endsWith('/runs?per_page=15')) return json({ workflow_runs: [{ id: 9, status: 'completed', conclusion: 'success' }] });
       if (url.endsWith('/dispatches')) return json({}, 204);
-      if (url.endsWith('/secrets/public-key')) return json({ key: sodium.to_base64(kp.publicKey, sodium.base64_variants.ORIGINAL), key_id: 'k1' });
+      if (url.endsWith('/secrets/public-key')) return json({ key: Buffer.from(kp.publicKey).toString('base64'), key_id: 'k1' });
       if (url.includes('/secrets/AWK_TG_SESSION')) return json({}, 201);
       return json({}, 404);
     };
@@ -94,8 +100,7 @@ test('endpoint menolak tanpa kunci, memicu workflow, dan menyimpan secret terenk
     const put = JSON.parse(calls.find((c) => c.url.includes('/secrets/AWK_TG_SESSION')).init.body);
     assert.equal(put.key_id, 'k1');
     assert.ok(!JSON.stringify(put).includes(session));
-    const plain = sodium.crypto_box_seal_open(sodium.from_base64(put.encrypted_value, sodium.base64_variants.ORIGINAL), kp.publicKey, kp.privateKey);
-    assert.equal(sodium.to_string(plain), session);
+    assert.equal(openSealed(put.encrypted_value, kp), session);
 
     r = res();
     await handler({ method: 'POST', headers: H, body: { act: 'setup', session: 'bukan sesi' } }, r);
