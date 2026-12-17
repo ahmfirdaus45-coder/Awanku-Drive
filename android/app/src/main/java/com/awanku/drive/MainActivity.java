@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ShareInPlugin.class);
         registerPlugin(BackgroundPlugin.class);
         registerPlugin(OpenerPlugin.class);
+        registerPlugin(UpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         hideStatusBar();
@@ -30,7 +31,7 @@ public class MainActivity extends BridgeActivity {
                 WebView w = getBridge() != null ? getBridge().getWebView() : null;
                 if (w == null) { leave(); return; }
                 w.evaluateJavascript(
-                    "(function(){try{return !!(window.awkBack&&window.awkBack());}catch(e){return false;}})()",
+                    "(function(){try{return !!((window.awkUpdBack&&window.awkUpdBack())||(window.awkBack&&window.awkBack()));}catch(e){return false;}})()",
                     (r) -> { if (!"true".equals(r)) leave(); });
             }
         });

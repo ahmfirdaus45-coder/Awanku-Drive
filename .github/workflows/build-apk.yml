@@ -70,6 +70,8 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Awanku Drive v1.0.${{ github.run_number }}
-          body: APK otomatis dari commit ${{ github.sha }}. Unduh AwankuDrive.apk lalu pasang di HP.
+          # Catatan rilis = pesan commit (ditampilkan di dialog "Versi baru tersedia" di aplikasi)
+          body: |
+            ${{ github.event.head_commit.message || 'Pembaruan Awanku Drive' }}
           files: AwankuDrive.apk
           make_latest: true

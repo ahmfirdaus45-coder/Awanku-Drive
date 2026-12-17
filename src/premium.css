@@ -147,3 +147,28 @@ header .wrap{position:relative}
 @keyframes down{from{transform:translateY(-12px);opacity:0}}
 @keyframes pop{from{transform:scale(.96);opacity:0}}
 @keyframes fade{from{opacity:0}}
+
+/* ---------- Update dari dalam aplikasi ---------- */
+.upd-ov{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(5,8,20,0);backdrop-filter:blur(0);transition:background .22s var(--ease),backdrop-filter .22s var(--ease)}
+.upd-ov.in{background:rgba(5,8,20,.55);backdrop-filter:blur(6px)}
+.upd{width:min(100%,400px);background:var(--card);border:1px solid var(--line);border-radius:26px;box-shadow:var(--sh3);overflow:hidden;transform:translateY(16px) scale(.97);opacity:0;transition:transform .26s var(--ease),opacity .22s var(--ease);outline:none}
+.upd-ov.in .upd{transform:none;opacity:1}
+.upd-top{background:var(--hero);color:#fff;padding:26px 22px 22px;position:relative;overflow:hidden}
+.upd-top::after{content:"";position:absolute;right:-40px;top:-60px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.22),transparent 70%)}
+.upd-badge{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28);margin-bottom:14px}
+.upd-badge svg.i{width:26px;height:26px}
+.upd-top h3{font-size:22px;letter-spacing:-.01em}
+.upd-top p{margin:6px 0 0;font-size:13.5px;opacity:.85}
+.upd-body{padding:18px 22px 4px}
+.upd-body>p{margin:0 0 12px;color:var(--mut);font-size:14.5px}
+.upd-notes{background:var(--zone);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:12px;max-height:30vh;overflow:auto}
+.upd-notes b{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--acc)}
+.upd-notes p{margin:4px 0 0;white-space:pre-line;font-size:14.5px}
+.upd-hint{font-size:13px!important}
+.upd-bar{height:10px;border-radius:99px;background:var(--zone);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line);margin:6px 0 10px}
+.upd-bar u{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,var(--accb),var(--accb2));transition:width .2s linear}
+.upd-prog{font-variant-numeric:tabular-nums;color:var(--ink)!important;font-weight:500}
+.upd-row{display:flex;gap:10px;justify-content:flex-end;padding:8px 22px 20px}
+.upd-row .btn{height:46px}
+.upd-row .btn.p{flex:1;max-width:220px}
+.stor .ver{margin:12px 0 0;font-size:12.5px;color:var(--mut)}

@@ -3,6 +3,7 @@ import './premium.css';
 import * as tg from './tg.js';
 import { startDrive } from './app.js';
 import { esc } from './ui.js';
+import { startAutoUpdate } from './update.js';
 
 const app = document.getElementById('app');
 
@@ -19,6 +20,8 @@ tg.on('authLost', () => {
 });
 
 async function boot() {
+  // APK: cek versi baru saat dibuka (juga di layar masuk), tidak menunggu Telegram tersambung
+  startAutoUpdate();
   if (!tg.configured) {
     return bootMsg('API Telegram belum diatur. Isi VITE_TG_API_ID dan VITE_TG_API_HASH (secret TG_API_ID & TG_API_HASH) lalu build ulang.', true);
   }
