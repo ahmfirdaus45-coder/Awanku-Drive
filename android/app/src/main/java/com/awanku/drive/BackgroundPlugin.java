@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.Bridge;
+import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -13,15 +15,44 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import java.util.HashSet;
+import java.util.Set;
 
-/** Mengatur layanan latar depan TransferService dari JavaScript. */
+/**
+ * Mengatur layanan latar depan TransferService dari JavaScript.
+ *
+ * Bisa ada lebih dari satu halaman aplikasi yang memakai layanan ini sekaligus: halaman yang
+ * terlihat, dan halaman lama yang tetap bekerja di latar setelah aplikasi ditutup dari daftar
+ * aplikasi terbaru (lihat Keeper). Layanan baru dihentikan kalau semua halaman sudah selesai.
+ */
 @CapacitorPlugin(
     name = "Background",
     permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) }
 )
 public class BackgroundPlugin extends Plugin {
 
+    private static final Set<Bridge> owners = new HashSet<>();
+
     private boolean running = false;
+
+    /** true kalau halaman ini sedang punya upload/unduhan berjalan. */
+    static synchronized boolean isBusy(Bridge b) {
+        return b != null && owners.contains(b);
+    }
+
+    private static synchronized void own(Bridge b, boolean on) {
+        if (on) owners.add(b);
+        else owners.remove(b);
+    }
+
+    private static synchronized boolean anyOwner() {
+        return !owners.isEmpty();
+    }
+
+    /** Dipanggil saat layanan dihentikan sistem: tidak ada lagi yang dianggap berjalan. */
+    static synchronized void clearOwners() {
+        owners.clear();
+    }
 
     @PluginMethod
     public void start(PluginCall call) {
@@ -33,6 +64,7 @@ public class BackgroundPlugin extends Plugin {
         try {
             ContextCompat.startForegroundService(ctx, i);
             running = true;
+            own(getBridge(), true);
             call.resolve();
         } catch (Exception e) {
             call.reject("Tidak bisa menjalankan layanan latar: " + e.getMessage());
@@ -56,14 +88,31 @@ public class BackgroundPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
-        getContext().stopService(new Intent(getContext(), TransferService.class));
         running = false;
+        Bridge b = getBridge();
+        own(b, false);
+        if (!anyOwner()) getContext().stopService(new Intent(getContext(), TransferService.class));
         call.resolve();
+        // Halaman tanpa layar yang transfernya sudah selesai: lepaskan supaya tidak memakan memori
+        if (Keeper.isKept(b)) Keeper.release(b, 3000);
+    }
+
+    /** Jumlah halaman yang masih bekerja di latar setelah aplikasi ditutup. */
+    @PluginMethod
+    public void kept(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("count", Keeper.count());
+        call.resolve(r);
     }
 
     @PluginMethod
     public void requestNotifications(PluginCall call) {
         if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
+            call.resolve();
+            return;
+        }
+        if (Keeper.isKept(getBridge())) {
+            // Tidak ada layar untuk menampilkan permintaan izin
             call.resolve();
             return;
         }

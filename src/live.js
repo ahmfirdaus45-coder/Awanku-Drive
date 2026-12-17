@@ -1,0 +1,68 @@
+// Koordinasi antar-halaman aplikasi lewat localStorage.
+//
+// Di Android, kalau aplikasi ditutup (diusap dari daftar aplikasi terbaru) saat upload masih
+// jalan, halaman lama tetap bekerja tanpa layar. Saat aplikasi dibuka lagi, halaman baru
+// menampilkan progres halaman lama dari catatan ini dan bisa meminta pembatalan.
+// Di browser, hal yang sama berlaku antar-tab.
+//
+// Kunci per halaman (id acak per halaman):
+//   awk_jobs:<id>  catatan upload yang belum selesai (untuk dilanjutkan)
+//   awk_hb:<id>    detak terakhir (ms) selama ada transfer berjalan
+//   awk_live:<id>  { t, done, jobs: [...] } keadaan transfer terkini
+//   awk_cmd:<id>   [jobId, ...] permintaan batal dari halaman lain
+
+export const K = { jobs: 'awk_jobs:', hb: 'awk_hb:', live: 'awk_live:', cmd: 'awk_cmd:' };
+export const LEGACY = 'awk_jobs';
+/** Halaman dianggap mati kalau detaknya lebih tua dari ini (pewaktu di latar bisa melambat ke 1x/menit). */
+export const HB_LIMIT = 150 * 1000;
+
+/** Id halaman lain yang meninggalkan catatan. Kunci lama "awk_jobs" dilaporkan sebagai id ''. */
+export function otherIds(keys, me) {
+  const out = new Set();
+  for (const k of keys) {
+    if (k === LEGACY) { out.add(''); continue; }
+    for (const p of [K.jobs, K.hb, K.live, K.cmd]) {
+      if (k.startsWith(p)) { const id = k.slice(p.length); if (id && id !== me) out.add(id); }
+    }
+  }
+  return [...out];
+}
+
+export const keysOf = (id) => (id ? [K.jobs + id, K.hb + id, K.live + id, K.cmd + id] : [LEGACY]);
+
+/** Apakah halaman dengan detak `hb` masih hidup. */
+export function alive(hb, live, now = Date.now(), limit = HB_LIMIT) {
+  if (live?.done) return false;
+  return typeof hb === 'number' && now - hb < limit && now - hb > -limit;
+}
+
+/** Ringkas daftar transfer halaman ini untuk dibaca halaman lain. */
+export function snapshot(jobs) {
+  return jobs.filter((j) => !j.remote).map((j) => ({
+    jobId: j.jobId, type: j.type, name: j.name, size: j.size || 0, dest: j.dest,
+    st: j.st, p: j.p || 0, v: j.m?.v || 0, msg: j.msg || '',
+  }));
+}
+
+/**
+ * Masukkan/perbarui transfer milik halaman lain `id` ke daftar `jobs` (di tempat).
+ * `gone` = jobId yang sudah disingkirkan pengguna dari daftar. Mengembalikan jumlah transfer
+ * yang baru saja selesai berhasil (supaya daftar Drive dimuat ulang).
+ */
+export function mergeRemote(jobs, id, list, gone = new Set()) {
+  let fin = 0;
+  const seen = new Set();
+  for (const r of list || []) {
+    if (!r?.jobId || gone.has(r.jobId)) continue;
+    seen.add(r.jobId);
+    let j = jobs.find((x) => x.remote === id && x.jobId === r.jobId);
+    if (!j) {
+      j = { remote: id, jobId: r.jobId, f: null, m: {} };
+      jobs.push(j);
+    } else if (j.st !== 'ok' && r.st === 'ok') fin++;
+    Object.assign(j, { type: r.type, name: r.name, size: r.size, dest: r.dest, st: r.st, p: r.p, msg: r.msg });
+    j.m = { t: 0, b: (r.p || 0) * (r.size || 0), v: r.v || 0 };
+  }
+  for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].remote === id && !seen.has(jobs[i].jobId)) jobs.splice(i, 1);
+  return fin;
+}

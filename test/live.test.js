@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { otherIds, keysOf, alive, snapshot, mergeRemote, HB_LIMIT } from '../src/live.js';
+
+test('otherIds mengumpulkan halaman lain, termasuk catatan lama', () => {
+  const ids = otherIds(['awk_list', 'awk_jobs', 'awk_jobs:a', 'awk_hb:a', 'awk_live:b', 'awk_hb:me', 'awk_jobs:me', 'awk_cmd:'], 'me');
+  assert.deepEqual(ids.sort(), ['', 'a', 'b']);
+  assert.deepEqual(keysOf(''), ['awk_jobs']);
+  assert.deepEqual(keysOf('a'), ['awk_jobs:a', 'awk_hb:a', 'awk_live:a', 'awk_cmd:a']);
+});
+
+test('alive memakai detak dan tanda selesai', () => {
+  assert.equal(alive(1000, null, 2000), true);
+  assert.equal(alive(1000, null, 1000 + HB_LIMIT + 1), false);
+  assert.equal(alive(1000, { done: true }, 2000), false);
+  assert.equal(alive(null, null, 2000), false);
+});
+
+test('snapshot tidak ikut menyalin transfer milik halaman lain', () => {
+  const s = snapshot([
+    { jobId: 'x', type: 'up', name: 'a.mp4', size: 10, dest: 'root', st: 'go', p: 0.5, m: { v: 3 }, f: {} },
+    { jobId: 'y', remote: 'r', type: 'up', name: 'b', size: 1, st: 'go', p: 0 },
+  ]);
+  assert.deepEqual(s, [{ jobId: 'x', type: 'up', name: 'a.mp4', size: 10, dest: 'root', st: 'go', p: 0.5, v: 3, msg: '' }]);
+});
+
+test('mergeRemote menambah, memperbarui, menghitung yang selesai, dan membuang yang hilang', () => {
+  const jobs = [{ jobId: 'mine', st: 'go' }];
+  let fin = mergeRemote(jobs, 'r', [
+    { jobId: 'a', type: 'up', name: 'a', size: 100, st: 'go', p: 0.2, v: 5 },
+    { jobId: 'b', type: 'up', name: 'b', size: 100, st: 'wait', p: 0 },
+  ]);
+  assert.equal(fin, 0);
+  assert.equal(jobs.length, 3);
+  const a = jobs.find((j) => j.jobId === 'a');
+  assert.equal(a.remote, 'r');
+  assert.equal(a.m.v, 5);
+  assert.equal(a.m.b, 20);
+  fin = mergeRemote(jobs, 'r', [{ jobId: 'a', type: 'up', name: 'a', size: 100, st: 'ok', p: 1 }], new Set());
+  assert.equal(fin, 1);
+  assert.equal(a.st, 'ok');
+  assert.deepEqual(jobs.map((j) => j.jobId), ['mine', 'a']);
+  mergeRemote(jobs, 'r', [{ jobId: 'a', st: 'ok' }], new Set(['a']));
+  assert.deepEqual(jobs.map((j) => j.jobId), ['mine']);
+});

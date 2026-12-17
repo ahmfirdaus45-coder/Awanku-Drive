@@ -37,6 +37,20 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    /**
+     * Aplikasi ditutup (misal diusap dari daftar aplikasi terbaru) saat masih ada upload/unduhan:
+     * halaman tidak dihancurkan, tapi disimpan Keeper dan terus bekerja tanpa layar sampai
+     * transfernya selesai. Layanan latar depan menjaga prosesnya tetap hidup.
+     */
+    @Override
+    public void onDestroy() {
+        if (bridge != null && isFinishing() && !isChangingConfigurations() && BackgroundPlugin.isBusy(bridge)) {
+            Keeper.keep(bridge);
+            bridge = null; // BridgeActivity.onDestroy tidak menghancurkan halaman kalau bridge null
+        }
+        super.onDestroy();
+    }
+
     /** Ke latar, bukan ditutup paksa: upload/unduhan yang masih jalan tidak ikut mati. */
     private void leave() {
         if (!moveTaskToBack(true)) finish();
