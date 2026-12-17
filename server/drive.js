@@ -10,9 +10,18 @@ const { Api } = tg;
 const bigInt = bigIntMod;
 const { generateRandomLong } = Helpers;
 import { JOB_TAG, parseJob, jobText } from '../src/jobs.js';
+import { hasKnownExt, stripKnownExt } from '../src/mime.js';
 export { JOB_TAG, parseJob, jobText };
 const CH_TITLE = 'Awanku Drive';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** "Episode 1" dan "Episode 1.mkv" dianggap file yang sama (nama sudah huruf kecil). */
+export function sameName(a, b) {
+  if (a == null || b == null) return false;
+  if (a === b) return true;
+  return (!hasKnownExt(a) && stripKnownExt(b) === a) || (!hasKnownExt(b) && stripKnownExt(a) === b);
+}
+export const THUMB_TAG = '#awkthumb';
+const realThumb = (doc) => (doc?.thumbs || []).some((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
 
 const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|AUTH_KEY_DUPLICATED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE|RANDOM_ID_DUPLICATE|MESSAGE_ID_INVALID|MESSAGE_NOT_MODIFIED)/;
 
@@ -131,7 +140,7 @@ export class Drive {
         const i = meta.i || 0;
         if (!f.parts.some((p) => p.i === i)) f.parts.push({ i, msgId: m.id, size: Number(m.media.document.size) });
         else f.parts.find((p) => p.i === i).dup = (f.parts.find((p) => p.i === i).dup || []).concat(m.id);
-        if (i === 0) Object.assign(f, { n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c: meta.c || 1 });
+        if (i === 0) Object.assign(f, { n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c: meta.c || 1, m: meta.m || '', meta, doc: m.media.document, thumb: realThumb(m.media.document) || !!meta.tm });
       }
     }
     for (const f of this.files.values()) {
@@ -139,6 +148,66 @@ export class Drive {
       f.broken = f.n == null || f.parts.length !== (f.c || 1) || f.parts.some((p, i) => p.i !== i);
     }
     this.log(`Isi Drive: ${this.folders.size} folder, ${this.files.size} file`);
+  }
+
+  /** Ubah metadata bagian pertama file (nama, tipe, gambar kecil) tanpa mengunggah ulang. */
+  async setMeta(f, patch) {
+    const meta = { ...f.meta, ...patch, e: Date.now() };
+    if (patch.n != null) meta.n = clipName(patch.n);
+    try {
+      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: f.parts[0].msgId, message: caption(meta) })), this.rt(`ubah ${f.n}`));
+    } catch (e) {
+      if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
+    }
+    f.meta = meta;
+    f.n = meta.n;
+    f.m = meta.m || '';
+    return f;
+  }
+
+  /** Simpan `bytes` byte awal file ke `path` (cukup untuk tanda ekstensi atau satu gambar video). */
+  async headTo(f, path, bytes) {
+    const doc = f.doc;
+    const req = 512 * 1024;
+    const fh = await fs.open(path, 'w');
+    let got = 0;
+    try {
+      const it = this.client.iterDownload({
+        file: new Api.InputDocumentFileLocation({ id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: '' }),
+        offset: bigInt(0),
+        requestSize: req,
+        limit: Math.max(1, Math.ceil(Math.min(bytes, Number(doc.size)) / req)),
+        fileSize: bigInt(doc.size),
+        dcId: doc.dcId,
+      });
+      for await (const chunk of it) {
+        await fh.write(chunk);
+        got += chunk.length;
+        if (got >= bytes) break;
+      }
+    } finally {
+      await fh.close();
+    }
+    return got;
+  }
+
+  /** Pasang gambar kecil untuk file yang sudah ada: dikirim sebagai foto kecil terpisah, ditautkan lewat meta.tm. */
+  async attachThumb(f, jpgPath) {
+    const buf = await fs.readFile(jpgPath);
+    const fh = await fs.open(jpgPath, 'r');
+    let input;
+    try { input = await this.uploadBytes(fh, 0, buf.length, 'thumb.jpg', { workers: 1 }); } finally { await fh.close(); }
+    const r = await retry(() => this.client.invoke(new Api.messages.SendMedia({
+      peer: this.peer,
+      media: new Api.InputMediaUploadedPhoto({ file: input.file }),
+      message: `🖼 ${String(f.n).slice(0, 80)}\n\n${THUMB_TAG} ${JSON.stringify({ f: f.id })}`,
+      randomId: generateRandomLong(),
+    })), this.rt(`gambar kecil ${f.n}`));
+    const msgId = findMsgId(r);
+    if (!msgId) throw new Error('Pesan gambar kecil tidak ditemukan');
+    await this.setMeta(f, { tm: msgId });
+    f.thumb = true;
+    return msgId;
   }
 
   /** Folder anak bernama `name` di `parent` (yang tidak di sampah), atau null. */
@@ -152,7 +221,7 @@ export class Drive {
   existing(parent, name, size) {
     const want = clipName(name).toLowerCase();
     for (const f of this.files.values()) {
-      if (f.t || f.broken || f.p !== parent || f.n?.toLowerCase() !== want) continue;
+      if (f.t || f.broken || f.p !== parent || !sameName(f.n?.toLowerCase(), want)) continue;
       if (size == null || size <= 0 || f.parts.reduce((a, p) => a + p.size, 0) === size || f.s === size) return f;
     }
     return null;

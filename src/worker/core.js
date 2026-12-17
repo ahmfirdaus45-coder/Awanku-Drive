@@ -161,7 +161,7 @@ function summary(it) {
     o.broken = !!it.broken;
     o.pieces = it.parts.length;
     o.count = it.meta?.c || 1;
-    o.hasThumb = (it.parts[0]?.doc?.thumbs || []).some((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
+    o.hasThumb = !!it.meta?.tm || (it.parts[0]?.doc?.thumbs || []).some((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
   }
   return o;
 }
@@ -278,7 +278,7 @@ export async function copyFile(id, name, parent) {
     for (const part of src.parts) {
       const i = part.i;
       const meta = i === 0
-        ? { id: item.id, k: 'f', i, c: count, n, p: parent || 'root', m: src.m, s: src.s, st: false, t: false, cr: now, e: now }
+        ? { id: item.id, k: 'f', i, c: count, n, p: parent || 'root', m: src.m, s: src.s, st: false, t: false, cr: now, e: now, ...(src.meta?.tm ? { tm: src.meta.tm } : {}) }
         : { id: item.id, k: 'f', i, c: count, n };
       const randomId = generateRandomLong();
       let msg;
@@ -387,7 +387,13 @@ export async function deleteItems(ids) {
     const it = store.get(id);
     if (!it) continue;
     if (it.k === 'folder') msgIds.push(it.msgId);
-    else { it.parts.forEach((p) => msgIds.push(p.msgId)); (it.extra || []).forEach((x) => msgIds.push(x)); }
+    else {
+      it.parts.forEach((p) => msgIds.push(p.msgId));
+      (it.extra || []).forEach((x) => msgIds.push(x));
+      // Foto gambar kecil ikut dihapus kalau tidak dipakai salinan file ini
+      const tm = it.meta?.tm;
+      if (tm && ![...store.values()].some((o) => o !== it && !ids.includes(o.id) && o.meta?.tm === tm)) msgIds.push(tm);
+    }
   }
   for (let i = 0; i < msgIds.length; i += 100) {
     const chunk = msgIds.slice(i, i + 100);
@@ -751,6 +757,13 @@ export async function readRange(id, start, end, prefetch = 2) {
 
 export async function thumb(id) {
   const item = get(id);
+  // Gambar kecil yang dibuat belakangan oleh server untuk file lama: foto kecil terpisah, ditautkan lewat meta.tm
+  if (item.meta?.tm && !item.parts[0]?.doc?.thumbs?.length) {
+    const [m] = await client.getMessages(peer, { ids: [item.meta.tm] });
+    if (!m?.media?.photo) return null;
+    const buf = await client.downloadMedia(m, {});
+    return buf ? new Uint8Array(buf) : null;
+  }
   const sizes = (item.parts[0]?.doc?.thumbs || []).filter((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
   if (!sizes.length) return null;
   const buf = await client.downloadMedia(item.parts[0].msg, { thumb: sizes[sizes.length - 1] });

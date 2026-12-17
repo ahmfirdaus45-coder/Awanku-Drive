@@ -14,7 +14,7 @@ import { Drive } from './drive.js';
 import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
 import { shortLink } from './links.js';
 import { clipName } from './meta.js';
-import { guessMime } from '../src/mime.js';
+import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -23,6 +23,7 @@ const MIN = 60 * 1000;
 const SOFT = Number(env.AWK_SOFT_MIN || 320) * MIN; // jangan mulai file baru lewat dari ini
 const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang sedang jalan (job dibatasi 355 menit)
 const WORK = env.AWK_WORK || '/tmp/awk';
+const CLEANING = env.AWK_CLEANING || '/tmp/awk-cleaning'; // ada selama alat bawaan runner dihapus di latar belakang
 const MAX_CHAIN = 60;
 const SAVE_MS = Number(env.AWK_SAVE_MS || 10000);
 const QUOTA_WAIT = 345 * MIN; // jeda sebelum file yang kena batas unduhan dicoba lagi (jadwal berkala tiap 6 jam)
@@ -73,7 +74,16 @@ async function freeBytes(dir) {
   try { const s = await fs.statfs(dir); return s.bavail * s.bsize; } catch { return Infinity; }
 }
 
-async function makeThumb(abs, mime, dir) {
+async function readHead(abs) {
+  const fh = await fs.open(abs, 'r');
+  try {
+    const buf = Buffer.alloc(SNIFF_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, SNIFF_BYTES, 0);
+    return new Uint8Array(buf.subarray(0, bytesRead));
+  } finally { await fh.close(); }
+}
+
+async function makeThumb(abs, mime, dir, ats = null) {
   const video = mime.startsWith('video/');
   if (!video && !/^image\/(jpeg|png|webp|gif)$/.test(mime)) return null;
   const signal = AbortSignal.timeout(90 * 1000);
@@ -84,13 +94,17 @@ async function makeThumb(abs, mime, dir) {
     const dur = Math.round(Number(j.format?.duration) || 0);
     if (!w || !h) return null;
     const out = path.join(dir, 'awk-thumb.jpg');
-    const at = video ? String(Math.min(dur * 0.2, 20) || 1) : '0';
     const vf = w >= h ? 'scale=320:-2' : 'scale=-2:320';
-    const r = await sh('ffmpeg', ['-y', '-v', 'error', ...(video ? ['-ss', at] : []), '-i', abs, '-frames:v', '1', '-vf', vf, '-q:v', '6', out], { signal, quiet: true });
-    if (r.code !== 0) return null;
-    const st = await fs.stat(out);
-    if (st.size > 200 * 1024) return null;
-    return { path: out, w, h, dur, video };
+    // ats: titik waktu yang dicoba berurutan (dipakai saat hanya potongan awal file yang ada)
+    for (const t of video ? ats || [Math.min(dur * 0.2, 20) || 1] : [0]) {
+      await fs.rm(out, { force: true });
+      const r = await sh('ffmpeg', ['-y', '-v', 'error', ...(video && t ? ['-ss', String(t)] : []), '-i', abs, '-frames:v', '1', '-vf', vf, '-q:v', '6', out], { signal, quiet: true });
+      const st = await fs.stat(out).catch(() => null);
+      if (r.code !== 0 || !st || st.size < 600) continue; // gambar sangat kecil biasanya layar hitam polos
+      if (st.size > 200 * 1024) return null;
+      return { path: out, w, h, dur, video };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -155,7 +169,7 @@ async function processJob(drive, d) {
   d.rn = (d.rn || 0) + 1;
   d.t0 ||= Date.now();
   d.err = '';
-  d.cur = null;
+  d.cur = { n: 'Server mulai, membaca isi link…', ph: 'baca' };
   await job.save(true);
   if (job.cancelled) return 'batal';
 
@@ -183,6 +197,9 @@ async function processJob(drive, d) {
     const quota = [];
     let total = 0, totalB = 0, done = 0, doneB = 0, skipped = 0;
     d.pass = pass;
+    // Rincian yang tampil di aplikasi selama berjalan: ditahan batas unduhan (nq) dan gagal (nx) di putaran ini
+    d.nq = 0; d.nx = 0;
+    const tally = () => { d.nq = quota.length; d.nx = failures.length; };
     for (let li = 0; li < links.length; li++) {
       const link = links[li];
       if (job.cancelled) return 'batal';
@@ -192,6 +209,7 @@ async function processJob(drive, d) {
         src = await resolveLink(link, { gkey, tmp: path.join(WORK, 'meta'), signal: hard.signal, log });
       } catch (e) {
         failures.push({ n: shortLink(link), e: e.message });
+        tally();
         continue;
       }
       if (src.note && !d.notes?.includes(src.note)) d.notes = [...(d.notes || []), src.note];
@@ -239,7 +257,15 @@ async function processJob(drive, d) {
         let files;
         const dir = dlDir(k);
         try {
-          const free = await freeBytes(WORK);
+          let free = await freeBytes(WORK);
+          // Ruang disk masih dibersihkan di latar belakang saat run baru mulai: tunggu sebentar untuk file besar
+          const was = d.cur;
+          for (let w = 0; e.size && e.size > free - 512 * 1024 * 1024 && fsSync.existsSync(CLEANING) && w < 96; w++) {
+            if (w === 0) { d.cur = { k, n: `Menyiapkan ruang disk untuk ${e.name || 'file besar'}…`, ph: 'baca' }; await job.save(); }
+            await sleep(5000);
+            free = await freeBytes(WORK);
+          }
+          d.cur = was;
           if (e.size && e.size > free - 512 * 1024 * 1024) throw new Error(`File ${fmtB(e.size)} lebih besar dari ruang disk server (${fmtB(free)})`);
           const p = ahead?.idx === ei ? ahead.p : start(e, k);
           ahead = null;
@@ -256,6 +282,9 @@ async function processJob(drive, d) {
           if (hard.signal.aborted) return 'waktu';
           if (err instanceof QuotaError || err.quota) quota.push(e);
           else failures.push({ n: e.name || shortLink(link), e: err.message });
+          tally();
+          d.fd = done; d.sk = skipped;
+          job.save();
           log('Gagal:', e.name || link, '-', err.message);
           continue;
         }
@@ -266,6 +295,11 @@ async function processJob(drive, d) {
           const fid = await folderFor(base, rel.map(clipName));
           let name = files.length === 1 && e.name ? e.name : f.name;
           if (single && files.length === 1 && src.entries.length === 1 && d.name) name = d.name;
+          if (!hasKnownExt(name)) {
+            // Nama tanpa ekstensi (umum dari Google Drive): beri ekstensi dari isi file, misalnya .mkv atau .jpg
+            const fixed = nameWithExt(name, await readHead(f.abs));
+            if (fixed !== name) { log(`Ekstensi ditambahkan: ${name} -> ${fixed}`); name = fixed; }
+          }
           const size = (await fs.stat(f.abs)).size;
           if (drive.existing(fid, name, size)) { done++; doneB += size; continue; }
           const mime = guessMime(name);
@@ -292,6 +326,7 @@ async function processJob(drive, d) {
             await drive.removeItem(itemId).catch(() => {});
             d.it = null;
             failures.push({ n: name, e: err.errorMessage || err.message });
+            tally();
             log('Gagal unggah:', name, '-', err.errorMessage || err.message);
           }
           d.fd = done; d.bd = doneB;
@@ -320,6 +355,7 @@ async function processJob(drive, d) {
     d.ra = Date.now() + QUOTA_WAIT;
     d.st = 'jalan';
     const jam = new Date(d.ra).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+    d.nq = held; d.nx = failures.length - held;
     d.cur = { n: `${held} file menunggu batas unduhan Google pulih, dicoba lagi otomatis sekitar pukul ${jam} WIB`, ph: 'tunggu' };
     d.er = failures.filter((f) => !f.q).slice(0, 15).map((f) => ({ n: String(f.n).slice(0, 80), e: String(f.e).slice(0, 120) }));
     await job.save(true);
@@ -405,6 +441,11 @@ async function main() {
     }
     if (elapsed() > SOFT) { chained = await chain('batas waktu'); break; }
   }
+  // Sisa waktu run dipakai merapikan file lama: ekstensi dari isi file dan gambar kecil video/gambar
+  if (!chained && !hard.signal.aborted) {
+    const budget = Math.min(TIDY_MAX, SOFT - elapsed());
+    if (budget > 2 * 60 * 1000) await tidy(drive, budget).catch((e) => log('Merapikan file berhenti:', e.errorMessage || e.message));
+  }
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
     const left = await drive.jobs(0).then((l) => l.filter((j) => j.st === 'antre' || j.st === 'jalan'), () => []);
@@ -412,6 +453,75 @@ async function main() {
   }
   await Promise.all(extra.map((c) => c.disconnect().catch(() => {})));
   await client.disconnect().catch(() => {});
+}
+
+const TIDY_MAX = Number(env.AWK_TIDY_MIN || 45) * 60 * 1000;
+const HEAD_VIDEO = 24 * 1024 * 1024;
+const HEAD_IMAGE = 25 * 1024 * 1024;
+
+/**
+ * Rapikan file yang sudah ada di Drive, tanpa mengunggah ulang:
+ * 1) nama tanpa ekstensi diberi ekstensi dari isi file ("Episode 1" jadi "Episode 1.mkv"), tipe ikut dibetulkan;
+ * 2) video dan gambar tanpa gambar kecil dibuatkan dari potongan awal file.
+ * Tanda tc/tt di meta mencegah file yang sudah dicoba diperiksa ulang di setiap run.
+ */
+async function tidy(drive, budget) {
+  const t0 = Date.now();
+  const dir = path.join(WORK, 'rapikan');
+  await fs.mkdir(dir, { recursive: true });
+  const live = [...drive.files.values()].filter((f) => !f.broken && f.doc && f.meta);
+  let renamed = 0, thumbs = 0, failed = 0;
+  const left = () => budget - (Date.now() - t0);
+
+  for (const f of live) {
+    if (left() <= 0 || hard.signal.aborted) break;
+    if (hasKnownExt(f.n) || f.meta.tc) continue;
+    try {
+      const head = path.join(dir, 'kepala');
+      await drive.headTo(f, head, SNIFF_BYTES);
+      const fixed = nameWithExt(f.n, await readHead(head));
+      if (fixed !== f.n) {
+        log(`Ekstensi ditambahkan: ${f.n} -> ${fixed}`);
+        await drive.setMeta(f, { n: fixed, m: guessMime(fixed) });
+        renamed++;
+      } else {
+        await drive.setMeta(f, { tc: 1 });
+      }
+    } catch (e) {
+      failed++;
+      log('Gagal memeriksa jenis', f.n, '-', e.errorMessage || e.message);
+    }
+  }
+
+  for (const f of live) {
+    if (left() <= 60 * 1000 || hard.signal.aborted) break;
+    if (f.thumb || f.meta.tt) continue;
+    const mime = f.m && f.m !== 'application/octet-stream' ? f.m : guessMime(f.n);
+    const video = mime.startsWith('video/');
+    if (!video && !/^image\/(jpeg|png|webp|gif)$/.test(mime)) continue;
+    if (!video && f.s > HEAD_IMAGE) continue;
+    const head = path.join(dir, `kepala.${(f.n.split('.').pop() || 'bin').toLowerCase()}`);
+    try {
+      await drive.headTo(f, head, video ? HEAD_VIDEO : f.s);
+      const th = await makeThumb(head, mime, dir, [15, 4, 0]);
+      if (th) {
+        await drive.attachThumb(f, th.path);
+        thumbs++;
+        log(`Gambar kecil dibuat: ${f.n}`);
+      } else {
+        await drive.setMeta(f, { tt: 1 });
+        log(`Gambar kecil tidak bisa dibuat dari awal file: ${f.n}`);
+      }
+    } catch (e) {
+      failed++;
+      log('Gagal membuat gambar kecil', f.n, '-', e.errorMessage || e.message);
+    } finally {
+      await fs.rm(head, { force: true });
+    }
+  }
+  await fs.rm(dir, { recursive: true, force: true });
+  console.log(`AWK_TIDY ${JSON.stringify({ ekstensi: renamed, gambar: thumbs, gagal: failed })}`);
+  log(`Merapikan selesai: ${renamed} file diberi ekstensi, ${thumbs} gambar kecil dibuat${failed ? `, ${failed} gagal` : ''}`);
 }
 
 /** Tulis keluaran langkah GitHub Actions (dibaca jadwal berkala untuk memutuskan perlu lanjut atau tidak). */

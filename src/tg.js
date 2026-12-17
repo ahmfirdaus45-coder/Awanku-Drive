@@ -1,6 +1,6 @@
 // Proksi di thread UI: semua kerja Telegram dikirim ke Web Worker.
 import { readSharedB64, nativeThumb } from './share.js';
-import { guessMime } from './mime.js';
+import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from './mime.js';
 import { getThumb, putThumb, clearThumbs } from './thumbcache.js';
 import * as session from './session.js';
 export { guessMime };
@@ -177,8 +177,25 @@ export function cancelUpload(jobId) {
  * Upload file. opts: { jobId, resume, onProg(p), onState(st) }.
  * file: File biasa, atau SharedFile dari menu Bagikan.
  */
+/** Baca byte awal file (File biasa atau dari menu Bagikan) untuk mengenali jenisnya. */
+async function headBytes(file) {
+  if (file.shared) {
+    const { readSharedB64 } = await import('./share.js');
+    const s = atob(await readSharedB64({ id: file.id, offset: 0, length: Math.min(file.size, SNIFF_BYTES) }));
+    return Uint8Array.from(s, (c) => c.charCodeAt(0));
+  }
+  return new Uint8Array(await file.slice(0, SNIFF_BYTES).arrayBuffer());
+}
+
 export async function uploadFile(file, parent, { jobId, resume, onProg, onState, name }) {
-  const mime = file.type || guessMime(file.name);
+  // Nama tanpa ekstensi ("Episode 1"): beri ekstensi dari isi file, misalnya "Episode 1.mkv", tanpa mengubah isinya
+  let nm = name || file.name;
+  if (!resume?.piecesDone && !hasKnownExt(nm)) {
+    try { nm = nameWithExt(nm, await headBytes(file)); } catch {}
+  }
+  name = nm;
+  const t = file.type && file.type !== 'application/octet-stream' ? file.type : '';
+  const mime = t || guessMime(nm);
   const thumb = resume?.piecesDone ? null : await makeThumb(file, mime).catch(() => null);
   const onP = (d) => { if (d.jobId === jobId) onProg?.(d.p); };
   const onS = (d) => { if (d.jobId === jobId) onState?.(d.st); };
@@ -186,7 +203,7 @@ export async function uploadFile(file, parent, { jobId, resume, onProg, onState,
   on('upState', onS);
   try {
     const payload = file.shared ? { shared: true, id: file.id, name: file.name, size: file.size } : file;
-    return await call('uploadFile', { jobId, file: payload, parent, mime, thumb, resume, name: name || file.name });
+    return await call('uploadFile', { jobId, file: payload, parent, mime, thumb, resume, name });
   } finally {
     listeners.get('upProg')?.delete(onP);
     listeners.get('upState')?.delete(onS);
