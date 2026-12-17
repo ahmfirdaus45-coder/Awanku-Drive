@@ -121,6 +121,9 @@ export async function editMeta(item, patch) {
 }
 export const createFolder = (name, parent) => call('createFolder', name, parent);
 export const copyFile = (id, name, parent) => call('copyFile', id, name, parent);
+export const shareChannels = () => call('shareChannels');
+export const shareTo = (id, key) => call('shareTo', id, key);
+export const unshare = (key, ids) => call('unshare', key, ids);
 export const deleteItems = (list) => call('deleteItems', list.map((it) => it.id));
 export const readAt = (id, offset, length, b64 = false, prefetch = 3) => call('readAt', id, offset, length, b64, prefetch);
 

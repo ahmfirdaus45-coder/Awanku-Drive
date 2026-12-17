@@ -19,6 +19,8 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(url.searchParams.get('dl') === '1' ? serveDownload(e, url) : serve(e, url));
     return;
   }
+  // Link bagikan dan API dilayani server langsung (jangan disimpan sebagai tampilan aplikasi).
+  if (url.pathname.startsWith('/s/') || url.pathname.startsWith('/api/')) return;
   if (e.request.mode === 'navigate') e.respondWith(page(e.request));
   else if (url.pathname.startsWith('/assets/')) e.respondWith(asset(e.request));
 });

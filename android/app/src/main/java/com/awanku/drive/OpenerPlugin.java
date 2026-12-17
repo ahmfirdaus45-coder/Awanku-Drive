@@ -47,4 +47,41 @@ public class OpenerPlugin extends Plugin {
             call.reject("Gagal membuka file: " + e.getMessage());
         }
     }
+
+    /** Lembar Bagikan Android untuk teks (misalnya link bagikan file). */
+    @PluginMethod
+    public void shareText(PluginCall call) {
+        String text = call.getString("text");
+        if (text == null || text.isEmpty()) {
+            call.reject("Teks kosong");
+            return;
+        }
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            String title = call.getString("title");
+            if (title != null && !title.isEmpty()) send.putExtra(Intent.EXTRA_SUBJECT, title);
+            getActivity().startActivity(Intent.createChooser(send, "Bagikan link"));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Gagal membuka menu bagikan: " + e.getMessage());
+        }
+    }
+
+    /** Buka alamat web di browser atau aplikasinya (misalnya t.me di Telegram). */
+    @PluginMethod
+    public void openUrl(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("Alamat tidak valid");
+            return;
+        }
+        try {
+            getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Tidak ada aplikasi untuk membuka link ini");
+        }
+    }
 }

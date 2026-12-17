@@ -1,0 +1,129 @@
+// Halaman dan unduhan "Bagikan link" (pilihan bot).
+//
+//   GET /s/<payload>.<sig>         -> halaman file (nama, ukuran, tombol unduh)
+//   GET /s/<payload>.<sig>/unduh   -> isi file (dialirkan dari Telegram, mendukung Range)
+//   GET /s/<payload>.<sig>/lihat   -> sama, tapi ditampilkan di browser (pratinjau gambar/video)
+//   GET /api/share?cek=1  (X-Awk-Key) -> { bot: 'nama_bot' | null }   dipakai layar pengaturan aplikasi
+//
+// File disimpan di channel privat tempat bot jadi admin. Link ditandatangani aplikasi dengan
+// AWK_TRANSFER_KEY, jadi orang lain tidak bisa membuat link ke pesan lain. Token bot (AWK_SHARE_BOT_TOKEN)
+// hanya ada di Vercel dan tidak pernah dikirim ke browser: unduhan dialirkan lewat fungsi ini.
+// Berhenti membagikan = pesan di channel itu dihapus, link langsung mati.
+import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
+import { decodePayload, splitToken, sigText, sigEncode, BOT_MAX, dispo } from '../server/sharelink.js';
+import { sameKey } from './transfer.js';
+
+const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
+const KEY = () => process.env.AWK_TRANSFER_KEY || '';
+
+export function signPayload(payload, key) {
+  return sigEncode(crypto.createHmac('sha256', String(key)).update(sigText(payload)).digest());
+}
+export function checkToken(tok, key) {
+  const t = splitToken(tok);
+  if (!t || !key) return null;
+  const want = signPayload(t.payload, key);
+  const a = Buffer.from(t.sig);
+  const b = Buffer.from(want);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return decodePayload(t.payload);
+}
+
+async function tg(method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${BOT()}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  return r.json().catch(() => ({ ok: false, description: `HTTP ${r.status}` }));
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export function fmtSize(b) {
+  if (!b) return '';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b >= 10 || i === 0 ? Math.round(b) : b.toFixed(1).replace('.', ',')} ${u[i]}`;
+}
+
+function page(title, body) {
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${esc(title)} · Awanku Drive</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--card:#141b2e;--line:#232c45;--ink:#eef2ff;--mut:#97a3c2;--acc:#7c9cff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 50% -10%,#1d2a55 0,var(--bg) 60%);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px}
+.c{width:min(100%,480px);background:var(--card);border:1px solid var(--line);border-radius:24px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.brand{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:13px;letter-spacing:.02em;margin-bottom:22px}
+.brand i{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,#7c9cff,#9b7bff);display:inline-block}
+h1{font-size:19px;line-height:1.35;margin:0 0 6px;word-break:break-word}.m{color:var(--mut);margin:0 0 22px}
+.pv{margin:0 0 20px;border-radius:16px;overflow:hidden;background:#0a0f1d;border:1px solid var(--line)}.pv img,.pv video{display:block;width:100%;max-height:60vh;object-fit:contain}
+a.b{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;background:linear-gradient(135deg,#7c9cff,#8f7bff);color:#0b1020;font-weight:700;text-decoration:none}
+.f{margin-top:18px;color:var(--mut);font-size:12px;text-align:center}
+</style></head><body><main class="c"><div class="brand"><i></i>Awanku Drive</div>${body}</main></body></html>`;
+}
+const sendPage = (res, code, title, body) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  return res.status(code).send(page(title, body));
+};
+const gone = (res, text) => sendPage(res, 404, 'Link tidak berlaku', `<h1>Link tidak berlaku</h1><p class="m">${esc(text || 'File ini sudah tidak dibagikan lagi, atau linknya salah.')}</p>`);
+
+async function stream(req, res, info, tok, inline) {
+  // Bot hanya bisa mengambil file dari pesan yang dia "lihat": teruskan pesan ke channel yang sama,
+  // ambil file_id-nya, lalu hapus lagi terusannya.
+  const f = await tg('forwardMessage', { chat_id: info.c, from_chat_id: info.c, message_id: info.m, disable_notification: true });
+  if (!f.ok) return gone(res);
+  const msg = f.result || {};
+  await tg('deleteMessage', { chat_id: info.c, message_id: msg.message_id }).catch(() => {});
+  const doc = msg.document || msg.video || msg.audio || msg.animation || msg.voice || (msg.photo || []).slice(-1)[0];
+  if (!doc?.file_id) return gone(res);
+  if ((doc.file_size || 0) > BOT_MAX) return gone(res, 'File ini lebih dari 20 MB, terlalu besar untuk link bot.');
+  const g = await tg('getFile', { file_id: doc.file_id });
+  if (!g.ok || !g.result?.file_path) return gone(res, /too big/i.test(g.description || '') ? 'File ini lebih dari 20 MB, terlalu besar untuk link bot.' : 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  const range = req.headers.range;
+  const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${g.result.file_path}`, { headers: range ? { Range: range } : {} });
+  if (!up.ok && up.status !== 206) return gone(res, 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  res.statusCode = up.status;
+  res.setHeader('Content-Type', info.t || doc.mime_type || 'application/octet-stream');
+  res.setHeader('Content-Disposition', dispo(info.n, inline));
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  for (const h of ['content-length', 'content-range']) { const v = up.headers.get(h); if (v) res.setHeader(h, v); }
+  if (req.method === 'HEAD' || !up.body) return res.end();
+  Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
+}
+
+export default async function handler(req, res) {
+  const q = req.query || {};
+  if (q.cek) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'X-Awk-Key');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (!KEY()) return res.status(503).json({ error: 'kunci_belum_diatur' });
+    if (!sameKey(req.headers['x-awk-key'], KEY())) return res.status(401).json({ error: 'kunci_salah' });
+    if (!BOT()) return res.status(200).json({ bot: null });
+    const me = await tg('getMe');
+    return res.status(200).json({ bot: me.ok ? me.result.username : null, botError: me.ok ? undefined : 'token_bot_salah' });
+  }
+  const tok = String(q.t || '');
+  const info = checkToken(tok, KEY());
+  if (!info) return gone(res);
+  if (!BOT()) return gone(res, 'Link bot belum aktif di server.');
+  try {
+    if (q.dl) return await stream(req, res, info, tok, q.dl === 'lihat');
+  } catch (e) {
+    if (!res.headersSent) return gone(res, 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+    return res.destroy();
+  }
+  const base = `/s/${encodeURIComponent(tok)}`;
+  const t = info.t || '';
+  const pv = /^image\//.test(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
+    : /^video\/(mp4|webm)/.test(t) ? `<div class="pv"><video src="${base}/lihat" controls playsinline preload="metadata"></video></div>`
+      : /^audio\//.test(t) ? `<audio src="${base}/lihat" controls style="width:100%;margin:0 0 20px"></audio>` : '';
+  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${esc(fmtSize(info.s))}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a><p class="f">Dibagikan dari Awanku Drive</p>`);
+}
