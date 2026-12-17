@@ -28,3 +28,25 @@ export function rateText(m, total, fmt) {
   const left = Math.max(0, total - m.b);
   return `${fmt(m.v)}/dtk · sisa ${dur(left / m.v)}`;
 }
+
+/**
+ * Ringkasan semua transfer yang berjalan: persen gabungan, byte, dan kecepatan total.
+ * run = daftar job aktif ({ st, p, size, m }).
+ */
+export function overall(run) {
+  let tot = 0, done = 0, v = 0;
+  for (const j of run) {
+    const s = j.size || 0;
+    tot += s;
+    done += Math.min(1, Math.max(0, j.p || 0)) * s;
+    if (j.st === 'go' && j.m?.v > 0) v += j.m.v;
+  }
+  return { pct: tot ? Math.min(100, Math.floor((done / tot) * 100)) : 0, done, tot, v };
+}
+
+/** Teks gabungan, mis. "45% · 1,2 MB/dtk · sisa 3 mnt". */
+export function overallText(o, fmt) {
+  let s = `${o.pct}%`;
+  if (o.v >= 1) s += ` · ${fmt(o.v)}/dtk · sisa ${dur(Math.max(0, o.tot - o.done) / o.v)}`;
+  return s;
+}

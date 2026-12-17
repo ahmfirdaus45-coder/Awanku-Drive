@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tick, dur, rateText } from '../src/rate.js';
+import { tick, dur, rateText, overall, overallText } from '../src/rate.js';
 
 test('tick menghitung kecepatan dan menghaluskan', () => {
   const m = {};
@@ -26,4 +26,24 @@ test('dur dan rateText', () => {
   assert.equal(dur(3900), '1 jam 5 mnt');
   assert.equal(rateText({ v: 0 }, 10, String), '');
   assert.equal(rateText({ v: 100, b: 500 }, 1500, (n) => `${n}B`), '100B/dtk · sisa 10 dtk');
+});
+
+test('overall menggabungkan persen dan kecepatan semua transfer', () => {
+  const o = overall([
+    { st: 'go', p: 0.5, size: 100, m: { v: 10 } },
+    { st: 'go', p: 1, size: 100, m: { v: 5 } },
+    { st: 'wait', p: 0, size: 200, m: { v: 99 } },
+  ]);
+  assert.equal(o.pct, 37);
+  assert.equal(o.tot, 400);
+  assert.equal(o.done, 150);
+  assert.equal(o.v, 15);
+  assert.equal(overallText(o, (n) => `${n} B`), '37% · 15 B/dtk · sisa 17 dtk');
+});
+
+test('overall tahan data kosong atau aneh', () => {
+  assert.deepEqual(overall([]), { pct: 0, done: 0, tot: 0, v: 0 });
+  const o = overall([{ st: 'go', p: 2, size: 10 }, { st: 'go', p: -1, size: 10 }]);
+  assert.equal(o.pct, 50);
+  assert.equal(overallText(o, String), '50%');
 });
