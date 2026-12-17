@@ -3,6 +3,7 @@ package com.awanku.drive;
 import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -21,6 +22,23 @@ public class MainActivity extends BridgeActivity {
         // Jangan turunkan prioritas WebView saat aplikasi tidak terlihat (upload tetap jalan)
         WebView wv = getBridge().getWebView();
         if (wv != null) wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        // Tombol/gestur kembali: tanya aplikasi web dulu (tutup dialog, pratinjau, naik folder, dst).
+        // Hanya kalau web bilang tidak ada lagi yang bisa ditutup, aplikasi dipindah ke latar.
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView w = getBridge() != null ? getBridge().getWebView() : null;
+                if (w == null) { leave(); return; }
+                w.evaluateJavascript(
+                    "(function(){try{return !!(window.awkBack&&window.awkBack());}catch(e){return false;}})()",
+                    (r) -> { if (!"true".equals(r)) leave(); });
+            }
+        });
+    }
+
+    /** Ke latar, bukan ditutup paksa: upload/unduhan yang masih jalan tidak ikut mati. */
+    private void leave() {
+        if (!moveTaskToBack(true)) finish();
     }
 
     @Override

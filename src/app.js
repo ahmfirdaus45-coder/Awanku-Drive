@@ -9,6 +9,7 @@ import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
 import { tick, rateText } from './rate.js';
+import { backStep, exitGate } from './back.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -23,6 +24,7 @@ export function startDrive(root, { onLogout }) {
   let cacheT = 0;
   const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => LS.set(CKEY, [...items.values()]), 800); };
   const sel = new Set(); // item yang sedang dipilih
+  const scrollMem = new Map(); // posisi gulir folder induk, dipulihkan saat kembali
   const pref = LS.get('awk_pref') || {};
   const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', rev: !!pref.rev, q: '', type: '', loading: true };
   const savePref = () => LS.set('awk_pref', { view: st.view, sort: st.sort, rev: st.rev });
@@ -344,7 +346,7 @@ export function startDrive(root, { onLogout }) {
   const FOC = 'button:not([disabled]),input:not([disabled]),select,textarea,[href],[tabindex]:not([tabindex="-1"])';
   const showOv = () => {
     if (ov.hidden) ovRet = document.activeElement;
-    showOv();
+    ov.hidden = false;
     const d = ov.firstElementChild;
     if (d) {
       if (!d.getAttribute('role')) d.setAttribute('role', 'dialog');
@@ -425,6 +427,7 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'folder') {
       if (it.t) return menu(it);
       sel.clear();
+      if (st.tab === 'home' && !st.q) scrollMem.set(st.folder, scrollY);
       Object.assign(st, { tab: 'home', folder: it.id, q: '' });
       $('#q').value = ''; $('#qx').hidden = true;
       render(); scrollTo(0, 0);
@@ -1098,11 +1101,12 @@ export function startDrive(root, { onLogout }) {
       if (it) (sel.size || e.key === ' ' ? toggleSel(it) : openItem(it));
     }
   });
-  $('#crumbs').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { sel.clear(); st.folder = b.dataset.f; render(); } });
+  $('#crumbs').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { sel.clear(); scrollMem.clear(); st.folder = b.dataset.f; render(); } });
   $('#nav').addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
     if (!b) return;
     sel.clear();
+    scrollMem.clear();
     st.tab = b.dataset.t;
     if (st.tab === 'home') st.folder = 'root';
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
@@ -1133,20 +1137,45 @@ export function startDrive(root, { onLogout }) {
     { i: 'image', t: 'Upload foto atau video', f: () => { $('#fi').accept = 'image/*,video/*'; $('#fi').click(); } },
     ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: () => $('#fd').click() }] : []),
   ]);
-  // Tombol kembali Android / browser: tutup pratinjau, lalu naik folder
-  history.pushState({ awk: 1 }, '');
-  window.addEventListener('popstate', () => {
-    let handled = true;
-    if (!$('#pv').hidden) closePv();
-    else if (!ov.hidden) close();
-    else if (sel.size) clearSel();
-    else if (st.q) { st.q = ''; $('#q').value = ''; render(); }
-    else if (st.tab === 'home' && st.folder !== 'root') { const f = items.get(st.folder); st.folder = f ? pid(f) : 'root'; render(); }
-    else if (st.tab !== 'home') { st.tab = 'home'; st.folder = 'root'; render(); }
-    else handled = false;
-    if (handled) history.pushState({ awk: 1 }, '');
-    else history.back();
-  });
+  // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.
+  const clearQ = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; };
+  const gate = exitGate(2000);
+  function goBack() {
+    const step = backStep({
+      ov: !ov.hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
+      sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder,
+    });
+    if (step === 'ov') close();
+    else if (step === 'pv') closePv();
+    else if (step === 'jobs') closeUp();
+    else if (step === 'sel') clearSel();
+    else if (step === 'q') { clearQ(); render(); }
+    else if (step === 'type') { st.type = ''; render(); }
+    else if (step === 'up') {
+      const f = items.get(st.folder);
+      st.folder = f ? pid(f) : 'root';
+      render();
+      const y = scrollMem.get(st.folder);
+      scrollMem.delete(st.folder);
+      scrollTo(0, y || 0);
+    } else if (step === 'home') { st.tab = 'home'; st.folder = 'root'; clearQ(); render(); scrollTo(0, 0); }
+    return step;
+  }
+  if (native) {
+    // Dipanggil MainActivity.java. true = sudah ditangani; false = aplikasi boleh ditutup.
+    window.awkBack = () => {
+      if (goBack() !== 'exit') return true;
+      if (gate(Date.now())) return false;
+      toast(jobs.some(active) ? 'Tekan kembali sekali lagi untuk keluar. Transfer tetap jalan.' : 'Tekan kembali sekali lagi untuk keluar');
+      return true;
+    };
+  } else {
+    history.pushState({ awk: 1 }, '');
+    window.addEventListener('popstate', () => {
+      if (goBack() !== 'exit') history.pushState({ awk: 1 }, '');
+      else history.back();
+    });
+  }
 
   let shareReady = false;
   const pendingShare = [];
