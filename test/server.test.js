@@ -211,3 +211,32 @@ test('unggah file dengan gambar kecil: thumb yang dikirim berupa InputFile', asy
   assert.equal(it.parts[0].msgId, 50);
   await fs.rm(dir, { recursive: true, force: true });
 });
+
+test('bagian file dibagi ke beberapa sambungan; sambungan tambahan yang rusak tidak menggagalkan unggahan', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const f = path.join(d, 'big.bin');
+  const size = 12 * 1024 * 1024 + 5;
+  await fs.writeFile(f, Buffer.alloc(size, 3));
+  const c = fakeClient();
+  const used = { main: 0, a: 0, b: 0 };
+  const main = { ...c, invoke: (req) => { if (/Part$/.test(req.className)) used.main++; return c.invoke(req); } };
+  const a = { invoke: (req) => { used.a++; return c.invoke(req); } };
+  const bad = { invoke: async () => { used.b++; throw Object.assign(new Error('RPC_CALL_FAIL'), { errorMessage: 'RPC_CALL_FAIL', code: 500 }); } };
+  const drive = new Drive(main, { log: () => {} });
+  drive.usePeer('1', '2');
+  drive.useUploaders([a, bad]);
+  const it = await drive.uploadFile(f, { name: 'big.bin', parent: 'root', workers: 6 });
+  assert.equal(it.parts.length, 1);
+  const p = [...c.calls.parts.values()][0];
+  assert.equal(p.got.size, Math.ceil(size / (512 * 1024)), 'semua bagian sampai');
+  assert.ok(used.a > 0, 'sambungan tambahan dipakai');
+  assert.ok(drive.ups[1].bad >= 3, 'sambungan rusak ditandai');
+  await fs.rm(d, { recursive: true, force: true });
+});
+
+test('jeda Telegram yang terlalu lama bisa dilewati pemanggil', async () => {
+  const { retry } = await import('../server/drive.js');
+  let n = 0;
+  await assert.rejects(retry(async () => { n++; throw Object.assign(new Error('FLOOD_WAIT_185'), { seconds: 185 }); }, { maxFlood: 20 }), /FLOOD_WAIT/);
+  assert.equal(n, 1);
+});

@@ -39,9 +39,11 @@ export function newJob({ links, name, parent, where }) {
 
 /** Ringkasan untuk tampilan: persen (0-1 atau null), teks utama dan teks kecil. */
 export function jobView(j, now = Date.now()) {
-  const pct = j.bt > 0 ? Math.min(1, j.bd / j.bt) : j.ft > 0 ? Math.min(1, j.fd / j.ft) : null;
+  const upB = j.st === 'jalan' && j.cur?.ph === 'unggah' ? Math.min(j.cur.b || 0, j.cur.s || Infinity) : 0;
+  const pct = j.bt > 0 ? Math.min(1, ((j.bd || 0) + upB) / j.bt) : j.ft > 0 ? Math.min(1, j.fd / j.ft) : null;
   const files = j.ft ? `${j.fd + (j.sk || 0)}/${j.ft} file` : '';
-  const stale = j.st === 'jalan' && j.upd && now - j.upd > 15 * 60 * 1000;
+  // Menunggu batas unduhan (ra = waktu dicoba lagi) bukan berarti server macet
+  const stale = j.st === 'jalan' && j.upd && now - j.upd > 15 * 60 * 1000 && !(j.ra > now);
   let line = '';
   if (j.st === 'antre') line = 'Menunggu giliran di server';
   else if (j.st === 'jalan') {
@@ -52,15 +54,17 @@ export function jobView(j, now = Date.now()) {
   } else if (j.st === 'selesai') line = (j.nf || j.er?.length) ? `Selesai, ${j.nf || j.er.length} gagal` : 'Selesai';
   else if (j.st === 'gagal') line = j.er?.[0]?.e || 'Gagal';
   else if (j.st === 'batal') line = 'Dibatalkan';
-  const speed = j.st === 'jalan' && !stale ? j.cur?.v || 0 : 0;
+  // Kecepatan & sisa waktu dari rata-rata beberapa menit terakhir yang dihitung server (`v`), bukan sejak mulai
+  // (waktu menunggu/macet di awal bikin perkiraan jadi ratusan hari)
+  const live = j.st === 'jalan' && !stale && j.cur?.ph !== 'tunggu';
+  const speed = live ? j.v || j.cur?.v || 0 : 0;
   // File yang sedang diproses: berapa yang sudah lewat dari ukurannya
   const cur = j.st === 'jalan' && j.cur?.s > 0 && j.cur.ph !== 'tunggu'
     ? { b: Math.min(j.cur.b || 0, j.cur.s), s: j.cur.s, pct: Math.min(1, (j.cur.b || 0) / j.cur.s) } : null;
-  // Perkiraan sisa waktu dari kecepatan rata-rata sejak mulai (bukan kecepatan sesaat, supaya tidak lompat-lompat)
   let eta = 0;
-  if (j.st === 'jalan' && j.bt > 0 && j.bd > 0 && j.t0 && now > j.t0) {
-    const avg = j.bd / ((now - j.t0) / 1000);
-    if (avg > 0) eta = Math.round((j.bt - j.bd) / avg);
+  if (live && j.v > 0 && j.bt > 0) {
+    const doneB = (j.bd || 0) + (j.cur?.ph === 'unggah' ? cur?.b || 0 : 0);
+    eta = Math.max(0, Math.round((j.bt - doneB) / j.v));
   }
   return { pct, files, line, stale, speed, cur, eta };
 }
