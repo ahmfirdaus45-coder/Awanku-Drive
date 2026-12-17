@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { iterFile } from './tg.js';
 import { downloadUrl } from './stream.js';
+import { createZip, zipSize } from './zip.js';
 
 export const native = Capacitor.isNativePlatform();
 const Opener = native ? registerPlugin('Opener') : null;
@@ -90,4 +91,72 @@ export async function blobOf(item, signal) {
 export async function openFile(uri, mime) {
   if (!Opener) throw new Error('Tidak tersedia');
   await Opener.open({ uri, mime: mime || '*/*' });
+}
+
+function toB64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/**
+ * Simpan beberapa file/folder sebagai satu ZIP (dialirkan, tanpa ditampung utuh di memori bila bisa).
+ * entries: [{ path: 'Folder/a.jpg', item }, { path: 'Folder/kosong/', dir: true, item }].
+ * Di web, pemilih lokasi simpan dibuka sebelum await pertama (butuh klik pengguna).
+ */
+export async function saveZip(zipName, entries, onProg, signal) {
+  const total = zipSize(entries.map((e) => ({ path: e.path, dir: e.dir, size: e.dir ? 0 : e.item.s })));
+  let done = 0;
+  const fill = async (write) => {
+    const z = createZip(async (b) => { await write(b); done += b.length; onProg?.(Math.min(1, done / total)); });
+    for (const e of entries) {
+      if (signal?.aborted) throw new Error('CANCELLED');
+      if (e.dir) await z.addDir(e.path, e.item?.e);
+      else await z.addFile(e.path, e.item.s, e.item.e || e.item.c, iterFile(e.item, signal));
+    }
+    await z.finish();
+  };
+  if (native) {
+    try { await Filesystem.requestPermissions(); } catch {}
+    const path = await freePath(safeName(zipName));
+    let buf = [], len = 0, first = true;
+    const flush = async () => {
+      if (!len && !first) return;
+      const u = new Uint8Array(len);
+      let o = 0;
+      for (const b of buf) { u.set(b, o); o += b.length; }
+      buf = []; len = 0;
+      const data = toB64(u);
+      if (first) { await Filesystem.writeFile({ path, data, directory: Directory.Documents, recursive: true }); first = false; }
+      else await Filesystem.appendFile({ path, data, directory: Directory.Documents });
+    };
+    try {
+      await fill(async (b) => { buf.push(b.slice()); len += b.length; if (len >= 2 * 1024 * 1024) await flush(); });
+      await flush();
+    } catch (e) {
+      if (!first) await Filesystem.deleteFile({ path, directory: Directory.Documents }).catch(() => {});
+      throw e;
+    }
+    let uri = '';
+    try { uri = (await Filesystem.getUri({ path, directory: Directory.Documents })).uri; } catch {}
+    return { where: `Documents/${path}`, uri };
+  }
+  if (window.showSaveFilePicker) {
+    let handle;
+    try { handle = await window.showSaveFilePicker({ suggestedName: zipName, types: [{ description: 'Arsip ZIP', accept: { 'application/zip': ['.zip'] } }] }); }
+    catch { throw new Error('CANCELLED'); }
+    const w = await handle.createWritable();
+    try { await fill((b) => w.write(b)); await w.close(); }
+    catch (e) { await w.abort?.(); throw e; }
+    return { where: 'folder pilihanmu' };
+  }
+  // Browser tanpa File System Access (Firefox, Safari): ZIP dirakit di memori, jadi dibatasi.
+  if (total > 1.5 * 1024 * 1024 * 1024) throw new Error('Terlalu besar untuk diunduh sekaligus di browser ini. Pakai Chrome atau Edge, atau unduh per file');
+  const parts = [];
+  await fill((b) => { parts.push(b.slice()); });
+  const url = URL.createObjectURL(new Blob(parts, { type: 'application/zip' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: zipName });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return { where: 'folder Unduhan' };
 }
