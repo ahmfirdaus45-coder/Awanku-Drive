@@ -5,11 +5,8 @@ import { computeCheck } from 'telegram/Password';
 import { generateRandomLong } from 'telegram/Helpers';
 import bigInt from 'big-integer';
 import { Buffer } from 'buffer';
-<<<<<<< HEAD
 import { authResult, isAuthLost } from '../authstate.js';
-=======
 import { readSpan } from './span.js';
->>>>>>> 66c8cb8 (Putar MKV dan video besar langsung di aplikasi)
 
 const API_ID = Number(import.meta.env.VITE_TG_API_ID || 0);
 const API_HASH = String(import.meta.env.VITE_TG_API_HASH || '');
