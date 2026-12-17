@@ -1,0 +1,155 @@
+// File offline: salinan file di perangkat ini supaya bisa dibuka tanpa internet.
+// APK: disimpan di folder data aplikasi (offline/<id>). Web: di Cache Storage browser.
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+import { iterFile } from './tg.js';
+import { esc, ic, fmt, kind } from './ui.js';
+import './offline.css';
+
+const native = Capacitor.isNativePlatform();
+const Opener = native ? registerPlugin('Opener') : null;
+const KEY = 'awk_offline';
+const CACHE = 'awk-offline';
+const webUrl = (id) => `/__offline/${encodeURIComponent(id)}`;
+const fname = (id) => `offline/${String(id).replace(/[^\w.-]/g, '_')}`;
+
+const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+const write = (m) => { try { localStorage.setItem(KEY, JSON.stringify(m)); } catch {} };
+const subs = new Set();
+const emit = () => subs.forEach((f) => { try { f(); } catch {} });
+
+export const offlineSupported = native || (typeof caches !== 'undefined' && typeof window !== 'undefined' && window.isSecureContext);
+export const onOffline = (f) => { subs.add(f); return () => subs.delete(f); };
+export const isOffline = (id) => !!read()[id];
+export const offlineList = () => Object.entries(read()).map(([id, r]) => ({ id, ...r })).sort((a, b) => (b.at || 0) - (a.at || 0));
+export const offlineBytes = () => offlineList().reduce((a, r) => a + (r.s || 0), 0);
+
+/** Simpan salinan offline. onProg(0..1). Gagal di tengah: salinan setengah jadi dibuang. */
+export async function makeOffline(item, onProg, signal) {
+  let done = 0;
+  if (native) {
+    const path = fname(item.id);
+    let first = true;
+    try {
+      for await (const data of iterFile(item, signal, true)) {
+        if (first) { await Filesystem.writeFile({ path, data, directory: Directory.Data, recursive: true }); first = false; }
+        else await Filesystem.appendFile({ path, data, directory: Directory.Data });
+        done += Math.floor((data.length * 3) / 4);
+        onProg?.(Math.min(1, done / (item.s || 1)));
+      }
+      if (first) await Filesystem.writeFile({ path, data: '', directory: Directory.Data, recursive: true });
+    } catch (e) {
+      await Filesystem.deleteFile({ path, directory: Directory.Data }).catch(() => {});
+      throw e;
+    }
+  } else {
+    const parts = [];
+    for await (const b of iterFile(item, signal)) { parts.push(b); done += b.length; onProg?.(Math.min(1, done / (item.s || 1))); }
+    const c = await caches.open(CACHE);
+    await c.put(webUrl(item.id), new Response(new Blob(parts, { type: item.m || 'application/octet-stream' })));
+  }
+  const m = read();
+  m[item.id] = { n: item.n, s: item.s || 0, m: item.m || '', at: Date.now() };
+  write(m);
+  emit();
+}
+
+export async function removeOffline(id) {
+  const m = read();
+  delete m[id];
+  write(m);
+  if (native) await Filesystem.deleteFile({ path: fname(id), directory: Directory.Data }).catch(() => {});
+  else await caches.open(CACHE).then((c) => c.delete(webUrl(id))).catch(() => {});
+  emit();
+}
+
+export async function clearOffline() {
+  for (const r of offlineList()) await removeOffline(r.id);
+  if (native) await Filesystem.rmdir({ path: 'offline', directory: Directory.Data, recursive: true }).catch(() => {});
+  else await caches.delete(CACHE).catch(() => {});
+  write({});
+  emit();
+}
+
+/**
+ * Alamat salinan offline untuk ditampilkan di aplikasi: { url, uri } (APK) atau { url, blob } (web).
+ * null kalau tidak ada / sudah hilang. url blob: harus di-revoke pemanggil kalau blob ada.
+ */
+export async function offlineSrc(id) {
+  const r = read()[id];
+  if (!r) return null;
+  try {
+    if (native) {
+      const path = fname(id);
+      await Filesystem.stat({ path, directory: Directory.Data });
+      const { uri } = await Filesystem.getUri({ path, directory: Directory.Data });
+      return { url: Capacitor.convertFileSrc(uri), uri, rec: r };
+    }
+    const res = await (await caches.open(CACHE)).match(webUrl(id));
+    if (!res) throw new Error('hilang');
+    const blob = await res.blob();
+    return { url: URL.createObjectURL(blob), blob, rec: r };
+  } catch {
+    // Salinannya hilang (mis. data aplikasi dibersihkan): lupakan catatannya
+    const m = read();
+    delete m[id];
+    write(m);
+    emit();
+    return null;
+  }
+}
+
+/** Buka salinan offline di aplikasi lain (APK) atau tab baru (web). */
+export async function openOfflineExternal(id) {
+  const s = await offlineSrc(id);
+  if (!s) throw new Error('Salinan offline sudah tidak ada');
+  if (native) return Opener.open({ uri: s.uri, mime: s.rec.m || '*/*' });
+  const a = Object.assign(document.createElement('a'), { href: s.url, target: '_blank', rel: 'noopener' });
+  if (!/^(image|video|audio|text)\/|pdf$/.test(s.rec.m || '')) a.download = s.rec.n;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(s.url), 120000);
+}
+
+/**
+ * Daftar file offline. h: { ov, showOv, close, toast, confirm(title, text, ok, fn), open(id) }
+ * Tanpa h.ov (layar awal saat tidak ada internet), daftar tampil sebagai halaman penuh sendiri.
+ */
+export function openOfflineList(h = {}) {
+  let host = h.ov;
+  let own = false;
+  if (!host) {
+    host = document.getElementById('offp') || Object.assign(document.createElement('div'), { id: 'offp', className: 'ov c' });
+    document.body.appendChild(host);
+    own = true;
+  }
+  const close = () => { off(); if (own) host.remove(); else h.close(); };
+  const toast = h.toast || ((t) => alert(t));
+  const paint = () => {
+    const L = offlineList();
+    host.className = 'ov c';
+    host.innerHTML = `<div class="dlg offl" role="dialog" aria-label="File offline">
+      <div class="ph"><h3>File offline</h3><button class="x" id="ofx" aria-label="Tutup">✕</button></div>
+      <p class="onote">${L.length ? `${L.length} file · ${esc(fmt(offlineBytes()))} di perangkat ini. Bisa dibuka tanpa internet.` : 'Belum ada file offline. Buka menu titik tiga di sebuah file lalu pilih "Tersedia offline".'}</p>
+      <div class="olist">${L.map((r) => `<div class="orow"><button class="oopen" data-o="${esc(r.id)}">${ic(kind({ k: 'file', n: r.n, m: r.m }))}<span><b>${esc(r.n)}</b><small>${esc(fmt(r.s))}</small></span></button><button class="ib" data-r="${esc(r.id)}" aria-label="Hapus dari offline ${esc(r.n)}">${ic('close')}</button></div>`).join('')}</div>
+      ${L.length ? '<button class="btn" id="ofall">Hapus semua dari offline</button>' : ''}
+    </div>`;
+    if (own) host.hidden = false;
+    else h.showOv();
+    host.querySelector('#ofx').onclick = close;
+    host.querySelectorAll('[data-o]').forEach((b) => (b.onclick = async () => {
+      const id = b.dataset.o;
+      try {
+        if (h.open && !own) { close(); await h.open(id); } else await openOfflineExternal(id);
+      } catch (e) { toast(e?.message || 'Gagal membuka file'); }
+    }));
+    host.querySelectorAll('[data-r]').forEach((b) => (b.onclick = () => removeOffline(b.dataset.r)));
+    const all = host.querySelector('#ofall');
+    if (all) all.onclick = () => {
+      const go = () => clearOffline().then(() => toast('Semua salinan offline dihapus. File di Drive tetap aman.'));
+      if (h.confirm && !own) h.confirm('Hapus semua dari offline?', 'Salinan di perangkat ini dihapus. File di Drive tetap aman.', 'Hapus', go);
+      else if (confirm('Hapus semua salinan offline di perangkat ini? File di Drive tetap aman.')) go();
+    };
+  };
+  const off = onOffline(() => { if (host.isConnected && host.querySelector('.offl')) paint(); });
+  paint();
+}

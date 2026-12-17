@@ -36,6 +36,7 @@ const P = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   play: '<path d="M8 5v14l11-7z"/>',
   warn: '<path d="M12 3 2 20h20zM12 10v4M12 17h.01"/>',
+  offline: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v7M8.8 11.5 12 14.7l3.2-3.2M8.5 17h7"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
   ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   up: '<path d="M12 19V5m-6 6 6-6 6 6"/>',

@@ -8,6 +8,7 @@ import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releas
 import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary } from './lock.js';
+import { offlineSupported, isOffline, makeOffline, removeOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
@@ -195,15 +196,17 @@ export function startDrive(root, { onLogout }) {
       : it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
     // Berbintang: tunjukkan foldernya, karena isinya datang dari mana saja
     if (st.tab === 'star' && !st.q) sub += ` · ${where(it)}`;
-    const star = it.st ? ic('star', 'stari') : '';
+    const offB = it.k === 'file' && !it.t && offlineSupported && isOffline(it.id) ? `<span class="offi" title="Tersedia offline" aria-label="Tersedia offline">${ic('offline')}</span>` : '';
+    const stI = it.st ? ic('star', 'stari') : '';
+    const star = stI + offB;
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
     const on = sel.has(it.id);
     const chk = `<span class="chk">${ic('check')}</span>`;
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}" ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div>
-      <div class="meta">${st.view === 'grid' ? star : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
+      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small></div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
@@ -521,6 +524,9 @@ export function startDrive(root, { onLogout }) {
     if (it.k !== 'folder') A.push({ i: 'dl', t: 'Unduh ke perangkat', f: () => download(it) });
     else A.push({ i: 'dl', t: 'Unduh sebagai ZIP', f: () => downloadZip([it], `${zipSafe(it.n)}.zip`) });
     if (it.k !== 'folder' && native) A.push({ i: 'ext', t: 'Buka di aplikasi lain', f: () => download(it, { open: true }) });
+    if (it.k === 'file' && offlineSupported) A.push(isOffline(it.id)
+      ? { i: 'offline', t: 'Hapus dari offline', f: () => removeOffline(it.id).then(() => toast(`"${it.n}" tidak lagi tersedia offline`)) }
+      : { i: 'offline', t: 'Tersedia offline', f: () => toOffline(it) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
       { i: 'edit', t: 'Ganti nama', f: () => renameDlg(it) },
@@ -553,6 +559,7 @@ export function startDrive(root, { onLogout }) {
     const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
+    if (offlineSupported) acts.push({ i: 'offline', t: `File offline${offlineList().length ? ` (${offlineList().length})` : ''}`, f: () => offlineDlg() });
     if (gallerySupported) acts.push({ i: 'image', t: 'Cadangan galeri', f: () => gal?.open() });
     acts.push({ i: 'lock', t: 'Kunci aplikasi', f: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
     if (updateSupported) acts.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
@@ -1251,6 +1258,35 @@ export function startDrive(root, { onLogout }) {
     showJobs();
     if (skipped) toast(`${skipped} file yang upload-nya belum selesai tidak ikut dimasukkan`);
   }
+  /** Simpan salinan offline (progres tampil di panel transfer). */
+  async function toOffline(it) {
+    if (isOffline(it.id)) return toast(`"${it.n}" sudah tersedia offline`);
+    if (jobs.some((x) => x.off && x.itemId === it.id && active(x))) return;
+    upMin = false;
+    const j = { type: 'dl', off: true, itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController() };
+    jobs.push(j);
+    showJobs();
+    try {
+      await makeOffline(it, prog(j), j.ac.signal);
+      j.st = 'ok';
+      j.msg = 'Tersedia offline';
+      render();
+    } catch (e) {
+      console.error(e);
+      j.st = 'cancel';
+      j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : `Gagal menyimpan offline: ${tg.errText(e)}`;
+    }
+    showJobs();
+  }
+  onOffline(() => render());
+  /** Buka file offline dari daftar: pratinjau kalau file masih ada di Drive, kalau tidak buka langsung. */
+  async function openOffline(id) {
+    const it = items.get(id);
+    if (it && it.k === 'file' && !it.broken) { pvList = [it]; return preview(it); }
+    skipLockOnce();
+    return openOfflineExternal(id);
+  }
+  const offlineDlg = () => openOfflineList({ ov, showOv, close: closeDlg, toast, confirm: confirmD, open: openOffline });
   function openLocal(j) {
     skipLockOnce();
     openFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka file'));
@@ -1410,6 +1446,7 @@ export function startDrive(root, { onLogout }) {
   let cur = null;
   let pvRet = null;
   let pvAbort = null;
+  let pvBlob = null; // URL blob salinan offline (web) yang sedang ditampilkan
   let pvList = []; // file lain di daftar yang sama, untuk berpindah ke sebelumnya/berikutnya
   // Pemutar browser: lanjut dari posisi terakhir (Pengaturan > Lanjutkan dari terakhir ditonton)
   let pvKeep = null;
@@ -1428,6 +1465,7 @@ export function startDrive(root, { onLogout }) {
     pvKeep = keep;
   }
   function clearPv() {
+    if (pvBlob) { URL.revokeObjectURL(pvBlob); pvBlob = null; }
     pvKeep?.();
     pvKeep = null;
     pvAbort?.abort();
@@ -1464,6 +1502,13 @@ export function startDrive(root, { onLogout }) {
       const o = $('#pvo');
       if (o) o.onclick = () => download(it, { open: true });
     };
+    // Ada salinan offline: tampilkan dari perangkat (video APK tetap lewat pemutar bawaan kalau ada internet,
+    // karena pemutar itu bisa MKV/AC3 yang tidak bisa diputar WebView)
+    if (it.k === 'file' && offlineSupported && isOffline(it.id) && (k !== 'video' || !hasNativePlayer() || navigator.onLine === false)) {
+      const s = await offlineSrc(it.id);
+      if (cur !== it) { if (s?.blob) URL.revokeObjectURL(s.url); return; }
+      if (s) return showLocal(it, k, s, b, fallback);
+    }
     if (k === 'video' && hasNativePlayer()) {
       // APK: pemutar bawaan (MKV, AVI, TS, audio AC3/DTS, subtitel bawaan, file 4 GB+)
       const play = () => playNative(it, (id) => { if (cur === it && id === it.id) closePv(); });
@@ -1535,6 +1580,55 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     fallback('Pratinjau tidak tersedia untuk jenis file ini.');
+  }
+  /** Pratinjau dari salinan offline. */
+  async function showLocal(it, k, s, b, fallback) {
+    if (s.blob) pvBlob = s.url;
+    const ext = async () => { try { skipLockOnce(); await openOfflineExternal(it.id); } catch (e) { toast(e?.message || 'Gagal membuka file'); } };
+    const other = (why) => {
+      b.innerHTML = `<div class="nopv">${ic(k)}<p>${esc(why)}</p><button class="btn p" id="pvo">${native ? 'Buka di aplikasi lain' : 'Buka salinan offline'}</button></div>`;
+      $('#pvo').onclick = ext;
+    };
+    if (k === 'image') {
+      b.innerHTML = `<img src="${esc(s.url)}" alt="${esc(it.n)}">`;
+      b.querySelector('img').addEventListener('error', () => { if (cur === it) other('Format gambar ini belum bisa ditampilkan di sini.'); });
+      return;
+    }
+    if (k === 'video' || k === 'audio') {
+      b.innerHTML = k === 'video'
+        ? `<video src="${esc(s.url)}" controls autoplay playsinline preload="metadata"></video>`
+        : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(s.url)}" controls autoplay></audio></div>`;
+      const vid = b.querySelector('video');
+      if (vid) resumeWeb(vid, it);
+      b.querySelector('video,audio').addEventListener('error', () => { if (cur === it) other('Format ini belum bisa diputar di sini tanpa internet.'); });
+      return;
+    }
+    if (k === 'text') {
+      try {
+        let t = await (s.blob || await (await fetch(s.url)).blob()).text();
+        if (cur !== it) return;
+        if (t.length > 400000) t = t.slice(0, 400000) + '\n\n… (dipotong)';
+        b.innerHTML = '<pre></pre>';
+        b.querySelector('pre').textContent = t;
+      } catch { if (cur === it) other('Gagal membaca salinan offline.'); }
+      return;
+    }
+    const dt = docType(it);
+    if (dt) {
+      try {
+        const blob = s.blob || await (await fetch(s.url)).blob();
+        if (cur !== it) return;
+        b.classList.add('doc');
+        if (dt === 'pdf') await renderPdf(b, blob, { signal: pvAbort?.signal });
+        else await renderDocx(b, blob);
+      } catch (e) {
+        if (cur !== it || e?.message === 'CANCELLED') return;
+        b.classList.remove('doc');
+        other(/password/i.test(e?.name || e?.message || '') ? 'PDF ini dikunci kata sandi.' : 'Dokumen ini tidak bisa ditampilkan di sini.');
+      }
+      return;
+    }
+    other('Pratinjau tidak tersedia untuk jenis file ini.');
   }
   function closePv() {
     clearPv();
@@ -1716,6 +1810,7 @@ export function startDrive(root, { onLogout }) {
     invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
   });
   extras.push({ key: 'lock', i: 'lock', t: 'Kunci aplikasi', d: () => lockSummary(), open: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
+  if (offlineSupported) extras.push({ key: 'offline', i: 'offline', t: 'File offline', d: () => (offlineList().length ? `${offlineList().length} file · ${fmt(offlineBytes())} di perangkat ini` : 'Simpan file supaya bisa dibuka tanpa internet'), open: () => offlineDlg() });
   if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {
