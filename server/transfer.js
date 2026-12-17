@@ -32,6 +32,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const elapsed = () => Date.now() - T0;
 
+// Dibatalkan dari GitHub: keluar segera supaya log tetap tersimpan (bukan dipaksa berhenti)
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { log(`Dihentikan (${sig})`); process.exit(130); });
+
 const hard = new AbortController();
 setTimeout(() => hard.abort(), Math.max(0, HARD - elapsed())).unref();
 
