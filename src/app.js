@@ -6,6 +6,7 @@ import { onShared, clearShared } from './share.js';
 import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day, group, GROUPS } from './ui.js';
 import { makeTree } from './tree.js';
+import { summarize, folderStats } from './stats.js';
 import { uniqueName } from './names.js';
 import { tick, rateText } from './rate.js';
 
@@ -33,7 +34,7 @@ export function startDrive(root, { onLogout }) {
     <button class="ib" id="lo" aria-label="Keluar">${ic('logout')}</button></div>
   <label class="srch">${ic('search')}<input id="q" type="search" placeholder="Cari di Drive" aria-label="Cari file">
     <button class="ib" id="qx" aria-label="Hapus pencarian" hidden>${ic('close')}</button></label>
-  <div class="quota" id="qt">Memuat…</div>
+  <button class="quota" id="qt" aria-label="Lihat pemakaian penyimpanan">Memuat…</button>
 </div></header>
 <main class="wrap" id="main">
   <div class="bar2"><nav class="crumbs" id="crumbs" aria-label="Lokasi folder"></nav>
@@ -192,7 +193,7 @@ export function startDrive(root, { onLogout }) {
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
     let top = '';
-    if (st.tab === 'trash' && L.length && !st.q) top = '<div class="note"><span>Isi sampah bisa dipulihkan atau dihapus permanen.</span><button class="btn" id="empt">Kosongkan</button></div>';
+    if (st.tab === 'trash' && L.length && !st.q) top = `<div class="note"><span>Isi sampah (${fmt(L.reduce((a, x) => a + (x.k === 'folder' ? folderStats(desc(x.id).map((d) => ({ ...d, t: false }))).bytes : x.s || 0), 0))}) bisa dipulihkan atau dihapus permanen.</span><button class="btn" id="empt">Kosongkan</button></div>`;
     if (!L.length) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
@@ -471,11 +472,23 @@ export function startDrive(root, { onLogout }) {
       act(() => tg.editMeta(it, { n: v }));
     });
   }
+  function storage() {
+    const r = summarize(items.values(), alive);
+    const names = Object.fromEntries(GROUPS);
+    const max = r.groups[0]?.[1] || 1;
+    const bars = r.groups.map(([g, b, n]) => `<div class="sg"><span>${esc(names[g] || g)}</span><b>${fmt(b)}</b><small>${n} file</small><i><u style="width:${Math.max(2, (b / max) * 100).toFixed(1)}%"></u></i></div>`).join('');
+    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
+    const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
+    if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
+    sheet('Penyimpanan', acts, extra);
+  }
   function details(it) {
     const loc = it.p && it.p !== 'root' ? path(it.p).map((x) => x.n).join(' / ') : '';
     const rowsD = [
       ['Jenis', it.k === 'folder' ? 'Folder' : it.m || 'File'],
-      it.k === 'folder' ? ['Isi', `${desc(it.id).filter((x) => !x.t).length} item`] : ['Ukuran', fmt(it.s)],
+      ...(it.k === 'folder'
+        ? (() => { const f = folderStats(desc(it.id)); return [['Isi', [f.folders && `${f.folders} folder`, `${f.files} file`].filter(Boolean).join(', ')], ['Ukuran', fmt(f.bytes)]]; })()
+        : [['Ukuran', fmt(it.s)]]),
       ...(it.k === 'file' && it.count > 1 ? [['Disimpan', `${it.count} bagian di Telegram`]] : []),
       ['Lokasi', 'Drive Saya' + (loc ? ' / ' + loc : '')],
       ['Dibuat', new Date(it.c || 0).toLocaleString('id-ID')],
@@ -1095,6 +1108,7 @@ export function startDrive(root, { onLogout }) {
   $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; render(); };
   $('#qx').onclick = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
+  $('#qt').onclick = storage;
   // Kembali ke aplikasi setelah lama ditinggal: muat ulang supaya perubahan dari perangkat lain ikut tampil
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && st.lastLoad && Date.now() - st.lastLoad > 3 * 60 * 1000 && !jobs.some(active) && !sel.size) load();
