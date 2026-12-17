@@ -16,6 +16,10 @@ import { backStep, exitGate } from './back.js';
 import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah } from './pindah.js';
+import { mountSettings, avatar, meName, meSub } from './settings.js';
+import { readPrefs, wifiHold } from './prefs.js';
+import { posMap, savePos } from './nplayer.js';
+import { resumeAt } from './resume.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 
 const LS = {
@@ -42,7 +46,7 @@ export function startDrive(root, { onLogout }) {
 <header><div class="wrap">
   <div class="top"><div class="logo">${ic('cloud')}</div><h1>Awanku Drive</h1>
     <button class="ib" id="rf" aria-label="Muat ulang">${ic('refresh')}</button>
-    <button class="ib" id="lo" aria-label="Keluar">${ic('logout')}</button></div>
+    <button class="ib acc" id="acc" aria-label="Akun dan pengaturan" aria-haspopup="dialog"></button></div>
   <label class="srch">${ic('search')}<input id="q" type="search" placeholder="Cari di Drive" aria-label="Cari file">
     <button class="ib" id="qx" aria-label="Hapus pencarian" hidden>${ic('close')}</button></label>
   <button class="quota" id="qt" aria-label="Lihat pemakaian penyimpanan">Memuat…</button>
@@ -64,6 +68,7 @@ export function startDrive(root, { onLogout }) {
 <input type="file" id="fi" multiple hidden>
 <input type="file" id="fd" webkitdirectory multiple hidden>
 <div class="selbar" id="sb" hidden><div class="wrap" id="sbw"></div></div>
+<div class="setp" id="set" role="dialog" aria-modal="true" aria-labelledby="sett" hidden></div>
 <div class="ov" id="ov" hidden></div>
 <div class="pv" id="pv" role="dialog" aria-modal="true" aria-labelledby="pvn" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
   <button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
@@ -427,12 +432,13 @@ export function startDrive(root, { onLogout }) {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
     if (!ov.hidden) trap(ov, e);
+    else if (!$('#set').hidden) trap($('#set'), e);
     else if (!$('#pv').hidden) trap($('#pv'), e);
   });
   ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
   document.addEventListener('keydown', (e) => {
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
-    const free = ov.hidden && $('#pv').hidden && !typing;
+    const free = ov.hidden && $('#pv').hidden && $('#set').hidden && !typing;
     // Pintasan desktop: Ctrl+A pilih semua, F2 ganti nama, / cari
     if (free && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       const L = rows();
@@ -446,7 +452,7 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
-    if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
+    if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
@@ -849,7 +855,7 @@ export function startDrive(root, { onLogout }) {
     const sum = overall(run);
     // Judul satu baris; ringkasan angka di baris kedua hanya kalau daftar dikecilkan atau ada lebih dari satu
     // transfer, supaya tidak dobel dengan baris file di bawahnya.
-    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : runLabel(run)) : left ? `${left} belum selesai` : 'Selesai';
+    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : wifiOnlyWait(run) ? 'Menunggu Wi-Fi…' : runLabel(run)) : left ? `${left} belum selesai` : 'Selesai';
     const detail = run.length && (upMin || run.length > 1 || netWait) ? overallText(sum, fmt) : '';
     $('#uph').innerHTML = `<b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}`;
     $('#up').classList.toggle('min', upMin);
@@ -858,7 +864,7 @@ export function startDrive(root, { onLogout }) {
     $('#upl').innerHTML = jobs.map((j, i) => {
       const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
       if (active(j)) {
-        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? 'Menunggu giliran' : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
+        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? (j.type === 'up' && holdWifi() ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
       }
       if (j.remote && (j.st === 'bad' || j.st === 'lost')) return `<div>${head}<em class="bad">${esc(j.msg || 'Belum selesai')}</em></div>`;
       if (j.st === 'bad' || j.st === 'lost') {
@@ -891,12 +897,14 @@ export function startDrive(root, { onLogout }) {
     const sum = overall(run);
     const cur = run.find((j) => j.st === 'go') || run[0];
     bgSet(true, {
-      title: netWait ? 'Menunggu koneksi internet…' : runLabel(run),
+      title: netWait ? 'Menunggu koneksi internet…' : wifiOnlyWait(run) ? 'Menunggu Wi-Fi…' : runLabel(run),
       text: `${overallText(sum, fmt)} · ${cur.name}`,
       progress: sum.pct,
     });
   }
   function started(j) { return j.p > 0 || j.m?.t != null; }
+  /** Semua yang berjalan hanya upload yang ditahan sampai tersambung Wi-Fi. */
+  function wifiOnlyWait(run) { return run.every((j) => j.type === 'up' && j.st === 'wait') && holdWifi(); }
   /** Penerima progres untuk satu transfer: perbarui angka, panel, dan notifikasi. */
   function prog(j) {
     return (p) => {
@@ -1012,11 +1020,15 @@ export function startDrive(root, { onLogout }) {
   }
   // Beberapa upload berjalan bersamaan: sampai 3 file, tapi file besar (>50 MB) satu per satu,
   // supaya banyak file kecil cepat selesai tanpa membuat koneksi kewalahan.
-  const UP_MAX = 3, BIG = 50 * 1024 * 1024;
+  // Jumlahnya bisa diubah di Pengaturan > Upload bersamaan; "hanya lewat Wi-Fi" menahan upload baru saat pakai data seluler.
+  const BIG = 50 * 1024 * 1024;
+  function holdWifi() { return wifiHold(readPrefs(), navigator.connection); }
   function pumpUp() {
+    if (holdWifi()) return showSoon();
+    const max = readPrefs().upMax;
     for (;;) {
       const run = jobs.filter((x) => x.type === 'up' && x.st === 'go' && !x.remote);
-      if (run.length >= UP_MAX) break;
+      if (run.length >= max) break;
       const bigRun = run.some((x) => x.size > BIG);
       const j = jobs.find((x) => x.type === 'up' && x.st === 'wait' && !x.remote && !(bigRun && x.size > BIG));
       if (!j) break;
@@ -1070,6 +1082,8 @@ export function startDrive(root, { onLogout }) {
     showJobs();
     pumpUp();
   }
+  // Pindah antara Wi-Fi dan data seluler: mulai upload yang menunggu Wi-Fi
+  navigator.connection?.addEventListener?.('change', () => { pumpUp(); showSoon(); });
   // Sinyal kembali: lanjutkan otomatis upload yang gagal karena koneksi
   window.addEventListener('online', () => {
     let any = false;
@@ -1274,7 +1288,25 @@ export function startDrive(root, { onLogout }) {
   let pvRet = null;
   let pvAbort = null;
   let pvList = []; // file lain di daftar yang sama, untuk berpindah ke sebelumnya/berikutnya
+  // Pemutar browser: lanjut dari posisi terakhir (Pengaturan > Lanjutkan dari terakhir ditonton)
+  let pvKeep = null;
+  function resumeWeb(v, it) {
+    if (readPrefs().resume) {
+      v.addEventListener('loadedmetadata', () => {
+        const t = resumeAt(posMap(), it.id) / 1000;
+        if (t > 0 && (!isFinite(v.duration) || t < v.duration - 30)) v.currentTime = t;
+      }, { once: true });
+    }
+    let at = 0;
+    const keep = () => { if (v.currentTime > 0 && isFinite(v.duration)) savePos(it.id, v.currentTime * 1000, v.duration * 1000); };
+    v.addEventListener('pause', keep);
+    v.addEventListener('ended', keep);
+    v.addEventListener('timeupdate', () => { if (Date.now() - at > 5000) { at = Date.now(); keep(); } });
+    pvKeep = keep;
+  }
   function clearPv() {
+    pvKeep?.();
+    pvKeep = null;
     pvAbort?.abort();
     const b = $('#pvb');
     b.querySelectorAll('video,audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
@@ -1328,6 +1360,8 @@ export function startDrive(root, { onLogout }) {
       b.innerHTML = k === 'video'
         ? `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`
         : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(url)}" controls autoplay></audio></div>`;
+      const vid = b.querySelector('video');
+      if (vid) resumeWeb(vid, it);
       b.querySelector('video,audio').addEventListener('error', () => {
         if (cur === it) fallback(native
           ? 'Format ini belum bisa diputar di pemutar bawaan. Buka pakai aplikasi lain seperti VLC atau MX Player (file diunduh dulu ke perangkat).'
@@ -1459,7 +1493,49 @@ export function startDrive(root, { onLogout }) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && st.lastLoad && Date.now() - st.lastLoad > 3 * 60 * 1000 && !jobs.some(active) && !sel.size) load();
   });
-  $('#lo').onclick = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', onLogout);
+  const askLogout = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', onLogout);
+
+  // ---------- akun & pengaturan ----------
+  let prof = LS.get('awk_me');
+  const paintAcc = () => { $('#acc').innerHTML = avatar(prof); };
+  paintAcc();
+  tg.me().then((m) => { if (m) { prof = m; LS.set('awk_me', m); paintAcc(); if (!$('#set').hidden) setPage.paint(); } }).catch(() => {});
+  const setPage = mountSettings($('#set'), {
+    me: () => prof,
+    view: () => st.view,
+    sort: () => st.sort,
+    usage: () => summarize(items.values(), alive),
+    setView: (v) => { st.view = v; savePref(); render(); },
+    setSort: (s) => { st.sort = s; st.rev = false; $('#sort').value = s; savePref(); render(); },
+    onPrefs: () => { pumpUp(); if (jobs.length) showJobs(); },
+    openStorage: () => { closeSet(); storage(); },
+    logout: askLogout,
+    confirm: confirmD,
+    toast,
+    close: () => closeSet(),
+  });
+  let setRet = null;
+  function openSet() {
+    if ($('#set').hidden) setRet = document.activeElement;
+    $('#set').hidden = false;
+    setPage.show();
+    $('#set').querySelector('[data-a=close]')?.focus();
+  }
+  function closeSet() {
+    if ($('#set').hidden) return;
+    $('#set').hidden = true;
+    if (setRet?.isConnected && setRet.offsetParent !== null) setRet.focus?.();
+    setRet = null;
+  }
+  $('#acc').onclick = () => {
+    const A = [
+      { i: 'gear', t: 'Pengaturan', f: openSet },
+      { i: 'cloud', t: 'Penyimpanan', f: storage },
+    ];
+    if (updateSupported) A.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
+    A.push({ i: 'logout', t: 'Keluar', bad: 1, f: askLogout });
+    sheet('Akun', A, `<div class="accs">${avatar(prof, 'big')}<div><b>${esc(meName(prof))}</b><small>${esc(meSub(prof) || 'Masuk lewat Telegram')}</small></div></div>`);
+  };
   $('#fab').onclick = () => sheet('Buat baru', [
     { i: 'newf', t: 'Folder baru', f: newFolder },
     { i: 'upload', t: 'Upload file', f: () => pickFiles('') },
@@ -1477,10 +1553,11 @@ export function startDrive(root, { onLogout }) {
   const gate = exitGate(2000);
   function goBack() {
     const step = backStep({
-      ov: !ov.hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
+      ov: !ov.hidden, set: !$('#set').hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
       sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder,
     });
     if (step === 'ov') close();
+    else if (step === 'set') closeSet();
     else if (step === 'pv') closePv();
     else if (step === 'jobs') closeUp();
     else if (step === 'sel') clearSel();

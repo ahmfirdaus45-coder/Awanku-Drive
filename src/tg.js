@@ -65,13 +65,14 @@ export async function connect() {
 export const sendCode = (phone) => call('sendCode', phone);
 export const signIn = (phone, hash, code) => call('signIn', phone, hash, code);
 export const signInPassword = (pw) => call('signInPassword', pw);
+export const me = () => call('me');
 export async function logout() {
   try { await call('logout'); } catch {}
   await forgetLogin();
 }
 /** Lupakan login dan semua cache di perangkat ini. HANYA saat pengguna Keluar atau Telegram mencabut sesi. */
 export async function forgetLogin() {
-  ['awk_jobs', 'awk_list'].forEach(LS.del);
+  ['awk_jobs', 'awk_list', 'awk_me'].forEach(LS.del);
   // catatan transfer per halaman (awk_jobs:<id>, awk_hb:<id>, awk_live:<id>, awk_cmd:<id>)
   try { Object.keys(localStorage).filter((k) => /^awk_(jobs|hb|live|cmd):/.test(k)).forEach(LS.del); } catch {}
   clearThumbs();

@@ -4,6 +4,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { esc, ic } from './ui.js';
 import { shouldOffer, dueAuto, progressText, SNOOZE } from './updver.js';
+import { readPrefs } from './prefs.js';
 
 const native = Capacitor.isNativePlatform();
 const Updater = native ? registerPlugin('Updater') : null;
@@ -92,12 +93,13 @@ export function startAutoUpdate() {
     later();
     return true;
   };
-  setTimeout(() => checkUpdate(), 2500);
+  // Pengaturan > Periksa pembaruan otomatis (tombol "Periksa" manual tetap jalan)
+  setTimeout(() => { if (readPrefs().autoUpd) checkUpdate(); }, 2500);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     // Kembali dari halaman izin "Pasang aplikasi tak dikenal": langsung lanjut pasang
     if (state === 'perm') return install();
-    if (dueAuto(LS.get('awk_upd_last'))) checkUpdate();
+    if (readPrefs().autoUpd && dueAuto(LS.get('awk_upd_last'))) checkUpdate();
   });
 }
 
