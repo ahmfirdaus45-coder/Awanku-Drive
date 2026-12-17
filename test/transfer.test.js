@@ -110,3 +110,21 @@ test('endpoint menolak tanpa kunci, memicu workflow, dan menyimpan secret terenk
     process.env = env;
   }
 });
+
+test('sisa waktu dari kecepatan beberapa menit terakhir, bukan rata-rata sejak mulai', () => {
+  const now = Date.now();
+  const GB = 1024 ** 3;
+  // Mulai 49 menit lalu tapi lama macet: rata-rata sejak mulai kecil sekali
+  const j = { k: 'j', jid: 'x', st: 'jalan', t0: now - 49 * 60e3, upd: now, ft: 419, fd: 4, bt: 252 * GB, bd: 19 * 1024 ** 2, v: 3.1 * 1024 ** 2, cur: { n: 'ep1.mkv', ph: 'unggah', b: 0, s: 1.38 * GB, v: 3e6 } };
+  const v = jobView(j, now);
+  const jam = v.eta / 3600;
+  assert.ok(jam > 20 && jam < 25, `sisa ${jam} jam`);
+  assert.equal(v.speed, j.v);
+  // Belum ada kecepatan terukur: sisa waktu disembunyikan, bukan ditebak
+  assert.equal(jobView({ ...j, v: undefined }, now).eta, 0);
+  // Menunggu batas unduhan: tidak dianggap macet, tanpa sisa waktu
+  const w = jobView({ ...j, upd: now - 3 * 3600e3, ra: now + 3600e3, cur: { n: '2 file menunggu batas unduhan Google pulih', ph: 'tunggu' } }, now);
+  assert.equal(w.stale, false);
+  assert.equal(w.eta, 0);
+  assert.match(w.line, /menunggu batas unduhan/);
+});

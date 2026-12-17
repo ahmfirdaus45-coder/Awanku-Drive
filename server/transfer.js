@@ -6,6 +6,7 @@
 // sebelum batas 6 jam GitHub tercapai. File yang sudah ada (nama + ukuran sama) dilewati, jadi
 // pemindahan yang terputus/gagal cukup dijalankan ulang.
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import tg from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
@@ -23,6 +24,10 @@ const SOFT = Number(env.AWK_SOFT_MIN || 320) * MIN; // jangan mulai file baru le
 const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang sedang jalan (job dibatasi 355 menit)
 const WORK = env.AWK_WORK || '/tmp/awk';
 const MAX_CHAIN = 60;
+const SAVE_MS = Number(env.AWK_SAVE_MS || 10000);
+const QUOTA_WAIT = 345 * MIN; // jeda sebelum file yang kena batas unduhan dicoba lagi (jadwal berkala tiap 6 jam)
+const QUOTA_ROUNDS = 4;
+const UP_WORKERS = Number(env.AWK_UP_WORKERS || 16); // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const elapsed = () => Date.now() - T0;
@@ -95,22 +100,40 @@ class Job {
   constructor(drive, data) {
     this.drive = drive;
     this.d = data;
-    this.lastSave = 0;
+    this.next = 0;
     this.saving = null;
+    this.up = 0; // byte yang sudah selesai diunggah di run ini
+    this.hist = []; // [waktu, byte terunggah] beberapa menit terakhir, untuk kecepatan & sisa waktu yang stabil
   }
-  /** Simpan progres ke catatan (paling sering tiap 6 detik kecuali `force`). Pembatalan dari aplikasi dihormati. */
+  /** Kecepatan unggah rata-rata ~3 menit terakhir (byte/dtk), disimpan sebagai `v` di catatan. */
+  speed(now = Date.now()) {
+    const p = this.up + (this.d.cur?.ph === 'unggah' ? this.d.cur.b || 0 : 0);
+    this.hist.push([now, p]);
+    while (this.hist.length > 2 && now - this.hist[1][0] >= 180 * 1000) this.hist.shift();
+    const [t0, p0] = this.hist[0];
+    if (now - t0 >= 20 * 1000) this.d.v = Math.max(0, Math.round((p - p0) / ((now - t0) / 1000)));
+  }
+  /**
+   * Simpan progres ke catatan (paling sering tiap 10 detik kecuali `force`). Pembatalan dari aplikasi dihormati.
+   * Kalau Telegram minta jeda lama, simpanan biasa dilewati sampai jedanya habis (pemindahan tidak ikut berhenti).
+   */
   async save(force = false) {
-    if (!force && Date.now() - this.lastSave < 6000) return;
+    if (!force && Date.now() < this.next) return;
     if (this.saving) { await this.saving.catch(() => {}); if (!force) return; }
-    this.lastSave = Date.now();
+    this.next = Date.now() + SAVE_MS;
+    const maxFlood = force ? Infinity : 20;
     this.saving = (async () => {
-      const now = await this.drive.job(this.d.msgId).catch(() => null);
-      if (now?.st === 'batal' || now == null) this.cancelled = true;
+      const now = await this.drive.job(this.d.msgId, { maxFlood, tries: 3 }).catch((e) => { if (e.seconds) throw e; return undefined; }); // undefined = gagal baca, null = catatan dihapus
+      if (now?.st === 'batal' || now === null) this.cancelled = true;
       if (this.cancelled && this.d.st !== 'batal') { this.d.st = 'batal'; this.d.cur = null; }
       this.d.upd = Date.now();
-      await this.drive.saveJob(this.d);
+      this.speed(this.d.upd);
+      await this.drive.saveJob(this.d, { maxFlood });
     })().finally(() => { this.saving = null; });
-    await this.saving.catch((e) => log('Catatan gagal disimpan:', e.message));
+    await this.saving.catch((e) => {
+      if (e.seconds) { this.next = Date.now() + e.seconds * 1000 + 1000; log(`Progres disimpan lagi setelah jeda Telegram ${e.seconds} detik`); }
+      else log('Catatan gagal disimpan:', e.message);
+    });
   }
 }
 
@@ -252,12 +275,13 @@ async function processJob(drive, d) {
           const t1 = Date.now();
           try {
             await drive.uploadFile(f.abs, {
-              name, parent: fid, mime, thumb, itemId, workers: 8, signal: hard.signal,
+              name, parent: fid, mime, thumb, itemId, workers: UP_WORKERS, signal: hard.signal,
               onProg: (b) => { if (d.cur) { d.cur.b = b; d.cur.v = Math.round(b / Math.max(1, (Date.now() - t1) / 1000)); } job.save(); },
             });
             d.it = null;
             done++;
             doneB += size;
+            job.up += size;
             log(`Selesai: ${name} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk)`);
           } catch (err) {
             if (hard.signal.aborted) return 'waktu';
@@ -286,6 +310,20 @@ async function processJob(drive, d) {
       await sleep(wait);
     }
   }
+  // Masih ada file yang tertahan batas unduhan: jangan selesai dulu, server mencobanya lagi otomatis beberapa jam lagi
+  const held = failures.filter((f) => f.q).length;
+  if (held && (d.qr || 0) < QUOTA_ROUNDS) {
+    d.qr = (d.qr || 0) + 1;
+    d.ra = Date.now() + QUOTA_WAIT;
+    d.st = 'jalan';
+    const jam = new Date(d.ra).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+    d.cur = { n: `${held} file menunggu batas unduhan Google pulih, dicoba lagi otomatis sekitar pukul ${jam} WIB`, ph: 'tunggu' };
+    d.er = failures.filter((f) => !f.q).slice(0, 15).map((f) => ({ n: String(f.n).slice(0, 80), e: String(f.e).slice(0, 120) }));
+    await job.save(true);
+    log(`${held} file menunggu batas unduhan, dicoba lagi ${new Date(d.ra).toISOString()}`);
+    return 'tunda';
+  }
+  d.ra = null;
   d.cur = null;
   d.er = failures.slice(0, 15).map((f) => ({ n: String(f.n).slice(0, 80), e: String(f.e).slice(0, 120) }));
   d.nf = failures.length;
@@ -319,15 +357,35 @@ async function main() {
   }
 
   const drive = new Drive(client, { log });
+  // Sambungan tambahan (login yang sama, mesin yang sama) supaya bagian file terkirim bersamaan: jauh lebih cepat
+  const extra = [];
+  const nUp = Math.max(0, Math.min(8, Number(env.AWK_UP_CONNS ?? 4)));
+  await Promise.all(Array.from({ length: nUp }, async () => {
+    const c = new TelegramClient(new StringSession(ss.save()), Number(env.TG_API_ID), env.TG_API_HASH, {
+      connectionRetries: 3, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 0,
+      deviceModel: 'Awanku Drive Server', systemVersion: 'GitHub Actions', appVersion: '1.0',
+    });
+    c.setLogLevel('error');
+    try {
+      await Promise.race([c.connect(), sleep(30000).then(() => { throw new Error('waktu habis'); })]);
+      extra.push(c);
+    } catch (e) {
+      log('Sambungan unggah tambahan gagal dibuka:', e.message);
+      c.disconnect().catch(() => {});
+    }
+  }));
+  drive.useUploaders(extra);
+  log(`Unggah lewat ${extra.length + 1} sambungan Telegram`);
   await drive.open(env.AWK_CHANNEL || '');
   await drive.load();
 
   const tried = new Set();
+  let chained = false;
   for (;;) {
     const want = Number(env.AWK_NOTE || 0);
     const all = await drive.jobs(want);
     const queue = all
-      .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid))
+      .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid) && !(j.ra > Date.now()))
       .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
     const d = queue[0];
     if (!d) { log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`); break; }
@@ -339,15 +397,27 @@ async function main() {
       d.cur = { n: 'Melanjutkan di sesi server berikutnya…', ph: 'tunggu' };
       d.st = 'jalan';
       await drive.saveJob(d).catch(() => {});
-      await chain('batas waktu');
+      chained = await chain('batas waktu');
       break;
     }
-    if (elapsed() > SOFT) { await chain('batas waktu'); break; }
+    if (elapsed() > SOFT) { chained = await chain('batas waktu'); break; }
   }
+  // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
+  if (!chained) {
+    const left = await drive.jobs(0).then((l) => l.filter((j) => j.st === 'antre' || j.st === 'jalan'), () => []);
+    if (left.length) { output('pending', '1'); log(`${left.length} pemindahan belum selesai, dilanjutkan otomatis oleh jadwal berkala`); }
+  }
+  await Promise.all(extra.map((c) => c.disconnect().catch(() => {})));
   await client.disconnect().catch(() => {});
 }
 
+/** Tulis keluaran langkah GitHub Actions (dibaca jadwal berkala untuk memutuskan perlu lanjut atau tidak). */
+function output(k, v) {
+  if (env.GITHUB_OUTPUT) fsSync.appendFileSync(env.GITHUB_OUTPUT, `${k}=${v}\n`);
+}
+
 function fatal(msg) {
+  output('fatal', '1');
   console.log(`AWK_FATAL ${msg}`);
   process.exit(2);
 }
@@ -375,5 +445,5 @@ async function uji() {
 
 (env.AWK_UJI === 'true' ? uji() : main()).then(
   () => process.exit(0),
-  (e) => { console.log(`AWK_FATAL ${String(e?.errorMessage || e?.message || e).slice(0, 300)}`); console.error(e); process.exit(1); },
+  (e) => { if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e?.errorMessage || '')) output('fatal', '1'); console.log(`AWK_FATAL ${String(e?.errorMessage || e?.message || e).slice(0, 300)}`); console.error(e); process.exit(1); },
 );

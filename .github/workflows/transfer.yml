@@ -3,9 +3,13 @@ name: Pindah dari link
 # Dijalankan aplikasi (lewat /api/transfer di Vercel) setiap ada pemindahan baru di antrean.
 # Antrean & progres ada di catatan #awkjob di channel Telegram "Awanku Drive".
 # Run menyambung dirinya sendiri sebelum batas 6 jam, jadi folder besar tetap jalan sampai selesai.
-run-name: "Pindah dari link${{ inputs.lanjut != '' && inputs.lanjut != '0' && format(' (lanjutan {0})', inputs.lanjut) || '' }}"
+# Kalau run gagal, dicoba lagi otomatis (2x). Jadwal tiap 6 jam melanjutkan pemindahan yang masih tertunda
+# (gagal, menunggu batas unduhan Google, dll.) tanpa perlu membuka aplikasi.
+run-name: "${{ github.event_name == 'schedule' && 'Cek pemindahan tertunda' || format('Pindah dari link{0}{1}', inputs.lanjut != '' && inputs.lanjut != '0' && format(' (lanjutan {0})', inputs.lanjut) || '', inputs.gagal != '' && inputs.gagal != '0' && format(' (coba lagi {0})', inputs.gagal) || '') }}"
 
 on:
+  schedule:
+    - cron: '23 */6 * * *'
   workflow_dispatch:
     inputs:
       channel:
@@ -20,6 +24,10 @@ on:
         description: 'Nomor sambungan run (otomatis)'
         required: false
         default: '0'
+      gagal:
+        description: 'Berapa kali run sebelumnya gagal berturut-turut (otomatis)'
+        required: false
+        default: '0'
       uji_links:
         description: 'Mode uji: link yang dicoba diunduh saja (tanpa Telegram)'
         required: false
@@ -29,15 +37,62 @@ permissions:
   contents: read
   actions: write # untuk menyambung ke run berikutnya
 
-# Satu login server tidak boleh dipakai dua mesin sekaligus: satu run jalan, satu menunggu.
-concurrency:
-  group: pindah-dari-link
-  cancel-in-progress: false
-
 jobs:
+  # Jadwal berkala: cek murah (tanpa Telegram) apakah ada yang perlu dilanjutkan
+  cek:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      lanjut: ${{ steps.c.outputs.lanjut }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Lanjutkan hanya kalau: tidak ada run lain yang jalan/antre, dan run pemindahan terakhir
+          # (a) menandai masih ada yang tertunda dan sudah lewat ~5 jam 45 menit, atau (b) gagal/terhenti
+          # (kecuali masalah tetap seperti login server dicabut, atau sudah gagal 5x berturut-turut).
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          runs=$(gh api "repos/$R/actions/workflows/transfer.yml/runs?per_page=40")
+          aktif=$(echo "$runs" | jq --argjson me "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id != $me and .status != "completed")] | length')
+          go=0; gagal=0; alasan="tidak ada yang perlu dilanjutkan"
+          if [ "$aktif" -gt 0 ]; then
+            alasan="masih ada run lain yang jalan/antre"
+          else
+            for id in $(echo "$runs" | jq -r '.workflow_runs[] | select(.status == "completed") | .id'); do
+              job=$(gh api "repos/$R/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "pindah")' || true)
+              [ -z "$job" ] && continue
+              concl=$(echo "$job" | jq -r '.conclusion')
+              [ "$concl" = "skipped" ] && continue
+              step() { echo "$job" | jq -r --arg n "$1" '[.steps[] | select(.name == $n) | .conclusion][0] // ""'; }
+              if [ "$(step 'Berhenti karena masalah tetap')" = "success" ]; then alasan="login server/pengaturan perlu diperbaiki dari aplikasi"; break; fi
+              if [ "$concl" = "failure" ] || [ "$concl" = "cancelled" ]; then
+                gagal=$((gagal + 1))
+                if [ "$gagal" -ge 5 ]; then alasan="sudah gagal 5x berturut-turut, menunggu dijalankan dari aplikasi"; go=0; break; fi
+                go=1; alasan="run terakhir gagal/terhenti"; continue
+              fi
+              if [ "$gagal" -gt 0 ]; then break; fi
+              if [ "$(step 'Masih ada yang tertunda')" = "success" ]; then
+                end=$(date -d "$(echo "$job" | jq -r '.completed_at')" +%s)
+                if [ $(( $(date +%s) - end )) -ge $(( 345 * 60 )) ]; then go=1; alasan="ada pemindahan tertunda"; else alasan="pemindahan tertunda belum waktunya dicoba lagi"; fi
+              fi
+              break
+            done
+          fi
+          echo "Keputusan: $([ $go = 1 ] && echo lanjut || echo tidak) ($alasan)"
+          echo "lanjut=$go" >> "$GITHUB_OUTPUT"
+
   pindah:
+    needs: cek
+    if: always() && (github.event_name != 'schedule' || needs.cek.outputs.lanjut == '1')
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    # Satu login server tidak boleh dipakai dua mesin sekaligus: satu run jalan, satu menunggu.
+    concurrency:
+      group: pindah-dari-link
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -58,15 +113,24 @@ jobs:
 
       - name: Siapkan ruang kerja
         run: |
-          # Disk sementara /mnt biasanya lebih lega dari /
-          if [ -d /mnt ] && sudo mkdir -p /mnt/awk && sudo chown "$USER" /mnt/awk; then
+          df -h / /mnt 2>/dev/null || true
+          # Buang alat bawaan runner yang tidak dipakai supaya file besar (puluhan GB) muat
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/microsoft /opt/google \
+            /usr/local/lib/node_modules /opt/az /usr/share/miniconda 2>/dev/null || true
+          sudo docker image prune -af > /dev/null 2>&1 || true
+          sudo swapoff -a 2>/dev/null && sudo rm -f /mnt/swapfile /swapfile 2>/dev/null || true
+          # Pakai disk yang paling lega
+          root=$(df -B1 --output=avail / | tail -1); mnt=$( [ -d /mnt ] && df -B1 --output=avail /mnt | tail -1 || echo 0)
+          if [ "$mnt" -gt "$root" ] && sudo mkdir -p /mnt/awk && sudo chown "$USER" /mnt/awk; then
             echo "AWK_WORK=/mnt/awk" >> "$GITHUB_ENV"
           else
-            mkdir -p /tmp/awk && echo "AWK_WORK=/tmp/awk" >> "$GITHUB_ENV"
+            mkdir -p "$HOME/awk" && echo "AWK_WORK=$HOME/awk" >> "$GITHUB_ENV"
           fi
           df -h / /mnt 2>/dev/null || true
 
       - name: Pindahkan
+        id: pindah
         env:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
@@ -79,3 +143,25 @@ jobs:
           AWK_LINKS: ${{ inputs.uji_links }}
           AWK_UJI: ${{ inputs.uji_links != '' }}
         run: node server/transfer.js
+
+      # Penanda untuk jadwal berkala (langkah cek membaca hasil langkah-langkah ini)
+      - name: Masih ada yang tertunda
+        if: always() && steps.pindah.outputs.pending == '1'
+        run: echo "Masih ada pemindahan yang belum selesai, dilanjutkan jadwal berkala"
+      - name: Berhenti karena masalah tetap
+        if: always() && steps.pindah.outputs.fatal == '1'
+        run: echo "Login server atau pengaturan perlu diperbaiki dari aplikasi, tidak dicoba lagi otomatis"
+
+      - name: Coba lagi otomatis
+        if: failure() && steps.pindah.outputs.fatal != '1' && inputs.uji_links == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.gagal }}
+          CH: ${{ inputs.channel }}
+        run: |
+          n=$(( ${N:-0} + 1 ))
+          if [ "$n" -gt 2 ]; then echo "Sudah gagal $((n-1))x berturut-turut, dilanjutkan jadwal berkala nanti"; exit 0; fi
+          sleep 45
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/transfer.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[channel]=$CH" -f "inputs[gagal]=$n"
+          echo "Dijalankan ulang otomatis (percobaan $n)"

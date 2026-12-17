@@ -21,7 +21,7 @@ const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FIL
  * Ulangi panggilan Telegram yang gagal sementara. Tiap percobaan dibatasi `timeout` ms: sambungan yang
  * diam (tidak ada jawaban sama sekali) dianggap gagal, dicatat, dan `heal` (sambung ulang) dipanggil.
  */
-export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 0, heal = null, what = '' } = {}) {
+export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 0, heal = null, what = '', maxFlood = Infinity } = {}) {
   for (let a = 0; ; a++) {
     if (signal?.aborted) throw new Error('CANCELLED');
     let timer;
@@ -33,6 +33,7 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
     } catch (e) {
       if (signal?.aborted) throw new Error('CANCELLED');
       if (e.seconds) { // FLOOD_WAIT_X / SLOWMODE_WAIT_X
+        if (e.seconds > maxFlood) throw e; // pemanggil memilih melewati, bukan menunggu lama
         log(`Telegram minta jeda ${e.seconds} detik${what ? ` (${what})` : ''}`);
         await sleep(e.seconds * 1000 + 1000);
         continue;
@@ -59,6 +60,18 @@ export class Drive {
     this.folders = new Map(); // id -> { id, n, p, t }
     this.files = new Map(); // id -> { id, n, p, s, t, c, parts: [{i, msgId, size}] }
     this.healing = null;
+    this.ups = []; // sambungan tambahan khusus unggah bagian file (lebih cepat dari satu sambungan)
+  }
+
+  /** Pakai sambungan Telegram tambahan untuk mengirim bagian file bersamaan. */
+  useUploaders(clients) {
+    this.ups = clients.map((c) => ({ c, bad: 0 }));
+  }
+
+  /** Sambungan untuk pekerja unggah ke-w: bergiliran di semua sambungan yang masih sehat. */
+  upClient(w) {
+    const all = [{ c: this.client, main: true }, ...this.ups.filter((u) => u.bad < 3)];
+    return all[w % all.length];
   }
 
   /** Sambung ulang ke Telegram (sekali untuk semua pemanggil yang menunggu). */
@@ -254,20 +267,33 @@ export class Drive {
     const big = len > 10 * 1024 * 1024;
     const fileId = generateRandomLong();
     const partLen = (i) => Math.min(UP_PART, len - i * UP_PART);
-    const sendPart = async (i) => {
+    const sendPart = async (i, w = 0) => {
       const buf = Buffer.alloc(partLen(i));
       const { bytesRead } = await fh.read(buf, 0, buf.length, start + i * UP_PART);
       if (bytesRead !== buf.length) throw new Error('File sumber terbaca tidak lengkap');
-      await retry(() => this.client.invoke(big
+      const req = () => (big
         ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes: buf })
-        : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes: buf })), { signal, ...this.rt(`bagian ${i + 1}/${total} ${name}`, 60000) });
+        : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes: buf }));
+      const u = this.upClient(w);
+      if (!u.main) {
+        // Sambungan tambahan: dicoba sebentar saja, kalau bermasalah bagian ini dikirim lewat sambungan utama
+        try {
+          await retry(() => u.c.invoke(req()), { signal, tries: 0, timeout: 60000, maxFlood: 30 });
+          u.bad = 0;
+          return;
+        } catch (e) {
+          if (signal?.aborted) throw e;
+          if (++u.bad === 3) this.log(`Satu sambungan unggah tambahan bermasalah (${e.errorMessage || e.message}), tidak dipakai lagi`);
+        }
+      }
+      await retry(() => this.client.invoke(req()), { signal, ...this.rt(`bagian ${i + 1}/${total} ${name}`, 60000) });
     };
     let next = 0, sent = 0, lastT = 0;
-    const work = async () => {
+    const work = async (_, w) => {
       while (next < total) {
         if (signal?.aborted) throw new Error('CANCELLED');
         const i = next++;
-        await sendPart(i);
+        await sendPart(i, w);
         sent += partLen(i);
         const now = Date.now();
         if (now - lastT > 1000 || sent === len) { lastT = now; onProg?.(sent); }
@@ -312,17 +338,17 @@ export class Drive {
     return [...out.values()];
   }
 
-  async job(msgId) {
-    const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }), this.rt('baca catatan'));
+  async job(msgId, o = {}) {
+    const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }), { ...this.rt('baca catatan'), ...o });
     const j = m && parseJob(m.message);
     return j ? { ...j, msgId } : null;
   }
 
-  async saveJob(job) {
+  async saveJob(job, { maxFlood } = {}) {
     const { msgId, ...data } = job;
     const text = jobText(data);
     try {
-      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6, ...this.rt('simpan progres') });
+      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6, ...this.rt('simpan progres'), maxFlood });
     } catch (e) {
       if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
     }

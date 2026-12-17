@@ -274,7 +274,11 @@ async function gfetch(id, name, key, dir, o = {}) {
   } else {
     await gdown(id, dir, o);
   }
-  return walk(dir);
+  const files = await walk(dir);
+  // Google kadang membalas file kosong (atau halaman HTML) saat batas unduhannya habis: dicoba lagi nanti
+  const sizes = await Promise.all(files.map((f) => fs.stat(f.abs).then((st) => st.size, () => 0)));
+  if (!files.length || sizes.every((n) => n === 0)) throw new QuotaError('Google belum mengizinkan file ini diunduh (kemungkinan batas unduhan), dicoba lagi nanti');
+  return files;
 }
 
 /** Nama file aman untuk disk Linux (nama asli tetap dipakai di Drive). */
