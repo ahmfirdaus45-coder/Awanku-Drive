@@ -1,6 +1,7 @@
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
-import { saveItem, blobOf, openFile, native } from './save.js';
+import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
+import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared } from './share.js';
 import { bgSet } from './bg.js';
 import { esc, ic, kind, fmt, day } from './ui.js';
@@ -273,10 +274,16 @@ export function startDrive(root, { onLogout }) {
     toast(`${okL.length} item dipulihkan${failNote(fail)}`);
   }
   async function bulkDownload() {
+    const list = selItems().filter((x) => !x.t);
     const seen = new Map();
-    for (const it of selItems()) for (const x of it.k === 'folder' ? desc(it.id) : [it]) if (x.k === 'file' && !x.broken && !x.t) seen.set(x.id, x);
+    for (const it of list) for (const x of it.k === 'folder' ? desc(it.id) : [it]) if (x.k === 'file' && !x.broken && !x.t) seen.set(x.id, x);
     const files = [...seen.values()];
     clearSel();
+    // Folder, atau banyak file di web/desktop: satu file ZIP (browser hanya mengizinkan satu dialog simpan per klik)
+    if (list.some((x) => x.k === 'folder') || (!native && files.length > 1)) {
+      const name = list.length === 1 ? `${zipSafe(list[0].n)}.zip` : `Awanku Drive ${new Date().toISOString().slice(0, 10)}.zip`;
+      return downloadZip(list, name);
+    }
     for (const it of files) await download(it);
   }
 
@@ -342,6 +349,7 @@ export function startDrive(root, { onLogout }) {
     }
     const A = [{ i: 'open', t: 'Buka', f: () => openItem(it) }];
     if (it.k !== 'folder') A.push({ i: 'dl', t: 'Unduh ke perangkat', f: () => download(it) });
+    else A.push({ i: 'dl', t: 'Unduh sebagai ZIP', f: () => downloadZip([it], `${zipSafe(it.n)}.zip`) });
     if (it.k !== 'folder' && native) A.push({ i: 'ext', t: 'Buka di aplikasi lain', f: () => download(it, { open: true }) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
@@ -626,6 +634,54 @@ export function startDrive(root, { onLogout }) {
     }
     showJobs();
     if (open && j.uri) openLocal(j);
+  }
+  /** Susun isi ZIP dari item terpilih: folder beserta seluruh isinya (kecuali yang di sampah). */
+  function zipEntries(list) {
+    const kids = new Map();
+    for (const x of items.values()) {
+      if (x.t) continue;
+      const p = pid(x);
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(x);
+    }
+    const used = new Map();
+    const usedIn = (pre) => { if (!used.has(pre)) used.set(pre, new Set()); return used.get(pre); };
+    const entries = [];
+    let skipped = 0;
+    const seen = new Set();
+    const add = (x, pre) => {
+      if (seen.has(x.id) || x.t) return;
+      seen.add(x.id);
+      if (x.k === 'folder') {
+        const p = `${pre}${uniqueIn(usedIn(pre), zipSafe(x.n), true)}/`;
+        entries.push({ path: p, dir: true, item: x });
+        for (const c of (kids.get(x.id) || []).sort((a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }))) add(c, p);
+      } else if (x.broken) skipped++;
+      else entries.push({ path: pre + uniqueIn(usedIn(pre), zipSafe(x.n)), item: x });
+    };
+    for (const x of list) add(x, '');
+    return { entries, skipped };
+  }
+  async function downloadZip(list, name) {
+    const { entries, skipped } = zipEntries(list);
+    const files = entries.filter((e) => !e.dir);
+    if (!entries.length) return toast('Tidak ada file yang bisa diunduh');
+    upMin = false;
+    const j = { type: 'dl', name, size: files.reduce((a, e) => a + (e.item.s || 0), 0), mime: 'application/zip', st: 'go', p: 0, ac: new AbortController() };
+    jobs.push(j);
+    showJobs();
+    try {
+      const r = await saveZip(name, entries, (p) => { j.p = p; showSoon(); }, j.ac.signal);
+      j.st = 'ok';
+      j.msg = `${files.length} file · tersimpan di ${r.where}`;
+      j.uri = r.uri || '';
+    } catch (e) {
+      console.error(e);
+      j.st = 'cancel';
+      j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
+    }
+    showJobs();
+    if (skipped) toast(`${skipped} file yang upload-nya belum selesai tidak ikut dimasukkan`);
   }
   function openLocal(j) {
     openFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka file'));
