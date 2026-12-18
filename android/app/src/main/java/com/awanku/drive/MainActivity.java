@@ -55,6 +55,27 @@ public class MainActivity extends BridgeActivity {
         super.onDestroy();
     }
 
+    /**
+     * Kabari halaman saat aplikasi ditinggal/dibuka lagi. Selama transfer berjalan WebView sengaja
+     * selalu "terlihat" (KeepAliveWebView), jadi visibilitychange di web tidak bisa dipakai untuk kunci app.
+     */
+    @Override
+    public void onPause() {
+        super.onPause();
+        appState("pause");
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        appState("resume");
+    }
+
+    private void appState(String s) {
+        WebView w = getBridge() != null ? getBridge().getWebView() : null;
+        if (w != null) w.evaluateJavascript("window.awkAppState&&window.awkAppState('" + s + "')", null);
+    }
+
     /** Ke latar, bukan ditutup paksa: upload/unduhan yang masih jalan tidak ikut mati. */
     private void leave() {
         if (!moveTaskToBack(true)) finish();

@@ -7,6 +7,8 @@ import { readPrefs } from './prefs.js';
 
 const NP = Capacitor.isNativePlatform() ? registerPlugin('NativePlayer') : null;
 export const hasNativePlayer = () => !!NP;
+// Layar kunci muncul: tutup pemutar (posisi tonton tetap tersimpan lewat event closed)
+if (NP && typeof window !== 'undefined') window.addEventListener('awk-lock', () => { NP.close().catch(() => {}); });
 
 let wired = null;
 let onClosed = null;

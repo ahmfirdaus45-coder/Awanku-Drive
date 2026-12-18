@@ -20,7 +20,12 @@ let forgot = null;
 let bioInfo = null;
 
 /** Lewati kunci sekali (mis. saat membuka pemilih file sistem yang membuat app "ditinggal"). */
-export function skipLockOnce(ms = 10 * 60 * 1000) { skipUntil = Date.now() + ms; }
+export function skipLockOnce(ms = 10 * 60 * 1000) {
+  skipUntil = Date.now() + ms;
+  // Browser desktop tidak menganggap dialog pilih file sebagai "ditinggal": begitu jendela fokus lagi,
+  // pengecualian ini habis, supaya kunci tidak terlewat saat tab ditinggal sungguhan nanti.
+  if (!L) window.addEventListener('focus', () => setTimeout(() => { skipUntil = 0; }, 2000), { once: true });
+}
 export const lockOn = () => cfg.on;
 /** Matikan kunci (dipakai saat keluar dari akun). */
 export function clearLock() { put({ ...DEF }); cfg = get(); ls.set(BG, 0); }
@@ -43,17 +48,18 @@ async function bio() {
 export function initLock({ onForgot }) {
   forgot = onForgot;
   if (cfg.on) show();
-  document.addEventListener('visibilitychange', () => {
-    if (!cfg.on) return;
-    if (document.visibilityState === 'hidden') {
-      if (!locked) ls.set(BG, Date.now());
-    } else if (!locked) {
-      const at = ls.get(BG);
-      ls.set(BG, 0);
-      if (Date.now() < skipUntil) { skipUntil = 0; return; }
-      if (needLock(cfg, at)) show();
-    }
-  });
+  const left = () => { if (cfg.on && !locked && !ls.get(BG)) ls.set(BG, Date.now()); };
+  const back = () => {
+    if (!cfg.on || locked) return;
+    const at = ls.get(BG);
+    ls.set(BG, 0);
+    if (Date.now() < skipUntil) { skipUntil = 0; return; }
+    if (needLock(cfg, at)) show();
+  };
+  document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? left() : back()));
+  // Di APK, halaman sengaja tetap "terlihat" selama upload/unduhan supaya tidak diperlambat, jadi
+  // visibilitychange tidak muncul. Aktivitas Android mengabari langsung saat app ditinggal/dibuka lagi.
+  window.awkAppState = (s) => (s === 'pause' ? left() : back());
 }
 
 function unlock() {
@@ -75,6 +81,8 @@ async function tryBio(el) {
 function show() {
   if (locked && document.getElementById('lk')) return;
   locked = true;
+  // Pemutar video bawaan tampil di atas halaman: tutup dulu supaya tidak terlihat di atas layar kunci
+  window.dispatchEvent(new Event('awk-lock'));
   document.documentElement.classList.add('lk-on');
   const el = document.createElement('div');
   el.id = 'lk';
