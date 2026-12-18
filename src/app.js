@@ -495,6 +495,7 @@ export function startDrive(root, { onLogout }) {
       if (list.length > 2) msg(`Memproses ${okL.length + fail} dari ${list.length}…`);
     }
     msg('');
+    treeC = null; // pohon folder dibuat ulang: tanpa ini item yang baru dipindah/dibuang masih tampil di tempat lama
     render();
     return { okL, fail };
   }
@@ -511,16 +512,7 @@ export function startDrive(root, { onLogout }) {
     for (const it of list) { exclude.add(it.id); if (it.k === 'folder') desc(it.id).forEach((x) => exclude.add(x.id)); }
     folderPicker({
       title: `Pindahkan ${list.length} item`, exclude, initial: st.tab === 'home' ? st.folder : 'root', ok: 'Pindahkan',
-      onOk: async (dest) => {
-        const used = namesIn(dest);
-        let ren = 0;
-        const { okL, fail } = await bulk(list.filter((it) => pid(it) !== dest), (it) => {
-          const patch = movePatch(it, dest, used);
-          if (patch.n) ren++;
-          return tg.editMeta(it, patch).then(() => moveVersions(it, dest));
-        });
-        toast(`${okL.length} item dipindahkan${failNote(fail)}${ren ? `, ${ren} diberi nama baru karena namanya sudah ada` : ''}`);
-      },
+      onOk: (dest) => moveItems(list, dest),
     });
   }
   async function bulkTrash() {
@@ -850,11 +842,38 @@ export function startDrive(root, { onLogout }) {
     const exclude = new Set([it.id, ...(it.k === 'folder' ? desc(it.id).map((x) => x.id) : [])]);
     folderPicker({
       title: `Pindahkan "${it.n}"`, exclude, initial: it.p || 'root', ok: 'Pindahkan',
-      onOk: (sel) => {
-        if (sel === pid(it)) return;
-        const patch = movePatch(it, sel, namesIn(sel, it.id));
-        act(async () => { await tg.editMeta(it, patch); await moveVersions(it, sel); toast(patch.n ? `Dipindahkan sebagai "${patch.n}"` : 'Dipindahkan'); });
-      },
+      onOk: (sel) => moveItems([it], sel),
+    });
+  }
+  /**
+   * Pindahkan item ke `dest` lalu tawarkan Urungkan (seperti Google Drive): item kembali ke folder asal
+   * dengan nama lamanya, kecuali folder asal sudah dihapus atau namanya sudah dipakai.
+   */
+  async function moveItems(list, dest) {
+    const todo = list.filter((it) => items.has(it.id) && pid(it) !== dest);
+    if (!todo.length) return;
+    const used = namesIn(dest);
+    const back = new Map(todo.map((it) => [it.id, { p: pid(it), n: it.n }]));
+    let ren = 0;
+    const { okL, fail } = await bulk(todo, (it) => {
+      const patch = movePatch(it, dest, used);
+      if (patch.n) ren++;
+      return tg.editMeta(it, patch).then(() => moveVersions(it, dest));
+    });
+    if (!okL.length) return toast(`Gagal memindahkan${failNote(fail)}`);
+    const where = dest === 'root' ? 'Drive Saya' : items.get(dest)?.n || 'folder';
+    const one = okL.length === 1 && todo.length === 1;
+    const text = one
+      ? `${ren ? `Dipindahkan ke "${where}" sebagai "${okL[0].n}"` : `"${okL[0].n}" dipindahkan ke "${where}"`}`
+      : `${okL.length} item dipindahkan ke "${where}"${failNote(fail)}${ren ? `, ${ren} diberi nama baru karena namanya sudah ada` : ''}`;
+    toast(text, 'Urungkan', async () => {
+      const r = await bulk(okL.filter((it) => items.has(it.id)), (it) => {
+        const b = back.get(it.id);
+        const to = b.p === 'root' || (items.get(b.p) && !items.get(b.p).t) ? b.p : 'root';
+        const n = uniqueName(namesIn(to, it.id), b.n, it.k === 'folder');
+        return tg.editMeta(it, n === it.n ? { p: to } : { p: to, n }).then(() => moveVersions(it, to));
+      });
+      toast(`${r.okL.length} item dikembalikan${failNote(r.fail)}`);
     });
   }
   function shareDlg(files) {
