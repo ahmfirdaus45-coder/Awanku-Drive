@@ -8,7 +8,7 @@ import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releas
 import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js';
-import { openShare, openShareSettings, shareSummary } from './sharelink.js';
+import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, fmt, day, group, GROUPS, typesFor, typeFor } from './ui.js';
@@ -190,6 +190,7 @@ export function startDrive(root, { onLogout }) {
         all.forEach((it) => items.delete(it.id));
         dropIndex(all.map((it) => it.id));
         forgetOffline(all.map((it) => it.id));
+        stopSharesOf(all.map((it) => it.id));
         treeC = null;
         render();
         toast(`${expired.length} item yang sudah 30 hari di sampah dihapus otomatis`);
@@ -791,7 +792,9 @@ export function startDrive(root, { onLogout }) {
       all.forEach((it) => items.delete(it.id));
       dropIndex(all.map((it) => it.id));
       forgetOffline(all.map((it) => it.id));
-      toast(`${all.length} item dihapus permanen`);
+      // Link yang pernah dibagikan untuk file ini ikut mati
+      const links = await stopSharesOf(all.map((it) => it.id));
+      toast(`${all.length} item dihapus permanen${links ? `, ${links} link bagikan ikut dihentikan` : ''}`);
     }, 'Gagal menghapus');
   }
   function emptyTrash() {
