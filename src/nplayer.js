@@ -4,6 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { readAt, errText } from './tg.js';
 import { resumeAt, rememberPos } from './resume.js';
 import { readPrefs } from './prefs.js';
+import { subMime } from './subs.js';
 
 const NP = Capacitor.isNativePlatform() ? registerPlugin('NativePlayer') : null;
 export const hasNativePlayer = () => !!NP;
@@ -46,13 +47,15 @@ export function clearPos() { try { localStorage.removeItem(LS_KEY); } catch {} }
 /**
  * Putar video di pemutar bawaan. closed(id, next) dipanggil saat pemutar ditutup; next = true kalau penonton
  * memilih (atau hitung mundur memutar) video berikutnya. nextItem: video sesudahnya di folder yang sama, kalau ada.
+ * subs: subtitel terpisah [{ text, ext, label, lang }] (lihat subs.js).
  */
-export async function playNative(it, closed, nextItem = null) {
+export async function playNative(it, closed, nextItem = null, subs = []) {
   await wire();
   onClosed = closed;
   const P = readPrefs();
   await NP.open({
     id: it.id, name: it.n, size: it.s, startMs: P.resume ? resumeAt(load(), it.id) : 0,
     ...(nextItem ? { nextName: nextItem.n, autoNext: P.autoNext } : {}),
+    ...(subs.length ? { subs: subs.map((x) => ({ data: x.text, mime: subMime(x.ext), label: x.label, lang: x.lang })) } : {}),
   });
 }
