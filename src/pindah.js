@@ -1,5 +1,6 @@
 // Layar "Pindah dari link": tempel link, server (GitHub Actions) yang mengunduh lalu mengunggah ke Drive.
 // HP cuma mengirim daftar link. Prosesnya tetap jalan walau aplikasi ditutup atau HP mati.
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { remote, errText } from './tg.js';
 import { get as savedGet } from './session.js';
 import { splitLinks, classify } from '../server/links.js';
@@ -8,6 +9,9 @@ import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
 import './pindah.css';
 
+const native = Capacitor.isNativePlatform();
+const Opener = native ? registerPlugin('Opener') : null;
+const openOut = (url) => (native ? Opener.openUrl({ url }).catch(() => window.open(url, '_blank')) : window.open(url, '_blank', 'noopener'));
 const BASE = (import.meta.env.VITE_UPDATE_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '');
 const KEY = 'awk_tkey';
 const LS = {
@@ -22,6 +26,7 @@ const ERR = {
   tidak_ditemukan: 'Workflow pemindahan belum ada di GitHub.',
   sesi_tidak_valid: 'Login server tidak valid. Coba sambungkan lagi.',
   kunci_google_tidak_valid: 'Kunci Google API tidak valid.',
+  google_belum_diatur: 'GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET belum dipasang di Vercel.',
 };
 const eText = (e) => ERR[e?.code] || (e?.code === 'jaringan' ? 'Server Vercel tidak bisa dihubungi. Cek internet.' : errText(e));
 
@@ -100,11 +105,15 @@ export function openPindah(h) {
     clearTimeout(timer);
     mo.disconnect();
     remote('cancelLinkServer').catch(() => {});
+    document.removeEventListener('visibilitychange', onVis);
     if (changed) h.onDone?.();
     h.onClose?.();
   });
   mo.observe(ov, { attributes: true, childList: true });
   const body = () => ov.querySelector('#pdb');
+  // Kembali dari browser setelah login Google: status langsung diperbarui
+  const onVis = () => { if (document.visibilityState === 'visible' && alive) refreshSrv().then(() => { if (view === 'setup') render(); }); };
+  document.addEventListener('visibilitychange', onVis);
 
   const running = () => (srv?.runs || []).some((r) => r.st === 'antre' || r.st === 'jalan');
   const setupOk = () => !srvErr && srv?.ready?.session !== false;
@@ -129,7 +138,8 @@ export function openPindah(h) {
       if (wait.length === act.length) {
         const t = Math.min(...wait.map((j) => j.ra));
         const jam = new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        return `<div class="pok"><i class="dot"></i>Menunggu batas unduhan pulih, dilanjutkan otomatis sekitar pukul ${esc(jam)}</div>`;
+        const tip = srv.ready && !srv.ready.google ? ' <button class="lnk" data-a="setup">Sambungkan Google supaya lebih jarang dibatasi</button>' : '';
+        return `<div class="pok"><i class="dot"></i><span>Menunggu batas unduhan pulih, dilanjutkan otomatis sekitar pukul ${esc(jam)}.${tip}</span></div>`;
       }
       return `<div class="pwarn">${ic('info')}<span>Server belum jalan. Biasanya menyambung sendiri dalam beberapa jam; tekan Jalankan untuk mulai sekarang.</span><button class="btn p" data-a="kick">Jalankan</button></div>`;
     }
@@ -217,8 +227,13 @@ export function openPindah(h) {
         <p class="pm">${ready ? (ready.session ? 'Sudah tersambung.' : 'Belum tersambung.') : ''}</p>
         <button class="btn p" data-a="link" ${srvErr ? 'disabled' : ''}>${ready?.session ? 'Sambungkan ulang' : 'Sambungkan login server'}</button>
       </div>
-      <div class="pstep"><b>3. Kunci Google API (opsional)</b>
-        <p>Tanpa kunci ini, folder Google Drive hanya terbaca 50 item per folder. Buat kunci di Google Cloud Console (aktifkan Google Drive API), lalu tempel di sini.</p>
+      <div class="pstep"><b>3. Login Google (disarankan)</b>
+        <p>Server mengunduh dari Google Drive pakai akun Google kamu, jadi jauh lebih jarang kena batas unduhan dibanding unduhan tanpa login. Izinnya cuma melihat dan mengunduh file, tidak bisa mengubah atau menghapus. Login tersimpan terkunci di GitHub.</p>
+        <p class="pm">${ready ? (ready.google ? 'Sudah tersambung.' : ready.gcfg === false ? 'Pasang GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di Vercel dulu, lalu Redeploy.' : 'Belum tersambung.') : ''}</p>
+        <div class="row"><button class="btn p" data-a="gconn" ${srvErr || ready?.gcfg === false ? 'disabled' : ''}>${ready?.google ? 'Sambungkan ulang' : 'Sambungkan Google'}</button>${ready?.google ? '<button class="btn" data-a="gdisc">Putuskan</button>' : ''}</div>
+      </div>
+      <div class="pstep"><b>4. Kunci Google API (opsional)</b>
+        <p>Dipakai kalau login Google belum disambungkan. Tanpa keduanya, folder Google Drive hanya terbaca 50 item per folder. Buat kunci di Google Cloud Console (aktifkan Google Drive API), lalu tempel di sini.</p>
         <div class="pkey"><input id="pg" placeholder="${ready?.gkey ? 'Sudah terpasang' : 'AIza…'}" autocomplete="off"><button class="btn" data-a="gkey" ${srvErr ? 'disabled' : ''}>Simpan</button></div>
       </div>
       <button class="btn" data-a="back">Kembali</button>`;
@@ -375,6 +390,22 @@ export function openPindah(h) {
       await refreshSrv();
       render();
     } else if (a === 'link') linkServer();
+    else if (a === 'gconn') {
+      b.disabled = true;
+      try { const r = await api('POST', { act: 'gstart' }); openOut(r.url); toast('Login di Google, lalu kembali ke sini'); }
+      catch (err) { toast(eText(err)); }
+      b.disabled = false;
+    } else if (a === 'gdisc') {
+      if (!confirm('Putuskan login Google dari server? Pemindahan Google Drive kembali pakai cara tanpa login.')) return;
+      b.disabled = true;
+      try {
+        await api('POST', { act: 'gstop' });
+        toast('Login Google diputus. Untuk mencabut izinnya sepenuhnya, hapus Awanku Drive di halaman izin akun Google.');
+        openOut('https://myaccount.google.com/connections');
+        await refreshSrv();
+      } catch (err) { toast(eText(err)); }
+      render();
+    }
     else if (a === 'gkey') {
       const v = body().querySelector('#pg').value.trim();
       if (!v) return;

@@ -69,7 +69,7 @@ function watchSize(dir, onProg) {
 const QUOTA_RE = /downloadQuotaExceeded|quota.?exceeded|Too many users have viewed|rate.?limit|userRateLimitExceeded|EOVERQUOTA|bandwidth limit|over ?quota|HTTP\/[\d.]+ 429|status=429/i;
 
 /** Unduh link langsung dengan aria2 (banyak koneksi). */
-export async function aria2(url, dir, { name, signal, onProg, conns = 16 } = {}) {
+export async function aria2(url, dir, { name, signal, onProg, conns = 16, headers = [], cont = false } = {}) {
   await fs.mkdir(dir, { recursive: true });
   const args = [
     '--dir', dir, '-x', String(conns), '-s', String(conns), '-k', '8M', '--file-allocation=none',
@@ -78,6 +78,8 @@ export async function aria2(url, dir, { name, signal, onProg, conns = 16 } = {})
     '--allow-overwrite=true', '--auto-file-renaming=false', '--content-disposition-default-utf8=true',
     '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AwankuDrive',
   ];
+  for (const h of headers) args.push('--header', h);
+  if (cont) args.push('--continue=true');
   if (name) args.push('--out', name);
   args.push(url);
   const stop = watchSize(dir, onProg);
@@ -87,7 +89,7 @@ export async function aria2(url, dir, { name, signal, onProg, conns = 16 } = {})
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Batas unduhan sumber tercapai');
       const http = /status=(\d{3})/.exec(r.out)?.[1];
-      throw new Error(http ? `Server sumber menolak (HTTP ${http})` : `Unduhan gagal: ${lastLine(r.out)}`);
+      throw Object.assign(new Error(http ? `Server sumber menolak (HTTP ${http})` : `Unduhan gagal: ${lastLine(r.out)}`), { http: http ? Number(http) : 0 });
     }
   } finally {
     stop();
@@ -129,45 +131,95 @@ export async function megadl(url, dir, { signal, onProg } = {}) {
 
 const lastLine = (s) => String(s || '').trim().split('\n').filter(Boolean).pop()?.slice(0, 200) || 'tidak diketahui';
 
-// ---------- Google Drive API (pakai kunci API untuk file/folder publik) ----------
-async function gget(url, { signal } = {}) {
+// ---------- Google Drive API ----------
+// cred = { key?: kunci API (file/folder publik), auth?: pemberi token login Google (izin baca Drive) }.
+// Login Google didahulukan: unduhan dihitung atas akun pemilik, bukan unduhan anonim dari server GitHub.
+const credOf = (x) => (typeof x === 'string' ? { key: x } : x || {});
+
+/** { qs, headers, tok } untuk satu permintaan, atau null kalau tidak ada kunci maupun login. */
+export async function gAccess(x) {
+  const c = credOf(x);
+  const tok = c.auth ? await c.auth() : null;
+  if (tok) return { qs: '', headers: { Authorization: `Bearer ${tok}` }, tok };
+  if (c.key) return { qs: `&key=${encodeURIComponent(c.key)}`, headers: {}, tok: null };
+  return null;
+}
+
+async function gget(url, x, { signal, f = fetch } = {}) {
+  const c = credOf(x);
   for (let a = 0; ; a++) {
-    const r = await fetch(url, { signal });
+    const acc = (await gAccess(c)) || { qs: '', headers: {} };
+    const r = await f(url + acc.qs, { signal, headers: acc.headers });
     if (r.ok) return r.json();
     const j = await r.json().catch(() => ({}));
     const reason = j?.error?.errors?.[0]?.reason || j?.error?.status || '';
+    if (r.status === 401 && acc.tok && c.auth?.fresh && a < 2) { await c.auth.fresh(); continue; }
     if ((r.status === 403 || r.status === 429) && /rate|quota/i.test(reason) && a < 6) { await sleep(5000 * (a + 1)); continue; }
     if (r.status >= 500 && a < 4) { await sleep(3000 * (a + 1)); continue; }
-    if (r.status === 404) throw new Error('Tidak ditemukan atau tidak dibagikan publik');
+    if (r.status === 404) throw new Error(acc.tok ? 'Tidak ditemukan, atau akun Google yang disambungkan tidak punya akses' : 'Tidak ditemukan atau tidak dibagikan publik');
     if (/keyInvalid|API_KEY_INVALID/i.test(JSON.stringify(j))) throw new Error('Kunci Google API tidak valid');
-    if (/accessNotConfigured|SERVICE_DISABLED/i.test(JSON.stringify(j))) throw new Error('Google Drive API belum diaktifkan untuk kunci ini');
+    if (/accessNotConfigured|SERVICE_DISABLED/i.test(JSON.stringify(j))) throw new Error('Google Drive API belum diaktifkan di project Google Cloud');
     throw new Error(`Google Drive API ${r.status} ${reason}`.trim());
   }
 }
 
-export async function gMeta(id, key, opts) {
-  return gget(`${GAPI}/files/${id}?supportsAllDrives=true&fields=id,name,mimeType,size&key=${encodeURIComponent(key)}`, opts);
+export async function gMeta(id, cred, opts) {
+  return gget(`${GAPI}/files/${id}?supportsAllDrives=true&fields=id,name,mimeType,size`, cred, opts);
 }
 
 /** Daftar isi folder Google Drive secara rekursif. */
-export async function gList(folderId, key, { signal, rel = [], depth = 0 } = {}) {
+export async function gList(folderId, cred, { signal, rel = [], depth = 0, f } = {}) {
   const out = [];
   let token = '';
   do {
     const q = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
-    const j = await gget(`${GAPI}/files?q=${q}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)&key=${encodeURIComponent(key)}${token ? `&pageToken=${token}` : ''}`, { signal });
-    for (const f of j.files || []) {
-      let { id, mimeType } = f;
-      if (mimeType === 'application/vnd.google-apps.shortcut' && f.shortcutDetails) { id = f.shortcutDetails.targetId; mimeType = f.shortcutDetails.targetMimeType; }
+    const j = await gget(`${GAPI}/files?q=${q}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)${token ? `&pageToken=${token}` : ''}`, cred, { signal, f });
+    for (const x of j.files || []) {
+      let { id, mimeType } = x;
+      if (mimeType === 'application/vnd.google-apps.shortcut' && x.shortcutDetails) { id = x.shortcutDetails.targetId; mimeType = x.shortcutDetails.targetMimeType; }
       if (mimeType === GFOLDER) {
-        if (depth < 30) out.push(...(await gList(id, key, { signal, rel: [...rel, f.name], depth: depth + 1 })));
+        if (depth < 30) out.push(...(await gList(id, cred, { signal, rel: [...rel, x.name], depth: depth + 1, f })));
       } else {
-        out.push({ id, name: f.name, size: f.size != null ? Number(f.size) : null, rel, gdoc: mimeType.startsWith('application/vnd.google-apps.') });
+        out.push({ id, name: x.name, size: x.size != null ? Number(x.size) : null, rel, gdoc: mimeType.startsWith('application/vnd.google-apps.') });
       }
     }
     token = j.nextPageToken || '';
   } while (token);
   return out;
+}
+
+/** Alasan penolakan Google untuk unduhan (mis. downloadQuotaExceeded), dibaca dengan permintaan 1 byte. */
+async function gReason(url, headers, f = fetch) {
+  try {
+    const r = await f(url, { headers: { ...headers, Range: 'bytes=0-0' } });
+    if (r.ok) return '';
+    const j = await r.json().catch(() => ({}));
+    return j?.error?.errors?.[0]?.reason || j?.error?.status || '';
+  } catch {
+    return '';
+  }
+}
+
+/** Unduh lewat Drive API (aria2, banyak koneksi). Token yang habis di tengah unduhan diperbarui lalu dilanjutkan. */
+async function gapiFetch(id, name, x, dir, o = {}) {
+  const c = credOf(x);
+  for (let a = 0; ; a++) {
+    const acc = await gAccess(c);
+    if (!acc) throw new Error('Tidak ada kunci atau login Google');
+    const url = `${GAPI}/files/${id}?alt=media&supportsAllDrives=true&acknowledgeAbuse=true${acc.qs}`;
+    try {
+      await aria2(url, dir, { ...o, name, headers: acc.tok ? [`Authorization: Bearer ${acc.tok}`] : [], cont: a > 0 });
+      return;
+    } catch (e) {
+      if (e.quota || o.signal?.aborted) throw e;
+      if (e.http === 401 && acc.tok && c.auth?.fresh && a < 3) { await c.auth.fresh(); continue; }
+      if (e.http === 403 || e.http === 429) {
+        const reason = await gReason(url, acc.headers);
+        if (/quota|rate/i.test(reason)) throw new QuotaError('Google membatasi unduhan file ini untuk sementara');
+      }
+      throw e;
+    }
+  }
 }
 
 /** Daftar isi folder Google Drive tanpa kunci API (lewat gdown; terbatas 50 item per folder). */
@@ -201,15 +253,16 @@ print("AWKLIST" + json.dumps([{"id": f.id, "path": f.path} for f in (fs or [])])
  * Isi sebuah link -> { title, folder: bool, entries: [...], note }
  * entry: { key, rel: [...], name|null, size|null, skip?: alasan, fetch(dir, {signal, onProg}) -> [{abs, rel, name}] }
  */
-export async function resolveLink(link, { gkey, tmp, signal, log = console.log } = {}) {
+export async function resolveLink(link, { gkey, gauth, tmp, signal, log = console.log } = {}) {
   const c = classify(link);
+  const cred = { key: gkey || '', auth: gauth || null };
   if (!c) throw new Error('Link tidak dikenali');
   if (c.kind === 'gdrive-folder') {
     const id = /folders\/([\w-]+)/.exec(c.url)[1];
     let title, files, note = '';
-    if (gkey) {
-      title = (await gMeta(id, gkey, { signal })).name;
-      files = await gList(id, gkey, { signal });
+    if (await gAccess(cred)) {
+      title = (await gMeta(id, cred, { signal })).name;
+      files = await gList(id, cred, { signal });
     } else {
       const r = await gListNoKey(c.url, path.join(tmp, 'list'), { signal });
       title = r.title;
@@ -227,21 +280,21 @@ export async function resolveLink(link, { gkey, tmp, signal, log = console.log }
         name: f.name,
         size: f.size,
         skip: f.gdoc ? 'Dokumen Google (Docs/Sheets) tidak bisa diunduh sebagai file' : null,
-        fetch: (dir, o) => gfetch(f.id, f.name, gkey, dir, o),
+        fetch: (dir, o) => gfetch(f.id, f.name, cred, dir, o),
       })),
     };
   }
   if (c.kind === 'gdrive') {
     const id = new URL(c.url).searchParams.get('id');
     let name = null, size = null;
-    if (gkey) {
-      const m = await gMeta(id, gkey, { signal });
-      if (m.mimeType === GFOLDER) return resolveLink(`https://drive.google.com/drive/folders/${id}`, { gkey, tmp, signal, log });
+    if (await gAccess(cred)) {
+      const m = await gMeta(id, cred, { signal });
+      if (m.mimeType === GFOLDER) return resolveLink(`https://drive.google.com/drive/folders/${id}`, { gkey, gauth, tmp, signal, log });
       name = m.name;
       size = m.size != null ? Number(m.size) : null;
       if (m.mimeType.startsWith('application/vnd.google-apps.')) throw new Error('Dokumen Google (Docs/Sheets) tidak bisa diunduh sebagai file');
     }
-    return { title: name || 'File Google Drive', folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, gkey, dir, o) }] };
+    return { title: name || 'File Google Drive', folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, cred, dir, o) }] };
   }
   if (c.kind === 'mega') {
     const isFolder = /\/folder\//.test(c.url) || /^#F!/.test(new URL(c.url).hash);
@@ -261,10 +314,10 @@ export async function resolveLink(link, { gkey, tmp, signal, log = console.log }
   };
 }
 
-async function gfetch(id, name, key, dir, o = {}) {
-  if (key) {
+async function gfetch(id, name, cred, dir, o = {}) {
+  if (await gAccess(cred)) {
     try {
-      await aria2(`${GAPI}/files/${id}?alt=media&supportsAllDrives=true&acknowledgeAbuse=true&key=${encodeURIComponent(key)}`, dir, { ...o, name: safeName(name || id) });
+      await gapiFetch(id, safeName(name || id), cred, dir, o);
     } catch (e) {
       if (e.quota || o.signal?.aborted) throw e;
       // Beberapa file (mis. ditandai berbahaya) menolak lewat API: coba jalur biasa

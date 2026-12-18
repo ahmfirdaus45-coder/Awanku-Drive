@@ -7,12 +7,15 @@
 //   POST /api/transfer {act:'kick', note, channel}   nyalakan server (kalau belum ada yang menunggu)
 //   POST /api/transfer {act:'stop'}                  hentikan run yang sedang jalan/antre
 //   POST /api/transfer {act:'setup', session, gkey}  simpan login server / kunci Google API sebagai secret GitHub
+//   POST /api/transfer {act:'gstart'}               alamat login Google (izin baca Drive saja), dibuka di browser
+//   POST /api/transfer {act:'gstop'}                hapus login Google dari server
 //
 // Token: env AWK_ACTIONS_TOKEN, atau AWK_GITHUB_TOKEN yang sama dengan fitur update, dengan izin
 // Actions: Read and write (+ Secrets: Read and write untuk tombol Sambungkan).
 import crypto from 'node:crypto';
 import nacl from 'tweetnacl';
 import blake from 'blakejs';
+import * as G from './_google.js';
 
 const REPO = process.env.AWK_GITHUB_REPO || 'ahmfirdaus45-coder/awanku-drive';
 const WF = 'transfer.yml';
@@ -43,7 +46,7 @@ function token() {
   return process.env.AWK_ACTIONS_TOKEN || process.env.AWK_GITHUB_TOKEN || '';
 }
 
-async function gh(path, init = {}) {
+export async function gh(path, init = {}) {
   const r = await fetch(`https://api.github.com/repos/${REPO}${path}`, {
     ...init,
     headers: {
@@ -92,7 +95,7 @@ export function sealedBox(text, pubB64) {
   return Buffer.concat([Buffer.from(eph.publicKey), Buffer.from(box)]).toString('base64');
 }
 
-async function setSecret(name, value) {
+export async function setSecret(name, value) {
   const key = await (await gh('/actions/secrets/public-key')).json();
   await gh(`/actions/secrets/${name}`, {
     method: 'PUT',
@@ -124,7 +127,7 @@ export default async function handler(req, res) {
       let ready = null;
       try {
         const names = ((await (await gh('/actions/secrets?per_page=100')).json()).secrets || []).map((x) => x.name);
-        ready = { session: names.includes('AWK_TG_SESSION'), gkey: names.includes('GDRIVE_API_KEY') };
+        ready = { session: names.includes('AWK_TG_SESSION'), gkey: names.includes('GDRIVE_API_KEY'), google: names.includes(G.SECRET_NAME), gcfg: G.configured() };
       } catch {}
       return res.status(200).json({ runs: runs.slice(0, 10).map(runInfo), fatal: await lastFatal(runs), ready });
     }
@@ -154,6 +157,16 @@ export default async function handler(req, res) {
         n++;
       }
       return res.status(200).json({ ok: true, stopped: n });
+    }
+
+    if (b.act === 'gstart') {
+      if (!G.configured()) return res.status(503).json({ error: 'google_belum_diatur' });
+      return res.status(200).json({ ok: true, url: G.authUrl(G.signState(want)) });
+    }
+
+    if (b.act === 'gstop') {
+      await gh(`/actions/secrets/${G.SECRET_NAME}`, { method: 'DELETE' }).catch((e) => { if (e.code !== 'tidak_ditemukan') throw e; });
+      return res.status(200).json({ ok: true });
     }
 
     if (b.act === 'setup') {

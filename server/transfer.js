@@ -13,6 +13,7 @@ import { StringSession } from 'telegram/sessions/index.js';
 import { Drive } from './drive.js';
 import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
 import { shortLink } from './links.js';
+import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
@@ -157,6 +158,9 @@ class Job {
 
 // Detak tiap menit di log: kelihatan apakah server masih bergerak dan sedang di tahap apa
 let beatJob = null;
+// Login Google pemilik (izin baca Drive saja), dari secret AWK_GOOGLE_AUTH. Tanpa itu: kunci API / unduhan anonim.
+const gauth = googleAuth(env.AWK_GOOGLE_AUTH || '', { log: (...a) => log(...a) });
+
 setInterval(() => {
   const c = beatJob?.cur;
   if (c) log(`… ${c.ph === 'unduh' ? 'mengambil' : c.ph === 'unggah' ? 'mengunggah' : 'menunggu'} ${c.n || ''}${c.s ? ` ${fmtB(c.b || 0)}/${fmtB(c.s)}` : ''} · total ${beatJob.fd || 0}/${beatJob.ft || 0} file`);
@@ -207,7 +211,7 @@ async function processJob(drive, d) {
       if (elapsed() > SOFT) return 'waktu';
       let src;
       try {
-        src = await resolveLink(link, { gkey, tmp: path.join(WORK, 'meta'), signal: hard.signal, log });
+        src = await resolveLink(link, { gkey, gauth, tmp: path.join(WORK, 'meta'), signal: hard.signal, log });
       } catch (e) {
         failures.push({ n: shortLink(link), e: e.message });
         tally();
@@ -418,6 +422,7 @@ async function main() {
   }));
   drive.useUploaders(extra);
   log(`Unggah lewat ${extra.length + 1} sambungan Telegram`);
+  log(gauth ? 'Google Drive diunduh pakai login Google yang disambungkan' : env.GDRIVE_API_KEY ? 'Google Drive diunduh pakai kunci API (tanpa login Google)' : 'Google Drive diunduh tanpa login (lebih cepat kena batas Google)');
   await drive.open(env.AWK_CHANNEL || '');
   await drive.load();
 
