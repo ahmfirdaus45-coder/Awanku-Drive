@@ -21,3 +21,29 @@ export function stillWaiting(j, now = Date.now()) {
   const due = j.rr ?? j.ra;
   return !!due && due - EARLY > now;
 }
+
+/**
+ * Pemutus saat sumber (mis. Google Drive) sedang membatasi unduhan. Run 18 Des 04:33 UTC menghabiskan 1,5 jam
+ * menit GitHub Actions hanya untuk menerima "batas unduhan" dari 332 file satu per satu, tiga putaran.
+ * Setelah `after` kali berturut-turut kena batas dari sumber yang sama, file berikutnya dari sumber itu langsung
+ * ditahan tanpa diminta, kecuali tiap file ke-`probe` yang tetap dicoba untuk melihat apakah batasnya sudah pulih.
+ * Satu unduhan yang berhasil menutup pemutus lagi.
+ */
+export function quotaBreaker({ after = 6, probe = 15 } = {}) {
+  const streak = new Map();
+  const held = new Map();
+  const src = (key) => String(key || '').split(':')[0] || '?';
+  return {
+    /** true kalau file ini boleh langsung ditahan tanpa diunduh. */
+    skip(key) {
+      const s = src(key);
+      if ((streak.get(s) || 0) < after) return false;
+      const n = (held.get(s) || 0) + 1;
+      held.set(s, n);
+      return n % probe !== 0;
+    },
+    quota(key) { const s = src(key); streak.set(s, (streak.get(s) || 0) + 1); },
+    ok(key) { const s = src(key); streak.delete(s); held.delete(s); },
+    open(key) { return (streak.get(src(key)) || 0) >= after; },
+  };
+}
