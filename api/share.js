@@ -71,6 +71,9 @@ const sendPage = (res, code, title, body) => {
 };
 const gone = (res, text) => sendPage(res, 404, 'Link tidak berlaku', `<h1>Link tidak berlaku</h1><p class="m">${esc(text || 'File ini sudah tidak dibagikan lagi, atau linknya salah.')}</p>`);
 
+/** Jenis file yang aman ditampilkan langsung di browser (tidak bisa menjalankan skrip). */
+export const safeInline = (t) => /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/(mp4|webm|ogg|quicktime)|audio\/[\w.+-]+|application\/pdf)$/i.test(String(t || '').split(';')[0].trim());
+
 async function stream(req, res, info, tok, inline) {
   // Bot hanya bisa mengambil file dari pesan yang dia "lihat": teruskan pesan ke channel yang sama,
   // ambil file_id-nya, lalu hapus lagi terusannya.
@@ -87,8 +90,13 @@ async function stream(req, res, info, tok, inline) {
   const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${g.result.file_path}`, { headers: range ? { Range: range } : {} });
   if (!up.ok && up.status !== 206) return gone(res, 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
   res.statusCode = up.status;
-  res.setHeader('Content-Type', info.t || doc.mime_type || 'application/octet-stream');
-  res.setHeader('Content-Disposition', dispo(info.n, inline));
+  // Hanya gambar/video/audio/PDF yang ditampilkan langsung. Jenis lain (HTML, SVG, dll.) selalu diunduh:
+  // halaman ini satu alamat dengan aplikasi web, jadi skrip di dalam file tidak boleh ikut jalan.
+  const type = info.t || doc.mime_type || '';
+  const safe = safeInline(type);
+  res.setHeader('Content-Type', safe ? type : 'application/octet-stream');
+  res.setHeader('Content-Disposition', dispo(info.n, inline && safe));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Robots-Tag', 'noindex');
@@ -122,7 +130,7 @@ export default async function handler(req, res) {
   }
   const base = `/s/${encodeURIComponent(tok)}`;
   const t = info.t || '';
-  const pv = /^image\//.test(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
+  const pv = /^image\//.test(t) && safeInline(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
     : /^video\/(mp4|webm)/.test(t) ? `<div class="pv"><video src="${base}/lihat" controls playsinline preload="metadata"></video></div>`
       : /^audio\//.test(t) ? `<audio src="${base}/lihat" controls style="width:100%;margin:0 0 20px"></audio>` : '';
   return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${esc(fmtSize(info.s))}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a><p class="f">Dibagikan dari Awanku Drive</p>`);

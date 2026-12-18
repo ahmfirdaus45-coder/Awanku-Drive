@@ -106,13 +106,18 @@ export async function offlineSrc(id) {
   }
 }
 
+/** Jenis yang aman dibuka langsung di tab baru (tanpa skrip). */
+export const safeView = (m) => /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/[\w.+-]+|audio\/[\w.+-]+|text\/plain|application\/pdf)$/i.test(String(m || '').split(';')[0].trim());
+
 /** Buka salinan offline di aplikasi lain (APK) atau tab baru (web). */
 export async function openOfflineExternal(id) {
   const s = await offlineSrc(id);
   if (!s) throw new Error('Salinan offline sudah tidak ada');
   if (native) return Opener.open({ uri: s.uri, mime: s.rec.m || '*/*' });
   const a = Object.assign(document.createElement('a'), { href: s.url, target: '_blank', rel: 'noopener' });
-  if (!/^(image|video|audio|text)\/|pdf$/.test(s.rec.m || '')) a.download = s.rec.n;
+  // Tab baru dengan alamat blob: satu asal dengan aplikasi, jadi HTML/SVG/XML bisa menjalankan skrip
+  // yang membaca login. Yang ditampilkan langsung hanya jenis yang tidak bisa menjalankan skrip.
+  if (!safeView(s.rec.m)) a.download = s.rec.n;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(s.url), 120000);
 }
