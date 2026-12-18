@@ -146,8 +146,20 @@ export async function* iterFile(item, signal, b64 = false) {
   }
 }
 
+// Alamat blob thumbnail di memori. Drive besar (ribuan foto) dulu menumpuk semua blob sampai aplikasi
+// ditutup; sekarang yang paling lama tidak dipakai dilepas kalau lebih dari THUMB_MAX.
 const thumbs = new Map();
+const THUMB_MAX = 600;
+function trimThumbs() {
+  for (const [id, p] of thumbs) {
+    if (thumbs.size <= THUMB_MAX) break;
+    thumbs.delete(id);
+    p.then((u) => u && URL.revokeObjectURL(u));
+  }
+}
 export function thumbUrl(item) {
+  const had = thumbs.get(item.id);
+  if (had) { thumbs.delete(item.id); thumbs.set(item.id, had); } // tandai baru dipakai
   if (!thumbs.has(item.id)) {
     // Thumbnail disimpan di perangkat, jadi tidak diunduh ulang setiap kali aplikasi dibuka
     const p = (async () => {
@@ -159,6 +171,7 @@ export function thumbUrl(item) {
       return buf ? URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) : null;
     })().catch(() => { thumbs.delete(item.id); return null; });
     thumbs.set(item.id, p);
+    trimThumbs();
   }
   return thumbs.get(item.id);
 }
@@ -231,8 +244,10 @@ async function makeThumb(file, mime) {
   };
   if (mime.startsWith('image/') && file.size < 60 * 1024 * 1024) {
     const bmp = await createImageBitmap(file);
-    const buf = await draw(bmp, bmp.width, bmp.height);
-    return buf && { buf, w: bmp.width, h: bmp.height };
+    try {
+      const buf = await draw(bmp, bmp.width, bmp.height);
+      return buf && { buf, w: bmp.width, h: bmp.height };
+    } finally { bmp.close?.(); } // foto besar: lepas memori gambar penuh segera, tidak menunggu dibersihkan
   }
   if (mime.startsWith('video/')) {
     const url = URL.createObjectURL(file);
