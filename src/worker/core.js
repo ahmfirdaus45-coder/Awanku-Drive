@@ -146,9 +146,12 @@ export function clipName(n) {
   return n.slice(0, 200 - ext.length - 1) + '…' + ext;
 }
 function parseMeta(text) {
-  const k = (text || '').lastIndexOf(TAG + ' ');
+  // Tanda asli selalu sesudah baris kosong; nama file yang memuat "#awkdrive " tidak boleh mengecoh
+  const t = text || '';
+  let k = t.indexOf('\n\n' + TAG + ' ');
+  k = k >= 0 ? k + 2 : t.lastIndexOf(TAG + ' ');
   if (k < 0) return null;
-  try { return JSON.parse(text.slice(k + TAG.length + 1)); } catch { return null; }
+  try { return JSON.parse(t.slice(k + TAG.length + 1)); } catch { return null; }
 }
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function pick(m) {
@@ -219,6 +222,9 @@ async function loadAllInner() {
     if (!f.broken) f.s = f.parts.reduce((a, p) => a + p.size, 0);
     store.set(f.id, f);
   }
+  // Upload berpotongan yang selesai saat daftar sedang dibaca: pembacaan bisa baru melihat sebagian
+  // potongannya; versi lengkap dari upload yang dipakai, bukan yang tampak rusak.
+  for (const [k, v] of addedDuringLoad || []) if (!v.broken && store.get(k)?.broken) store.set(k, v);
   for (const [k, meta] of editedDuringLoad || []) {
     const it = store.get(k);
     if (it && (it.meta?.e || 0) < (meta.e || 0)) { it.meta = meta; Object.assign(it, pick(meta)); }

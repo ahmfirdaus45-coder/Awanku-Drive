@@ -17,9 +17,12 @@ export function clipName(n) {
 }
 
 export function parseMeta(text) {
-  const k = (text || '').lastIndexOf(TAG + ' ');
+  // Tanda asli selalu sesudah baris kosong; nama file yang memuat "#awkdrive " tidak boleh mengecoh
+  const t = text || '';
+  let k = t.indexOf('\n\n' + TAG + ' ');
+  k = k >= 0 ? k + 2 : t.lastIndexOf(TAG + ' ');
   if (k < 0) return null;
-  try { return JSON.parse(text.slice(k + TAG.length + 1)); } catch { return null; }
+  try { return JSON.parse(t.slice(k + TAG.length + 1)); } catch { return null; }
 }
 
 export const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
