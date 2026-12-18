@@ -4,6 +4,7 @@ import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
 import { findSubs, toVtt } from './subs.js';
+import { attachZoom } from './zoom.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
@@ -605,7 +606,9 @@ export function startDrive(root, { onLogout }) {
     if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
-    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
+    // + / - / 0 di pratinjau foto: perbesar, perkecil, ukuran asli
+    else if (zoomer && ov.hidden && !$('#pv').hidden && ['+', '=', '-', '0'].includes(e.key) && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); if (e.key === '0') zoomer.reset(); else zoomer.zoomBy(e.key === '-' ? 1 / 1.5 : 1.5); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !zoomer?.zoomed() && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
     else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && !(st.tab === 'trash' && !st.q) && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
   });
   function sheet(title, acts, extra = '') {
@@ -1736,6 +1739,9 @@ export function startDrive(root, { onLogout }) {
   let pvList = []; // file lain di daftar yang sama, untuk berpindah ke sebelumnya/berikutnya
   // Pemutar browser: lanjut dari posisi terakhir (Pengaturan > Lanjutkan dari terakhir ditonton)
   let pvKeep = null;
+  let zoomer = null; // pembesar foto yang sedang tampil (zoom.js)
+  /** Foto di pratinjau bisa diperbesar: cubit, ketuk dua kali, roda mouse, atau tombol + / -. */
+  function zoomable(img) { zoomer = attachZoom(img, $('#pvb')); }
   function resumeWeb(v, it) {
     if (readPrefs().resume) {
       v.addEventListener('loadedmetadata', () => {
@@ -1754,6 +1760,8 @@ export function startDrive(root, { onLogout }) {
     if (pvBlob) { URL.revokeObjectURL(pvBlob); pvBlob = null; }
     pvKeep?.();
     pvKeep = null;
+    zoomer?.destroy();
+    zoomer = null;
     pvAbort?.abort();
     const b = $('#pvb');
     b.classList.remove('doc');
@@ -1915,6 +1923,7 @@ export function startDrive(root, { onLogout }) {
         } else {
           const u = URL.createObjectURL(blob);
           b.innerHTML = `<img src="${u}" alt="${esc(it.n)}">`;
+          zoomable(b.querySelector('img'));
           b.querySelector('img').addEventListener('error', () => { if (cur === it) fallback('Format gambar ini belum bisa ditampilkan di sini.'); });
         }
       } catch (e) {
@@ -1934,6 +1943,7 @@ export function startDrive(root, { onLogout }) {
     };
     if (k === 'image') {
       b.innerHTML = `<img src="${esc(s.url)}" alt="${esc(it.n)}">`;
+      zoomable(b.querySelector('img'));
       b.querySelector('img').addEventListener('error', () => { if (cur === it) other('Format gambar ini belum bisa ditampilkan di sini.'); });
       return;
     }
@@ -1993,7 +2003,7 @@ export function startDrive(root, { onLogout }) {
   let sw = null;
   $('#pvb').addEventListener('touchstart', (e) => {
     const dv = e.target.closest('.dv');
-    sw = e.target.closest('video,audio') || e.touches.length > 1 || (dv && dv.scrollWidth > dv.clientWidth + 2) ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
+    sw = zoomer?.zoomed() || e.target.closest('video,audio') || e.touches.length > 1 || (dv && dv.scrollWidth > dv.clientWidth + 2) ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
   $('#pvb').addEventListener('touchend', (e) => {
     if (!sw) return;
     const t = e.changedTouches[0];
