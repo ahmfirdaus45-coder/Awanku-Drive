@@ -385,3 +385,8 @@ button.srow:active{background:var(--zone)}
 .qk:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 @media (hover:hover){.qk:hover{transform:translateY(-2px);box-shadow:var(--sh2)}}
 @media(min-width:900px){.qk{flex-basis:180px}}
+/* tarik untuk menyegarkan (HP) */
+.ptr{position:fixed;left:50%;top:calc(var(--st,0px) + 8px);z-index:30;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--card);color:var(--acc);box-shadow:var(--sh2);border:1px solid var(--line);opacity:0;transform:translate(-50%,-48px);pointer-events:none}
+.ptr svg.i{width:20px;height:20px;stroke-width:2.2}
+.ptr.go{color:#fff;background:linear-gradient(135deg,var(--accb),var(--accb2));border-color:transparent}
+.ptr.run svg{animation:sp .8s linear infinite}

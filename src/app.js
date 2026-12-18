@@ -1,4 +1,5 @@
 import { quickPicks, quickWorth } from './quick.js';
+import { initPull } from './pull.js';
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
@@ -1915,6 +1916,9 @@ export function startDrive(root, { onLogout }) {
   $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; render(); };
   $('#qx').onclick = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
+  // Tarik ke bawah dari puncak daftar untuk menyinkronkan ulang (seperti Drive/Dropbox di HP)
+  initPull(() => load(), (t) => isLocked() || !$('#ov').hidden || !$('#pv').hidden || sel.size > 0
+    || !!document.querySelector('.setp,.upd-ov,#lk') || !!t.closest?.('input,textarea,select,.quick,#crumbs,.chips,.up,.sheet,.dlg'));
   $('#qt').onclick = storage;
   // Kembali ke aplikasi setelah lama ditinggal: muat ulang supaya perubahan dari perangkat lain ikut tampil
   document.addEventListener('visibilitychange', () => {
