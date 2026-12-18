@@ -6,7 +6,7 @@
       "main": true
     }
   },
-  "ignoreCommand": "git diff --quiet \"${VERCEL_GIT_PREVIOUS_SHA:-HEAD^}\" HEAD -- . ':(exclude)android' ':(exclude)test' ':(exclude).github' ':(exclude)README.md'",
+  "ignoreCommand": "test \"${VERCEL_GIT_PREVIOUS_SHA}\" != \"${VERCEL_GIT_COMMIT_SHA}\" && git diff --quiet \"${VERCEL_GIT_PREVIOUS_SHA:-HEAD^}\" HEAD -- . ':(exclude)android' ':(exclude)test' ':(exclude).github' ':(exclude)README.md'",
   "rewrites": [
     {
       "source": "/s/:t/unduh",
