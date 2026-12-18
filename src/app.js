@@ -5,6 +5,7 @@ import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
+import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
@@ -293,9 +294,9 @@ export function startDrive(root, { onLogout }) {
     const on = sel.has(it.id);
     const chk = `<span class="chk">${ic('check')}</span>`;
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}`;
-    if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}" ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
+    if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
       <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
   /** Kerangka kartu berkilau selama daftar Drive pertama kali dimuat (gaya Drive/Dropbox). */
@@ -674,12 +675,27 @@ export function startDrive(root, { onLogout }) {
       { i: 'edit', t: 'Ganti nama', f: () => renameDlg(it) },
       { i: 'star', t: it.st ? 'Hapus bintang' : 'Beri bintang', f: () => act(() => tg.editMeta(it, { st: !it.st })) },
       { i: 'move', t: 'Pindahkan', f: () => moveDlg(it) },
+      ...(it.k === 'folder' ? [{ i: 'folder', t: 'Warna folder', f: () => colorDlg(it) }] : []),
       ...(it.k === 'file' && !it.broken ? [{ i: 'copy', t: 'Buat salinan', f: () => copyItems([it]) }] : []),
       ...(it.k === 'file' && versionsOf(items, it).length ? [{ i: 'clock', t: `Versi lama (${versionsOf(items, it).length})`, f: () => versionsDlg(it) }] : []),
       { i: 'info', t: 'Detail', f: () => details(it) },
       { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, f: () => trash(it) },
     );
     sheet(it.n, A);
+  }
+  /** Pilih warna folder (seperti Google Drive): membantu membedakan folder penting sekilas. */
+  function colorDlg(it) {
+    ov.className = 'ov';
+    const cur = it.fc && folderHex(it.fc) ? it.fc : '';
+    const dots = FOLDER_COLORS.map(([k, name, hex]) => `<button class="fcd${k === cur ? ' on' : ''}" data-c="${k}" aria-label="${esc(name)}" aria-pressed="${k === cur}" title="${esc(name)}"><i style="background:${hex || 'var(--mut)'}">${k ? '' : ic('close')}</i><small>${esc(name)}</small></button>`).join('');
+    ov.innerHTML = `<div class="sheet" role="dialog" aria-label="Warna folder"><div class="grab"></div><h3>Warna "${esc(it.n)}"</h3><div class="fcgrid">${dots}</div></div>`;
+    showOv();
+    ov.querySelectorAll('.fcd').forEach((b) => (b.onclick = () => {
+      close();
+      const fc = b.dataset.c;
+      if (fc === cur) return;
+      act(() => tg.editMeta(it, { fc }));
+    }));
   }
   function renameDlg(it) {
     ask('Ganti nama', it.n, 'Simpan', (v) => {
@@ -838,7 +854,7 @@ export function startDrive(root, { onLogout }) {
     walk('root', 1);
     let sel = items.has(initial) || initial === 'root' ? initial : 'root';
     ov.className = 'ov c';
-    ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
+    ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px;${folderHex(x.fc) ? `--fc:${folderHex(x.fc)}` : ''}">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
     showOv();
     const mark = () => ov.querySelectorAll('.tree button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === sel));
     mark();
