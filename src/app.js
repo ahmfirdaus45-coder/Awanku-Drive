@@ -13,7 +13,7 @@ import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js
 import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
-import { esc, ic, kind, fmt, day, group, GROUPS, typesFor, typeFor } from './ui.js';
+import { esc, ic, kind, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
@@ -1626,6 +1626,11 @@ export function startDrive(root, { onLogout }) {
     b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
     b.innerHTML = '';
   }
+  /** Video sesudah `it` di daftar yang sedang dibuka (episode berikutnya). */
+  function nextVideo(it) {
+    const i = pvList.findIndex((x) => x.id === it.id);
+    return i < 0 ? null : nextOf(pvList, i, (x) => kind(x) === 'video');
+  }
   function pvStep(d) {
     const i = pvList.findIndex((x) => x.id === cur?.id);
     const nx = pvList[i + d];
@@ -1662,7 +1667,11 @@ export function startDrive(root, { onLogout }) {
     }
     if (k === 'video' && hasNativePlayer()) {
       // APK: pemutar bawaan (MKV, AVI, TS, audio AC3/DTS, subtitel bawaan, file 4 GB+)
-      const play = () => playNative(it, (id) => { if (cur === it && id === it.id) closePv(); });
+      const play = () => playNative(it, (id, next) => {
+        if (cur !== it || id !== it.id) return;
+        const nx = next && nextVideo(it);
+        if (nx) preview(nx); else closePv();
+      }, nextVideo(it));
       b.innerHTML = `<div class="nopv">${ic('video')}<p>${esc(it.n)}</p><button class="btn p" id="pvplay">${ic('play')} Putar</button><button class="btn" id="pvd2">Unduh ke perangkat</button></div>`;
       $('#pvd2').onclick = () => download(it);
       $('#pvplay').onclick = () => play().catch((e) => toast('Pemutar gagal dibuka: ' + (e?.message || e)));
@@ -1682,7 +1691,14 @@ export function startDrive(root, { onLogout }) {
         ? `<video src="${esc(url)}" controls autoplay playsinline preload="metadata"></video>`
         : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(url)}" controls autoplay></audio></div>`;
       const vid = b.querySelector('video');
-      if (vid) resumeWeb(vid, it);
+      if (vid) {
+        resumeWeb(vid, it);
+        // Selesai: putar video berikutnya di folder yang sama (bisa dimatikan di Pengaturan)
+        vid.addEventListener('ended', () => {
+          const nx = cur === it && readPrefs().autoNext && nextVideo(it);
+          if (nx) { toast('Memutar berikutnya: ' + nx.n); preview(nx); }
+        });
+      }
       b.querySelector('video,audio').addEventListener('error', () => {
         if (cur === it) fallback(native
           ? 'Format ini belum bisa diputar di pemutar bawaan. Buka pakai aplikasi lain seperti VLC atau MX Player (file diunduh dulu ke perangkat).'
@@ -1752,7 +1768,14 @@ export function startDrive(root, { onLogout }) {
         ? `<video src="${esc(s.url)}" controls autoplay playsinline preload="metadata"></video>`
         : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(s.url)}" controls autoplay></audio></div>`;
       const vid = b.querySelector('video');
-      if (vid) resumeWeb(vid, it);
+      if (vid) {
+        resumeWeb(vid, it);
+        // Selesai: putar video berikutnya di folder yang sama (bisa dimatikan di Pengaturan)
+        vid.addEventListener('ended', () => {
+          const nx = cur === it && readPrefs().autoNext && nextVideo(it);
+          if (nx) { toast('Memutar berikutnya: ' + nx.n); preview(nx); }
+        });
+      }
       b.querySelector('video,audio').addEventListener('error', () => { if (cur === it) other('Format ini belum bisa diputar di sini tanpa internet.'); });
       return;
     }

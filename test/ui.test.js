@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { group, kind, fmt, typesFor, typeFor } from '../src/ui.js';
+import { group, kind, fmt, typesFor, typeFor, nextOf } from '../src/ui.js';
 
 test('kelompok jenis file', () => {
   assert.equal(group({ k: 'folder', n: 'A' }), 'folder');
@@ -28,4 +28,12 @@ test('saringan jenis ikut pindah tab hanya kalau chipnya ada', () => {
   assert.equal(typeFor('folder', 'home'), 'folder');
   assert.equal(typeFor('image', 'recent'), 'image');
   assert.equal(typeFor('', 'star'), '');
+});
+
+test('episode berikutnya: video pertama sesudah yang sedang diputar', () => {
+  const L = [{ n: 'Episode 1.mkv' }, { n: 'cover.jpg' }, { n: 'Episode 2.mkv' }, { n: 'Episode 3.mkv' }];
+  const vid = (x) => kind({ k: 'file', n: x.n }) === 'video';
+  assert.equal(nextOf(L, 0, vid).n, 'Episode 2.mkv');
+  assert.equal(nextOf(L, 2, vid).n, 'Episode 3.mkv');
+  assert.equal(nextOf(L, 3, vid), null);
 });

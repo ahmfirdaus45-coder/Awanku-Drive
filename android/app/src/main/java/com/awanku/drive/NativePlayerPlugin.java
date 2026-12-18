@@ -5,6 +5,8 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.util.TypedValue;
@@ -86,6 +88,14 @@ public class NativePlayerPlugin extends Plugin {
     private TextView errText;
     private OnBackPressedCallback backCb;
     private String curId;
+    // Episode berikutnya: nama video sesudahnya (null kalau tidak ada) dan apakah diputar otomatis
+    private String nextName;
+    private boolean autoNext;
+    private boolean goNext;
+    private View nextBox;
+    private TextView nextText;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable tick;
     private int prevOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
 
     // ---------- jembatan data (dipanggil dari thread pemuat ExoPlayer) ----------
@@ -151,6 +161,8 @@ public class NativePlayerPlugin extends Plugin {
         String name = call.getString("name", "Video");
         long size = call.getData().optLong("size", -1);
         long startMs = call.getData().optLong("startMs", 0);
+        String next = call.getString("nextName");
+        boolean auto = call.getData().optBoolean("autoNext", true);
         if (id == null || size <= 0) {
             call.reject("Data file tidak lengkap");
             return;
@@ -162,7 +174,7 @@ public class NativePlayerPlugin extends Plugin {
         }
         a.runOnUiThread(() -> {
             try {
-                show(id, name, size, startMs);
+                show(id, name, size, startMs, next, auto);
                 call.resolve();
             } catch (Throwable t) {
                 teardown(false);
@@ -188,10 +200,12 @@ public class NativePlayerPlugin extends Plugin {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getContext().getResources().getDisplayMetrics());
     }
 
-    private void show(String id, String name, long size, long startMs) {
+    private void show(String id, String name, long size, long startMs, String next, boolean auto) {
         teardown(true);
         Activity a = getActivity();
         curId = id;
+        nextName = next != null && !next.isEmpty() ? next : null;
+        autoNext = auto;
 
         overlay = new FrameLayout(a);
         overlay.setBackgroundColor(Color.BLACK);
@@ -224,6 +238,22 @@ public class NativePlayerPlugin extends Plugin {
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (nextName != null) {
+            TextView nb = new TextView(a);
+            nb.setText("Berikutnya  \u203A");
+            nb.setTextColor(Color.WHITE);
+            nb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            nb.setPadding(dp(14), dp(8), dp(14), dp(8));
+            GradientDrawable nbg = new GradientDrawable();
+            nbg.setColor(0x33FFFFFF);
+            nbg.setCornerRadius(dp(18));
+            nb.setBackground(nbg);
+            nb.setContentDescription("Putar video berikutnya: " + nextName);
+            nb.setOnClickListener((v) -> playNext());
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            np.leftMargin = dp(8);
+            top.addView(nb, np);
+        }
         overlay.addView(top, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
         view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) (vis) -> top.setVisibility(vis));
 
@@ -258,6 +288,53 @@ public class NativePlayerPlugin extends Plugin {
         ep.leftMargin = dp(24);
         ep.rightMargin = dp(24);
         overlay.addView(eb, ep);
+
+        // Kartu "episode berikutnya" (muncul saat video selesai), hitung mundur 5 detik kalau otomatis
+        if (nextName != null) {
+            LinearLayout nbx = new LinearLayout(a);
+            nbx.setOrientation(LinearLayout.VERTICAL);
+            nbx.setPadding(dp(18), dp(16), dp(18), dp(14));
+            GradientDrawable nxb = new GradientDrawable();
+            nxb.setColor(0xF0202124);
+            nxb.setCornerRadius(dp(16));
+            nbx.setBackground(nxb);
+            TextView lbl = new TextView(a);
+            lbl.setText("Berikutnya");
+            lbl.setTextColor(0xB3FFFFFF);
+            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            nbx.addView(lbl);
+            TextView nn = new TextView(a);
+            nn.setText(nextName);
+            nn.setTextColor(Color.WHITE);
+            nn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            nn.setMaxLines(2);
+            nn.setEllipsize(TextUtils.TruncateAt.END);
+            nbx.addView(nn);
+            nextText = new TextView(a);
+            nextText.setTextColor(0xB3FFFFFF);
+            nextText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            nbx.addView(nextText);
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.END);
+            Button cancel = new Button(a);
+            cancel.setText("Batal");
+            cancel.setOnClickListener((v) -> stopTick(true));
+            Button go = new Button(a);
+            go.setText("Putar sekarang");
+            go.setOnClickListener((v) -> playNext());
+            row.addView(cancel);
+            row.addView(go);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(8);
+            nbx.addView(row, rlp);
+            nbx.setVisibility(View.GONE);
+            nextBox = nbx;
+            FrameLayout.LayoutParams xp = new FrameLayout.LayoutParams(dp(320), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+            xp.rightMargin = dp(24);
+            xp.bottomMargin = dp(96);
+            overlay.addView(nbx, xp);
+        }
 
         // Poni/notch: geser kontrol supaya tidak tertutup
         ViewCompat.setOnApplyWindowInsetsListener(overlay, (v, ins) -> {
@@ -304,6 +381,7 @@ public class NativePlayerPlugin extends Plugin {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY && errBox != null) errBox.setVisibility(View.GONE);
+                if (state == Player.STATE_ENDED) showNext();
             }
 
             @Override
@@ -338,6 +416,47 @@ public class NativePlayerPlugin extends Plugin {
         }
     }
 
+    /** Video selesai: tampilkan kartu episode berikutnya (hitung mundur kalau otomatis). */
+    private void showNext() {
+        if (nextBox == null || nextName == null) return;
+        nextBox.setVisibility(View.VISIBLE);
+        stopTick(false);
+        if (!autoNext) {
+            nextText.setText("Ketuk Putar sekarang untuk lanjut");
+            return;
+        }
+        final int[] left = { 5 };
+        tick = new Runnable() {
+            @Override
+            public void run() {
+                if (nextBox == null) return;
+                if (left[0] <= 0) {
+                    playNext();
+                    return;
+                }
+                nextText.setText("Diputar dalam " + left[0] + " detik");
+                left[0]--;
+                ui.postDelayed(this, 1000);
+            }
+        };
+        tick.run();
+    }
+
+    private void stopTick(boolean hide) {
+        if (tick != null) {
+            ui.removeCallbacks(tick);
+            tick = null;
+        }
+        if (hide && nextBox != null) nextBox.setVisibility(View.GONE);
+    }
+
+    /** Tutup video ini dan minta aplikasi web memutar video berikutnya. */
+    private void playNext() {
+        if (nextName == null || curId == null) return;
+        goNext = true;
+        teardown(true);
+    }
+
     private static String message(PlaybackException e) {
         switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED:
@@ -362,6 +481,12 @@ public class NativePlayerPlugin extends Plugin {
     private void teardown(boolean notify) {
         Activity a = getActivity();
         String id = curId;
+        boolean next = goNext;
+        goNext = false;
+        stopTick(false);
+        nextBox = null;
+        nextText = null;
+        nextName = null;
         long pos = 0;
         long dur = 0;
         if (player != null) {
@@ -397,6 +522,7 @@ public class NativePlayerPlugin extends Plugin {
             o.put("id", id);
             o.put("pos", pos);
             o.put("dur", dur == C.TIME_UNSET ? 0 : dur);
+            if (next) o.put("next", true);
             notifyListeners("closed", o);
         }
     }
