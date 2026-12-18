@@ -371,3 +371,17 @@ button.srow:active{background:var(--zone)}
 .empty>div{max-width:320px;margin:0 auto;line-height:1.5}
 .empty .btn.p{margin-top:18px;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px}
 .empty .btn.p svg.i{width:18px;height:18px;opacity:1;color:#fff;stroke-width:2}
+/* akses cepat: baris file terbaru yang bisa digeser (gaya Google Drive) */
+.quickw{margin-bottom:4px}
+.quick{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:2px 2px 10px;margin:0 -2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.quick::-webkit-scrollbar{display:none}
+.qk{flex:0 0 148px;scroll-snap-align:start;display:flex;flex-direction:column;gap:2px;text-align:left;padding:0 0 10px;border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);box-shadow:var(--sh1);overflow:hidden;cursor:pointer;font:inherit;transition:box-shadow .25s var(--ease),transform .25s var(--ease)}
+.qk .thumb{aspect-ratio:16/10;width:100%;border-radius:0;margin-bottom:8px;position:relative;display:grid;place-items:center;overflow:hidden}
+.qk .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.qk .thumb svg.i{width:34px;height:34px}
+.qk b{font-weight:550;font-size:13.5px;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qk small{color:var(--mut);font-size:12px;padding:0 12px}
+.qk:active{transform:scale(.97)}
+.qk:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (hover:hover){.qk:hover{transform:translateY(-2px);box-shadow:var(--sh2)}}
+@media(min-width:900px){.qk{flex-basis:180px}}
