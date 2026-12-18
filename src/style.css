@@ -221,3 +221,17 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 .srvj .btn{flex:none}
 .srvbar{display:block;height:4px;border-radius:4px;background:var(--line,rgba(127,127,127,.25));margin-top:6px;overflow:hidden}
 .srvbar u{display:block;height:100%;background:var(--acc,#3b82f6);border-radius:4px;transition:width .4s}
+
+/* Catatan teks (note.js) */
+.dlg.note{width:min(96vw,720px);max-height:min(94vh,960px);display:flex;flex-direction:column;gap:10px}
+.dlg.note h3{margin-bottom:2px}
+.dlg.note textarea{flex:1;min-height:min(55vh,520px);width:100%;resize:vertical;border:1.5px solid var(--line);border-radius:14px;padding:14px;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.dlg.note textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent)}
+.dlg.note .row{align-items:center}
+.dlg.note .nc{margin-right:auto;color:var(--mut);font-size:12px}
+.dlg.note .nq{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--bad, #d93025) 10%,var(--card))}
+.dlg.note .nq[hidden]{display:none}
+.dlg.note .nq span{flex:1;min-width:160px}
+.pvb .txe{width:100%;max-width:900px;display:flex;justify-content:flex-end;align-self:start;margin-bottom:8px}
+.pvb .txe .btn{display:inline-flex;align-items:center;gap:6px}
+.pvb .txe svg{width:18px;height:18px}
