@@ -288,3 +288,28 @@ dl.info dd{font-weight:600;color:var(--ink)}
 .fold b{overflow-wrap:break-word;word-break:normal}
 /* Fokus keyboard yang tetap jelas tapi tidak menutupi tombol ikon */
 .ib:focus-visible{outline:2px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:-2px;border-radius:999px}
+
+/* ===================================================================
+   Gaya Material 3 Expressive (seperti Google Drive Android terbaru): bilah atas dan bawah berbagi
+   satu lapisan warna, isi berada di wadah terang bersudut bulat di atas, tombol Baru mengecil saat
+   menggulir. Ruang bawah cukup supaya kartu terakhir tidak tertutup bilah bawah atau tombol Baru.
+   =================================================================== */
+.fab span{display:inline-block;max-width:80px;overflow:hidden;white-space:nowrap;transition:max-width .28s var(--ease),opacity .2s}
+.fab{transition:padding .28s var(--ease),gap .28s var(--ease),transform .2s,box-shadow .2s}
+.fab.mini{padding:0 17px!important;gap:0!important}
+.fab.mini span{max-width:0;opacity:0}
+@media (max-width:899px){
+  :root{--bg:light-dark(#eef1f7,#0b0c10);--card2:light-dark(#f1f3f8,#1c1f27)}
+  body{background:var(--bg)}
+  header{background:var(--bg)}
+  .scrolled header{border-bottom-color:transparent;box-shadow:none}
+  .srch{background:var(--card)}
+  .srch:focus-within{box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 14%,transparent),var(--sh1)}
+  main.wrap{background:var(--card);border-radius:28px 28px 0 0;margin:0 6px!important;padding:2px 12px calc(168px + var(--sb) + var(--upH,0px))!important;min-height:calc(100vh - 72px);max-width:none}
+  .nav{background:var(--bg)!important;border-top:0!important;box-shadow:none!important}
+  .nav button[aria-current=page] svg.i{background:color-mix(in srgb,var(--acc) 16%,var(--card))!important}
+  .quick{margin:0 -12px!important;padding-inline:12px!important;scroll-padding-inline:12px}
+  .card,.qk,.srvj,.list{box-shadow:none!important}
+  .grid{gap:10px!important}
+}
+/* Pilihan tampilan Kisi/Daftar sebagai grup tombol */

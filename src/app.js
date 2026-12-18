@@ -2236,6 +2236,14 @@ export function startDrive(root, { onLogout }) {
   $('#q').addEventListener('focus', showQh);
   addEventListener('resize', () => { if (!$('#qh').hidden) showQh(); });
   addEventListener('scroll', () => { if (!$('#qh').hidden) showQh(); }, { passive: true });
+  // Saat digulir: bilah atas diberi garis tipis, dan tombol Baru mengecil jadi ikon saja waktu menggulir ke bawah
+  // (kembali lebar saat menggulir ke atas), supaya tidak menutupi isi seperti di Google Drive.
+  let lastY = scrollY;
+  addEventListener('scroll', () => {
+    const y = scrollY;
+    document.documentElement.classList.toggle('scrolled', y > 4);
+    if (Math.abs(y - lastY) > 10) { $('#fab').classList.toggle('mini', y > lastY && y > 160); lastY = y; }
+  }, { passive: true });
   $('#q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#q') && !$('#qh').contains(document.activeElement)) $('#qh').hidden = true; }, 150));
   $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && st.q.trim()) { rememberQ(st.q); $('#qh').hidden = true; e.target.blur(); } else if (e.key === 'Escape') $('#qh').hidden = true; });
   // pointerdown + preventDefault: kotak cari tidak kehilangan fokus sebelum klik terbaca
