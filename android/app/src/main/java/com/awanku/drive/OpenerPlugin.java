@@ -1,6 +1,7 @@
 package com.awanku.drive;
 
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import androidx.core.content.FileProvider;
@@ -45,6 +46,41 @@ public class OpenerPlugin extends Plugin {
             call.reject("Tidak ada aplikasi yang bisa membuka file ini");
         } catch (Exception e) {
             call.reject("Gagal membuka file: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Kirim salinan file yang sudah diunduh lewat lembar Bagikan Android (WhatsApp, Gmail, Bluetooth, dll.),
+     * seperti "Kirim salinan" di Google Drive / OneDrive.
+     */
+    @PluginMethod
+    public void send(PluginCall call) {
+        String raw = call.getString("uri");
+        String mime = call.getString("mime", "*/*");
+        if (raw == null || raw.isEmpty()) {
+            call.reject("Lokasi file kosong");
+            return;
+        }
+        Uri u = Uri.parse(raw);
+        String p = "file".equals(u.getScheme()) ? u.getPath() : raw;
+        File f = p == null ? null : new File(p);
+        if (f == null || !f.isFile()) {
+            call.reject("File tidak ditemukan di perangkat");
+            return;
+        }
+        try {
+            Uri content = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(mime == null || mime.isEmpty() ? "*/*" : mime);
+            send.putExtra(Intent.EXTRA_STREAM, content);
+            send.setClipData(ClipData.newRawUri(f.getName(), content));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, "Kirim ke");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().startActivity(chooser);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Gagal membuka menu kirim: " + e.getMessage());
         }
     }
 

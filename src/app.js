@@ -4,7 +4,7 @@ import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
 import { videoMime } from './mime.js';
-import { saveItem, saveZip, blobOf, openFile, native } from './save.js';
+import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releaseUris } from './share.js';
@@ -659,6 +659,7 @@ export function startDrive(root, { onLogout }) {
     if (it.k !== 'folder') A.push({ i: 'dl', t: 'Unduh ke perangkat', f: () => download(it) });
     else A.push({ i: 'dl', t: 'Unduh sebagai ZIP', f: () => downloadZip([it], `${zipSafe(it.n)}.zip`) });
     if (it.k !== 'folder' && native) A.push({ i: 'ext', t: 'Buka di aplikasi lain', f: () => download(it, { open: true }) });
+    if (it.k === 'file' && !it.broken && canSend(it)) A.push({ i: 'send', t: 'Kirim salinan', f: () => sendCopy(it) });
     if (it.k === 'file' && offlineSupported) A.push(isOffline(it.id)
       ? { i: 'offline', t: 'Hapus dari offline', f: () => removeOffline(it.id).then(() => toast(`"${it.n}" tidak lagi tersedia offline`)) }
       : { i: 'offline', t: 'Tersedia offline', f: () => toOffline(it) });
@@ -1382,11 +1383,28 @@ export function startDrive(root, { onLogout }) {
     for (const j of jobs) if (j.type === 'up' && j.st === 'bad' && j.f) { j.st = 'wait'; any = true; }
     if (any) { showJobs(); pumpUp(); }
   });
-  async function download(it, { open = false } = {}) {
-    // File yang sudah diunduh di sesi ini: langsung buka tanpa unduh ulang
-    if (open) {
+  // Kirim salinan (seperti Google Drive/OneDrive): APK lewat lembar Bagikan Android; web lewat menu bagikan
+  // browser untuk file sampai 50 MB (file dibaca utuh ke memori).
+  const SEND_WEB_MAX = 50 * 1024 * 1024;
+  const canSend = (it) => native || (!!navigator.canShare && (it.s || 0) <= SEND_WEB_MAX && (() => {
+    try { return navigator.canShare({ files: [new File([''], it.n, { type: it.m || 'application/octet-stream' })] }); } catch { return false; }
+  })());
+  async function sendCopy(it) {
+    if (native) return download(it, { send: true });
+    toast(`Menyiapkan "${it.n}"…`);
+    try {
+      const b = await blobOf(it);
+      skipLockOnce();
+      await navigator.share({ files: [new File([b], it.n, { type: it.m || b.type || 'application/octet-stream' })], title: it.n });
+    } catch (e) {
+      if (e?.name !== 'AbortError') toast(`Gagal mengirim: ${tg.errText(e)}`);
+    }
+  }
+  async function download(it, { open = false, send = false } = {}) {
+    // File yang sudah diunduh di sesi ini: langsung buka/kirim tanpa unduh ulang
+    if (open || send) {
       const prev = jobs.find((x) => x.type === 'dl' && x.st === 'ok' && x.uri && x.itemId === it.id);
-      if (prev) return openLocal(prev);
+      if (prev) return send ? sendLocal(prev) : openLocal(prev);
     }
     upMin = false;
     const j = { type: 'dl', itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController() };
@@ -1403,6 +1421,7 @@ export function startDrive(root, { onLogout }) {
     }
     showJobs();
     if (open && j.uri) openLocal(j);
+    if (send && j.uri) sendLocal(j);
   }
   /** Susun isi ZIP dari item terpilih: folder beserta seluruh isinya (kecuali yang di sampah). */
   function zipEntries(list) {
@@ -1486,6 +1505,10 @@ export function startDrive(root, { onLogout }) {
   function openLocal(j) {
     skipLockOnce();
     openFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka file'));
+  }
+  function sendLocal(j) {
+    skipLockOnce();
+    sendFile(j.uri, j.mime).catch((e) => toast(e?.message || 'Gagal membuka menu kirim'));
   }
   // ---------- upload folder (web & desktop) ----------
   const canFolder = native || 'webkitdirectory' in document.createElement('input');

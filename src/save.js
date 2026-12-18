@@ -93,6 +93,12 @@ export async function openFile(uri, mime) {
   await Opener.open({ uri, mime: mime || '*/*' });
 }
 
+/** Android: kirim salinan file yang sudah diunduh lewat lembar Bagikan. */
+export async function sendFile(uri, mime) {
+  if (!Opener) throw new Error('Tidak tersedia');
+  await Opener.send({ uri, mime: mime || '*/*' });
+}
+
 function toB64(u8) {
   let s = '';
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
