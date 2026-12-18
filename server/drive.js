@@ -269,61 +269,73 @@ export class Drive {
     const item = { id, n: name, p: opts.parent, s: size, t: false, c: plan.length, parts: [] };
     this.files.set(id, item);
     let base = 0;
+    // Pesan bagian sebelumnya dikirim sambil byte bagian berikutnya sudah mulai diunggah (file > 1,95 GB)
+    let chain = Promise.resolve();
+    let chainErr = null;
+    const sendPiece = async (pc, input, len) => {
+      const meta = fileMeta({ id, i: pc.i, count: plan.length, name, parent: opts.parent, mime: opts.mime, size, cr });
+      const attributes = [new Api.DocumentAttributeFilename({ fileName: pc.name })];
+      let thumb;
+      if (pc.i === 0 && opts.thumb?.path) {
+        try {
+          const tb = await fs.readFile(opts.thumb.path);
+          const th = await fs.open(opts.thumb.path, 'r');
+          try { thumb = (await this.uploadBytes(th, 0, tb.length, 'thumb.jpg', { workers: 1, signal: opts.signal })).file; } finally { await th.close(); }
+          if (opts.thumb.video) attributes.push(new Api.DocumentAttributeVideo({ duration: opts.thumb.dur || 0, w: opts.thumb.w || 0, h: opts.thumb.h || 0, supportsStreaming: true }));
+          else if (opts.thumb.w) attributes.push(new Api.DocumentAttributeImageSize({ w: opts.thumb.w, h: opts.thumb.h }));
+        } catch (e) {
+          if (opts.signal?.aborted) throw e;
+          thumb = undefined;
+        }
+      }
+      const randomId = generateRandomLong();
+      let msg;
+      for (let a = 0; ; a++) {
+        try {
+          const r = await retry(() => this.client.invoke(new Api.messages.SendMedia({
+            peer: this.peer,
+            media: new Api.InputMediaUploadedDocument({
+              file: input.file,
+              mimeType: plan.length > 1 ? 'application/octet-stream' : (opts.mime || 'application/octet-stream'),
+              attributes,
+              thumb,
+              forceFile: true,
+            }),
+            message: caption(meta),
+            randomId,
+          })), { signal: opts.signal, ...this.rt(`kirim ${name}`, 120000) });
+          msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document) || { id: findMsgId(r) };
+          break;
+        } catch (e) {
+          if (e.errorMessage === 'RANDOM_ID_DUPLICATE') { msg = await this.findSent(id, pc.i); if (msg) break; }
+          const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
+          // Gambar kecil ditolak: kirim file tanpa gambar kecil daripada gagal
+          if (!miss && thumb && !opts.signal?.aborted) { this.log(`Gambar kecil ${name} ditolak (${e.errorMessage || e.message}), dikirim tanpa gambar kecil`); thumb = undefined; continue; }
+          if (!miss || a > 50) throw e;
+          await input.sendPart(Number(miss[1]));
+        }
+      }
+      item.parts.push({ i: pc.i, msgId: msg.id, size: len });
+    };
     try {
       for (const pc of plan) {
+        if (chainErr) throw chainErr;
         const len = pc.end - pc.start;
+        const t0 = Date.now();
         const input = await this.uploadBytes(fh, pc.start, len, pc.name, {
           workers: opts.workers || 6,
           signal: opts.signal,
           onProg: (b) => opts.onProg?.(base + b),
         });
-        const meta = fileMeta({ id, i: pc.i, count: plan.length, name, parent: opts.parent, mime: opts.mime, size, cr });
-        const attributes = [new Api.DocumentAttributeFilename({ fileName: pc.name })];
-        let thumb;
-        if (pc.i === 0 && opts.thumb?.path) {
-          try {
-            const tb = await fs.readFile(opts.thumb.path);
-            const th = await fs.open(opts.thumb.path, 'r');
-            try { thumb = (await this.uploadBytes(th, 0, tb.length, 'thumb.jpg', { workers: 1, signal: opts.signal })).file; } finally { await th.close(); }
-            if (opts.thumb.video) attributes.push(new Api.DocumentAttributeVideo({ duration: opts.thumb.dur || 0, w: opts.thumb.w || 0, h: opts.thumb.h || 0, supportsStreaming: true }));
-            else if (opts.thumb.w) attributes.push(new Api.DocumentAttributeImageSize({ w: opts.thumb.w, h: opts.thumb.h }));
-          } catch (e) {
-            if (opts.signal?.aborted) throw e;
-            thumb = undefined;
-          }
-        }
-        const randomId = generateRandomLong();
-        let msg;
-        for (let a = 0; ; a++) {
-          try {
-            const r = await retry(() => this.client.invoke(new Api.messages.SendMedia({
-              peer: this.peer,
-              media: new Api.InputMediaUploadedDocument({
-                file: input.file,
-                mimeType: plan.length > 1 ? 'application/octet-stream' : (opts.mime || 'application/octet-stream'),
-                attributes,
-                thumb,
-                forceFile: true,
-              }),
-              message: caption(meta),
-              randomId,
-            })), { signal: opts.signal, ...this.rt(`kirim ${name}`, 120000) });
-            msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document) || { id: findMsgId(r) };
-            break;
-          } catch (e) {
-            if (e.errorMessage === 'RANDOM_ID_DUPLICATE') { msg = await this.findSent(id, pc.i); if (msg) break; }
-            const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
-            // Gambar kecil ditolak: kirim file tanpa gambar kecil daripada gagal
-            if (!miss && thumb && !opts.signal?.aborted) { this.log(`Gambar kecil ${name} ditolak (${e.errorMessage || e.message}), dikirim tanpa gambar kecil`); thumb = undefined; continue; }
-            if (!miss || a > 50) throw e;
-            await input.sendPart(Number(miss[1]));
-          }
-        }
-        item.parts.push({ i: pc.i, msgId: msg.id, size: len });
+        if (plan.length > 1) this.log(`Bagian ${pc.i + 1}/${plan.length} ${name} terkirim (${speedText(len, Date.now() - t0)})`);
         base += len;
         opts.onProg?.(base);
+        chain = chain.then(() => (chainErr ? null : sendPiece(pc, input, len)));
+        chain.catch((e) => { chainErr ||= e; });
       }
+      await chain;
     } finally {
+      await chain.catch(() => {});
       await fh.close();
     }
     item.broken = false;
@@ -422,6 +434,11 @@ export class Drive {
       if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
     }
   }
+}
+
+/** "12.3 MB/dtk" dari byte dan milidetik. */
+export function speedText(bytes, ms) {
+  return `${(bytes / 1048576 / Math.max(0.001, ms / 1000)).toFixed(1)} MB/dtk`;
 }
 
 export function findMsgId(updates) {
