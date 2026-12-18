@@ -8,6 +8,7 @@ import bigInt from 'big-integer';
 import { Buffer } from 'buffer';
 import { authResult, isAuthLost } from '../authstate.js';
 import { readSpan } from './span.js';
+import { abortable, usable } from './upnet.js';
 
 const API_ID = Number(import.meta.env.VITE_TG_API_ID || 0);
 const API_HASH = String(import.meta.env.VITE_TG_API_HASH || '');
@@ -419,7 +420,8 @@ async function retry(fn, signal) {
   for (let a = 0; ; a++) {
     try {
       if (signal?.aborted) throw new Error('CANCELLED');
-      const r = await fn();
+      // Batal langsung berlaku, walau permintaan yang sedang jalan belum dijawab
+      const r = await (signal ? abortable(fn(), signal) : fn());
       done();
       return r;
     } catch (e) {
@@ -463,6 +465,7 @@ const decodeBits = (s, n) => {
 const UP_CONNS = 4; // koneksi tambahan
 const UP_PER_CONN = 2; // bagian yang dikirim bersamaan per koneksi
 const UP_IDLE_MS = 60 * 1000;
+const UP_SEND_MS = 60 * 1000; // batas waktu satu bagian lewat koneksi tambahan
 let upPool = null; // Promise<sender[]>
 let upUsers = 0;
 let upIdle = null;
@@ -487,7 +490,7 @@ let openUpSender = async () => {
     reconnectRetries: 3,
   });
   const dc = await client.getDC(dcId, true);
-  await Promise.race([
+  const ok = await Promise.race([
     sender.connect(new client._connection({
       ip: dc.ipAddress,
       port: dc.port,
@@ -499,6 +502,7 @@ let openUpSender = async () => {
     }), false),
     sleep(15000).then(() => { throw new Error('timeout'); }),
   ]);
+  if (ok === false) { closeUpSender(sender); return null; }
   sender.dcId = dcId;
   sender.userDisconnected = false;
   return sender;
@@ -543,9 +547,17 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
     ? new Api.upload.SaveBigFilePart({ fileId, filePart: i, fileTotalParts: total, bytes })
     : new Api.upload.SaveFilePart({ fileId, filePart: i, bytes }));
   // Kirim lewat koneksi tambahan ke-`slot`; kalau koneksinya putus, pakai koneksi utama.
+  // Koneksi tambahan yang gagal menyambung ulang membiarkan permintaannya menggantung selamanya,
+  // jadi tiap kiriman dibatasi waktunya; koneksi itu lalu tidak dipakai lagi.
   const send = (req, slot) => {
     const s = senders.length ? senders[slot % senders.length] : null;
-    if (s && !s.__dead && s.isConnected()) return client.invokeWithSender(req, s);
+    if (s && usable(s)) {
+      let t;
+      return Promise.race([
+        client.invokeWithSender(req, s),
+        new Promise((_, rej) => { t = setTimeout(() => { s.__dead = true; rej(new Error('UP_SENDER_TIMEOUT')); }, UP_SEND_MS); }),
+      ]).finally(() => clearTimeout(t));
+    }
     return client.invoke(req);
   };
   const sendPart = async (i, slot = 0) => {
@@ -555,10 +567,21 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
   onProg?.(sent);
   // Baca bagian berikutnya selagi bagian sekarang dikirim, supaya jaringan tidak menunggu pembacaan file.
   const read = (i) => blob.slice(i * UP_PART, (i + 1) * UP_PART).arrayBuffer().then((b) => Buffer.from(b));
+  // Satu jalur gagal: jalur lain berhenti juga, supaya tidak terus mengirim bagian file yang sudah gagal
+  let stop = false;
   const worker = async (slot) => {
+    try {
+      await lane(slot);
+    } catch (e) {
+      stop = true;
+      queue.length = 0;
+      throw e;
+    }
+  };
+  const lane = async (slot) => {
     let next = queue.length ? queue.shift() : -1;
     let nextBytes = next >= 0 ? read(next) : null;
-    while (next >= 0) {
+    while (next >= 0 && !stop) {
       if (signal?.aborted) throw new Error('CANCELLED');
       const i = next;
       const bytes = await nextBytes;
@@ -566,6 +589,7 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
       nextBytes = next >= 0 ? read(next) : null;
       nextBytes?.catch(() => {});
       await retry(() => send(make(i, bytes), slot), signal);
+      if (stop) return;
       bits[i] = 1;
       sent += partLen(i);
       onProg?.(sent);
@@ -584,6 +608,8 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
   return { input, sendPart };
 }
 
+const partial = new Map(); // itemId -> item yang sebagian bagiannya sudah terkirim
+
 /**
  * Upload file (dipecah otomatis kalau > ~1,9 GB). Bisa melanjutkan dari `resume`:
  * { itemId, cr, piecesDone, cur: { piece, fileId, done } }.
@@ -594,7 +620,8 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
   const count = Math.max(1, Math.ceil(size / PART_SIZE));
   const name = clipName(wanted || file.name);
   const st = resume ? { ...resume } : { itemId: rid(), cr: Date.now(), piecesDone: 0, cur: null };
-  const ex = store.get(st.itemId);
+  // Item setengah jadi dari percobaan sebelumnya di sesi ini (belum ada di daftar sampai selesai)
+  const ex = store.get(st.itemId) || partial.get(st.itemId);
   if (ex?.k === 'file') {
     const have = new Set(ex.parts.map((p) => p.i));
     let k = 0;
@@ -609,7 +636,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
   onState(st);
   const item = ex?.k === 'file' ? ex : { id: st.itemId, k: 'file', parts: [] };
   item.parts = item.parts.filter((p) => p.i < st.piecesDone);
-  let lastState = 0;
+  let lastState = 0, restarts = 0;
   for (let i = st.piecesDone; i < count; i++) {
     const start = i * PART_SIZE;
     const blob = file.slice(start, Math.min(size, start + PART_SIZE));
@@ -645,6 +672,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
     // randomId tetap sama di setiap percobaan ulang: Telegram mengabaikan kiriman kembar,
     // jadi koneksi putus setelah terkirim tidak membuat bagian dobel.
     const randomId = generateRandomLong();
+    let restart = false;
     for (let a = 0; ; a++) {
       try {
         r = await retry(() => client.invoke(new Api.messages.SendMedia({
@@ -668,15 +696,26 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
           throw e;
         }
         const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
-        if (!miss || a > 50) throw e;
+        if (!miss) throw e;
+        // Telegram membuang bagian yang dikirim lama sebelumnya (upload dilanjutkan jauh hari kemudian):
+        // kalau yang hilang banyak, kirim ulang potongan ini dari awal daripada satu-satu selamanya
+        if (a >= 8) { restart = true; break; }
         await sendPart(Number(miss[1])); // bagian yang hilang di server: kirim ulang
       }
+    }
+    if (restart) {
+      if (++restarts > 2) throw new Error('Bagian file di Telegram hilang terus, coba unggah ulang');
+      st.cur = { piece: i, fileId: generateRandomLong().toString(), done: '' };
+      onState(st);
+      i--;
+      continue;
     }
     if (!msg) msg = (r.updates || []).map((u) => u.message).find((m) => m?.media?.document);
     const doc = msg?.media?.document;
     const msgId = msg?.id ?? findMsgId(r);
     item.parts.push({ i, msgId, size: doc ? Number(doc.size) : blob.size, doc, msg });
     if (i === 0) Object.assign(item, { msgId, meta, msg, ...pick(meta) });
+    if (i + 1 < count) partial.set(item.id, item);
     st.piecesDone = i + 1;
     st.cur = null;
     onState(st);
@@ -685,6 +724,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
   item.broken = false;
   item.s = size;
   if (!item.meta) item.meta = { id: item.id, k: 'f', c: count };
+  partial.delete(item.id);
   remember(item);
   return summary(item);
 }
