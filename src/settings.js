@@ -82,7 +82,7 @@ export function mountSettings(el, h) {
   ${group('Cadangan dan keamanan', (h.extras?.() || []).map((x) => link('x:' + x.key, x.i, x.t, x.d, x.right || '')).join(''))}
   ${group('Pemutar video',
     sw('resume', 'play', 'Lanjutkan dari terakhir ditonton', 'Video dibuka lagi dari posisi terakhir kamu berhenti.', P.resume)
-    + sw('autoNext', 'video', 'Putar episode berikutnya otomatis', 'Selesai satu video, video berikutnya di folder yang sama diputar setelah hitung mundur 5 detik.', P.autoNext)
+    + sw('autoNext', 'video', 'Putar berikutnya otomatis', 'Selesai satu video, video berikutnya di folder yang sama diputar setelah hitung mundur 5 detik. Lagu juga lanjut ke lagu berikutnya.', P.autoNext)
     + link('clearpos', 'clock', 'Hapus riwayat tontonan', 'Semua video mulai lagi dari awal.'))}
   ${group('Penyimpanan',
     link('storage', 'cloud', 'Pemakaian Drive', `${fmt(u.used)} terpakai · ${u.files} file · kapasitas tanpa batas`)
