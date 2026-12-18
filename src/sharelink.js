@@ -65,6 +65,17 @@ async function stopShare(rec) {
   keep(shareList().filter((r) => !(r.id === rec.id && r.kind === rec.kind && r.at === rec.at)));
 }
 
+/** File dihapus permanen: link bagikannya ikut dihentikan (salinan di channel bagikan dihapus). */
+export async function stopSharesOf(ids) {
+  const want = new Set(ids);
+  let n = 0;
+  for (const rec of shareList()) {
+    if (!want.has(rec.id)) continue;
+    try { await stopShare(rec); n++; } catch (e) { console.warn('hentikan link', rec.n, e); }
+  }
+  return n;
+}
+
 async function botStatus() {
   try {
     const r = await fetch(`${serverBase}/api/share?cek=1`, { headers: { 'X-Awk-Key': transferKey() } });
@@ -144,8 +155,11 @@ export function openShare(it, h) {
     const key = kind === 'bot' ? cfg.bot : cfg.pub;
     busy = kind === 'bot' ? 'Membuat link privat…' : 'Mengirim ke channel publik…';
     paint();
+    let sent = null;
     try {
-      const sent = await tg.shareTo(it.id, key);
+      // Tanpa kunci pemindahan link tidak bisa ditandatangani: cek dulu sebelum file dikirim ke channel
+      if (kind === 'bot' && !transferKey()) throw new Error('Kunci pemindahan belum ada. Atur dulu di Tambah dari link > Pengaturan server.');
+      sent = await tg.shareTo(it.id, key);
       let url;
       if (kind === 'bot') {
         const payload = encodePayload({ c: botChatId(key.split(':')[0]), m: sent[0].msgId, n: it.n, s: it.s || 0, t: it.m || '' });
@@ -156,6 +170,8 @@ export function openShare(it, h) {
       done = { id: it.id, n: it.n, s: it.s || 0, kind, key, ids: sent.map((x) => x.msgId), url, at: Date.now() };
       keep([...shareList(), done]);
     } catch (e) {
+      // Salinan sudah terkirim tapi linknya gagal dibuat: hapus lagi, supaya tidak ada salinan tanpa catatan
+      if (sent?.length) tg.unshare(key, sent.map((x) => x.msgId)).catch(() => {});
       toast(`Gagal membagikan: ${tg.errText(e)}`);
     }
     busy = '';
