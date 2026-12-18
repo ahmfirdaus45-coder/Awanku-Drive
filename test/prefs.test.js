@@ -9,7 +9,7 @@ const mem = () => {
 
 test('isi rusak atau kosong kembali ke bawaan', () => {
   assert.deepEqual(normPrefs(null), { ...DEFAULTS });
-  assert.deepEqual(normPrefs({ theme: 'ungu', upMax: 99, wifiOnly: 'ya', resume: 0, autoUpd: null }), { ...DEFAULTS });
+  assert.deepEqual(normPrefs({ theme: 'ungu', upMax: 99, wifiOnly: 'ya', resume: 0, autoUpd: null, autoNext: 'x' }), { ...DEFAULTS });
   const ls = mem();
   ls.setItem(PREF_KEY, '{rusak');
   assert.deepEqual(readPrefs(ls), { ...DEFAULTS });

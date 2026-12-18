@@ -97,3 +97,9 @@ export function fmt(b) {
   return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i];
 }
 export const day = (t) => (t ? new Date(t).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+/** Item pertama sesudah posisi i yang cocok (mis. episode berikutnya di folder yang sama). */
+export function nextOf(list, i, ok) {
+  for (let k = i + 1; k < list.length; k++) if (ok(list[k])) return list[k];
+  return null;
+}

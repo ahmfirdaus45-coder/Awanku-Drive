@@ -82,6 +82,7 @@ export function mountSettings(el, h) {
   ${group('Cadangan dan keamanan', (h.extras?.() || []).map((x) => link('x:' + x.key, x.i, x.t, x.d, x.right || '')).join(''))}
   ${group('Pemutar video',
     sw('resume', 'play', 'Lanjutkan dari terakhir ditonton', 'Video dibuka lagi dari posisi terakhir kamu berhenti.', P.resume)
+    + sw('autoNext', 'video', 'Putar episode berikutnya otomatis', 'Selesai satu video, video berikutnya di folder yang sama diputar setelah hitung mundur 5 detik.', P.autoNext)
     + link('clearpos', 'clock', 'Hapus riwayat tontonan', 'Semua video mulai lagi dari awal.'))}
   ${group('Penyimpanan',
     link('storage', 'cloud', 'Pemakaian Drive', `${fmt(u.used)} terpakai · ${u.files} file · kapasitas tanpa batas`)
@@ -125,7 +126,7 @@ export function mountSettings(el, h) {
     if (a === 'view') { h.setView(v); return paint(); }
     if (a === 'sort') { h.setSort(v); return paint(); }
     if (a === 'upMax') { writePrefs({ upMax: Number(v) }); cfgChanged(); h.onPrefs(); return paint(); }
-    if (a === 'wifiOnly' || a === 'resume' || a === 'autoUpd') {
+    if (a === 'wifiOnly' || a === 'resume' || a === 'autoUpd' || a === 'autoNext') {
       const P = writePrefs({ [a]: !readPrefs()[a] });
       cfgChanged();
       if (a === 'wifiOnly') { h.onPrefs(); h.toast(P.wifiOnly ? 'Upload hanya jalan lewat Wi-Fi' : 'Upload juga jalan lewat data seluler'); }

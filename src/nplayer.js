@@ -28,10 +28,10 @@ function wire() {
           NP.feed({ rid, err: errText(e) }).catch(() => {});
         }
       }),
-      NP.addListener('closed', ({ id, pos, dur }) => {
+      NP.addListener('closed', ({ id, pos, dur, next }) => {
         save(rememberPos(load(), id, pos, dur));
         const f = onClosed;
-        if (f) f(id);
+        if (f) f(id, !!next);
       }),
     ]).catch((e) => { wired = null; throw e; });
   }
@@ -43,9 +43,16 @@ export const posMap = load;
 export function savePos(id, pos, dur) { save(rememberPos(load(), id, pos, dur)); }
 export function clearPos() { try { localStorage.removeItem(LS_KEY); } catch {} }
 
-/** Putar video di pemutar bawaan. closed(id) dipanggil saat pemutar ditutup. */
-export async function playNative(it, closed) {
+/**
+ * Putar video di pemutar bawaan. closed(id, next) dipanggil saat pemutar ditutup; next = true kalau penonton
+ * memilih (atau hitung mundur memutar) video berikutnya. nextItem: video sesudahnya di folder yang sama, kalau ada.
+ */
+export async function playNative(it, closed, nextItem = null) {
   await wire();
   onClosed = closed;
-  await NP.open({ id: it.id, name: it.n, size: it.s, startMs: readPrefs().resume ? resumeAt(load(), it.id) : 0 });
+  const P = readPrefs();
+  await NP.open({
+    id: it.id, name: it.n, size: it.s, startMs: P.resume ? resumeAt(load(), it.id) : 0,
+    ...(nextItem ? { nextName: nextItem.n, autoNext: P.autoNext } : {}),
+  });
 }
