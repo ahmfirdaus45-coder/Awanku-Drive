@@ -1,0 +1,137 @@
+/* Pemutar musik: layar "Sedang diputar" (selalu gelap, seperti Spotify / YouTube Music) dan pemutar mini. */
+.mus{position:fixed;inset:0;z-index:39;display:flex;flex-direction:column;align-items:center;color:#fff;overflow:hidden auto;
+  padding:calc(var(--st,0px) + 6px) 22px calc(var(--sb,0px) + 22px);
+  background:linear-gradient(180deg,hsl(var(--h1,230) 45% 30%) 0%,hsl(var(--h2,270) 40% 14%) 58%,#0b0b10 100%);
+  animation:musin .32s cubic-bezier(.2,.8,.2,1) both;transition:transform .18s;overscroll-behavior:contain;color-scheme:dark}
+.mus[hidden],.mini[hidden]{display:none}
+@keyframes musin{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+.mus-bg{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.mus-bg img{position:absolute;inset:-20%;width:140%;height:140%;object-fit:cover;filter:blur(60px) saturate(1.5) brightness(.55);opacity:.85}
+.mus-bg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.1),rgba(0,0,0,.35) 50%,rgba(6,6,10,.92))}
+.mus>*{width:100%;max-width:440px}
+.mus .mi{width:24px;height:24px;fill:currentColor;flex:none}
+.mus .mi.s,.mini .mi.s{fill:none}
+.mus:focus{outline:none}
+.mus .mb,.mini .mb{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:999px;background:transparent;color:inherit;cursor:pointer;flex:none;-webkit-tap-highlight-color:transparent;transition:background .2s,opacity .2s,transform .12s}
+.mus .mb:active,.mini .mb:active{transform:scale(.9)}
+.mus .mb:hover{background:rgba(255,255,255,.1)}
+.mus .mb:disabled,.mini .mb:disabled{opacity:.35;pointer-events:none}
+.mus button:focus-visible,.mini button:focus-visible,.mus input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+.mus-h{display:flex;align-items:center;gap:6px;min-height:56px}
+.mus-h .mb .mi{width:28px;height:28px}
+.mus-from{flex:1;text-align:center;min-width:0;line-height:1.25}
+.mus-from small{display:block;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:rgba(255,255,255,.7);font-weight:600}
+.mus-from b{display:block;font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.mus-art{position:relative;aspect-ratio:1;width:100%;max-width:min(440px,calc(100dvh - 430px));min-width:200px;margin:clamp(10px,4vh,40px) auto clamp(18px,4vh,36px);border-radius:14px;overflow:hidden;
+  background:linear-gradient(135deg,hsl(var(--h1,230) 70% 56%),hsl(var(--h2,270) 66% 34%));box-shadow:0 24px 60px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.3);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.mus-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mus-ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.88)}
+.mus-ph .mi{width:42%;height:42%;filter:drop-shadow(0 6px 18px rgba(0,0,0,.25))}
+.mus-art::after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);pointer-events:none}
+
+.mus-info{display:flex;align-items:center;gap:10px}
+.mus-tt{flex:1;min-width:0}
+.mus-t{margin:0;font-size:22px;font-weight:800;letter-spacing:-.01em;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mus-a{margin:4px 0 0;font-size:14.5px;color:rgba(255,255,255,.72);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.mus-seek{margin-top:18px}
+.mus-seek input{-webkit-appearance:none;appearance:none;width:100%;height:28px;margin:0;background:transparent;cursor:pointer;touch-action:none;--v:0%;--b:0%}
+.mus-seek input::-webkit-slider-runnable-track{height:5px;border-radius:9px;background:linear-gradient(90deg,#fff var(--v),rgba(255,255,255,.38) var(--v),rgba(255,255,255,.38) var(--b),rgba(255,255,255,.18) var(--b))}
+.mus-seek input::-moz-range-track{height:5px;border-radius:9px;background:linear-gradient(90deg,#fff var(--v),rgba(255,255,255,.38) var(--v),rgba(255,255,255,.38) var(--b),rgba(255,255,255,.18) var(--b))}
+.mus-seek input::-webkit-slider-thumb{-webkit-appearance:none;width:15px;height:15px;margin-top:-5px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.35);transition:transform .15s}
+.mus-seek input::-moz-range-thumb{width:15px;height:15px;border:0;border-radius:50%;background:#fff}
+.mus-seek input:active::-webkit-slider-thumb{transform:scale(1.35)}
+.mus-tm{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.7);font-variant-numeric:tabular-nums;margin-top:-2px}
+
+.mus-ctl{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
+.mus-ctl .mb.md{width:58px;height:58px}
+.mus-ctl .mb.md .mi{width:34px;height:34px}
+.mus-ctl .mb.sm{position:relative;color:rgba(255,255,255,.75)}
+.mus-ctl .mb.sm .mi{width:22px;height:22px}
+.mus-ctl .mb.sm.on{color:#9fe7b8}
+.mus-ctl .mb.sm.on::after{content:'';position:absolute;bottom:3px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:currentColor}
+.mus-ctl .mb.sm i{position:absolute;top:8px;right:6px;font:800 8.5px/1 system-ui,sans-serif;font-style:normal}
+.mus-ctl .mb.one i::before{content:'1';display:block;background:#9fe7b8;color:#0b0b10;border-radius:4px;padding:1px 3px}
+.mus-play{position:relative;width:74px;height:74px;border:0;border-radius:50%;background:#fff;color:#0b0b10;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,.35);transition:transform .12s;flex:none}
+.mus-play:active{transform:scale(.93)}
+.mus-play .mi{width:34px;height:34px}
+.mus-spin{position:absolute;inset:-5px;border-radius:50%;border:3px solid transparent;border-top-color:rgba(255,255,255,.9);opacity:0;transition:opacity .2s}
+.mus.wait .mus-spin{opacity:1;animation:musspin .9s linear infinite}
+@keyframes musspin{to{transform:rotate(360deg)}}
+
+.mus-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px}
+.m15{position:relative;display:inline-flex;align-items:center;justify-content:center}
+.m15 .mi{width:30px;height:30px}
+.m15 b{position:absolute;font-size:9.5px;font-weight:800;padding-top:2px}
+.mus-chip{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(255,255,255,.08);color:#fff;font:650 13px/1 inherit;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;transition:background .2s}
+.mus-chip .mi{width:16px;height:16px}
+.mus-chip.on{background:#fff;color:#0b0b10;border-color:#fff}
+.mus-err{margin:16px 0 0;padding:12px 14px;border-radius:14px;background:rgba(255,80,80,.16);color:#ffd6d6;font-size:13.5px;line-height:1.45;text-align:center}
+
+/* menu kecil (kecepatan, timer, antrean) */
+.mus-menu{position:fixed;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.5);max-width:none!important;animation:musfade .2s both}
+.mus-menu[hidden]{display:none}
+@keyframes musfade{from{opacity:0}}
+.mus-card{width:100%;max-width:480px;max-height:70vh;display:flex;flex-direction:column;background:#1c1c24;border-radius:22px 22px 0 0;padding:16px 8px calc(var(--sb,0px) + 12px);box-shadow:0 -10px 40px rgba(0,0,0,.4);animation:musin .28s cubic-bezier(.2,.8,.2,1) both}
+.mus-mt{display:block;padding:2px 16px 10px;font-size:15px;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mus-ml{overflow:auto;overscroll-behavior:contain}
+.mus-ml button{display:flex;align-items:center;gap:14px;width:100%;min-height:50px;padding:6px 14px;border:0;border-radius:12px;background:transparent;color:#fff;font:inherit;text-align:left;cursor:pointer}
+.mus-ml button:hover,.mus-ml button:focus-visible{background:rgba(255,255,255,.07);outline:none}
+.mus-ml button .mi{width:20px;height:20px;color:#9fe7b8}
+.mus-ml .ck{width:20px;flex:none}
+.mus-ml .ml{flex:1;min-width:0}
+.mus-ml b{display:block;font-size:15px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mus-ml small{display:block;font-size:12px;color:rgba(255,255,255,.6);margin-top:2px}
+.mus-ml .on b{color:#9fe7b8;font-weight:700}
+.mus-ml .dim{opacity:.55}
+
+@media (min-width:900px){
+  .mus{justify-content:center}
+  .mus-h{position:absolute;top:calc(var(--st,0px) + 12px);left:50%;transform:translateX(-50%);width:min(440px,100%)}
+  .mus-menu{align-items:center}
+  .mus-card{border-radius:22px;max-height:60vh}
+}
+@media (max-height:640px){
+  .mus-art{max-width:min(440px,calc(100dvh - 380px));margin:6px auto 12px}
+  .mus-sub{margin-top:8px}
+}
+@media (prefers-reduced-motion:reduce){.mus,.mus-card,.mus-menu{animation:none}.mus.wait .mus-spin{animation:none}}
+
+/* ---------- pemutar mini ---------- */
+.mini{position:fixed;z-index:9;left:8px;right:8px;bottom:calc(72px + var(--sb,0px));height:60px;display:flex;align-items:center;gap:2px;padding:0 6px 0 8px;border-radius:14px;overflow:hidden;color:#fff;
+  background:linear-gradient(90deg,hsl(var(--h1,230) 42% 26%),hsl(var(--h2,270) 38% 18%));box-shadow:0 10px 30px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.18);animation:minin .3s cubic-bezier(.2,.8,.2,1) both;color-scheme:dark}
+@keyframes minin{from{transform:translateY(16px);opacity:0}}
+.mini .mi{width:24px;height:24px;fill:currentColor}
+.mini-open{flex:1;min-width:0;display:flex;align-items:center;gap:11px;height:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.mini-art{position:relative;width:42px;height:42px;border-radius:8px;overflow:hidden;flex:none;background:linear-gradient(135deg,hsl(var(--h1,230) 70% 56%),hsl(var(--h2,270) 66% 34%));box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.mini-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mini-art .mus-ph .mi{width:22px;height:22px}
+.mini-tt{min-width:0;line-height:1.25}
+.mini-tt b{display:block;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini-tt small{display:block;font-size:12px;color:rgba(255,255,255,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini [data-a=play] .mi{width:28px;height:28px}
+.mini [data-a=close] .mi{width:20px;height:20px}
+.mini [data-a=close]{color:rgba(255,255,255,.7)}
+.mini.wait [data-a=play]{animation:minipulse 1s ease-in-out infinite}
+@keyframes minipulse{50%{opacity:.5}}
+.mini-bar{position:absolute;left:10px;right:10px;bottom:0;height:2px;background:rgba(255,255,255,.2);border-radius:2px;overflow:hidden}
+.mini-bar u{display:block;height:100%;width:0;background:#fff;border-radius:2px;transition:width .25s linear}
+
+/* tempat untuk pemutar mini: tombol Baru, panel transfer, notifikasi, dan isi halaman naik sedikit */
+@media (max-width:899px){
+  html.has-mini .fab{bottom:calc(156px + var(--sb))!important}
+  html.has-mini.has-up .fab{bottom:calc(160px + var(--sb) + var(--upH,0px))!important}
+  html.has-mini .up{bottom:calc(140px + var(--sb))!important}
+  html.has-mini .toast{bottom:calc(220px + var(--sb) + var(--upH,0px))!important}
+  html.has-mini main.wrap{padding-bottom:calc(236px + var(--sb) + var(--upH,0px))!important}
+}
+@media (min-width:900px){
+  .mini{left:calc(var(--side,260px) + 24px);right:24px;bottom:20px;max-width:720px;margin:0 auto;height:66px;padding:0 10px}
+  .mini-art{width:46px;height:46px}
+  html.has-mini .up{bottom:104px!important}
+  html.has-mini main{padding-bottom:110px!important}
+  html.has-mini .toast{bottom:100px!important}
+}
+html.mus-open{overflow:hidden}

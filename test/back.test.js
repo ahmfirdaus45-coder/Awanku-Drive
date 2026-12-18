@@ -57,3 +57,10 @@ test('saat terkunci, tombol kembali tidak menyentuh apa pun di balik layar kunci
   assert.equal(backStep({ ...busy, lock: true, ask: true }), 'ask');
   assert.equal(backStep({ ...busy, lock: false, ask: true }), 'ov');
 });
+
+test('pemutar musik layar penuh: dikecilkan dulu, musik tetap jalan di pemutar mini', () => {
+  assert.equal(at({ mus: true, set: true, folder: 'f1' }), 'mus');
+  assert.equal(at({ ov: true, mus: true }), 'ov'); // menu di atas pemutar
+  assert.equal(at({ mus: false, folder: 'f1' }), 'up');
+  assert.equal(backStep({ ...base, lock: true, mus: true }), 'lock');
+});
