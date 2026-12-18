@@ -25,6 +25,10 @@ test('catatan yang masih menunggu dilewati sampai jedanya hampir habis', () => {
   assert.equal(stillWaiting({ rr: T('2026-12-18T08:00:00Z') }, now), true);
   assert.equal(stillWaiting({ ra: T('2026-12-18T06:35:00Z') }, now), false); // catatan lama tanpa rr
   assert.equal(stillWaiting({}, now), false);
+  // Login Google baru disambungkan: yang ditahan saat tanpa login langsung boleh dicoba, yang ditahan saat sudah login tetap menunggu
+  assert.equal(stillWaiting({ rr: T('2026-12-18T08:00:00Z') }, now, true), false);
+  assert.equal(stillWaiting({ rr: T('2026-12-18T08:00:00Z'), qg: 1 }, now, true), true);
+  assert.equal(stillWaiting({ rr: T('2026-12-18T08:00:00Z'), qg: 0 }, now, false), true);
 });
 
 test('aplikasi menjalankan server hanya kalau semua yang tertunda sudah lewat waktunya', () => {

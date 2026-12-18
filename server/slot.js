@@ -16,8 +16,13 @@ export function slotAfter(t) {
 export function retryShown(raw) {
   return slotAfter(raw - EARLY) + 10 * MIN;
 }
-/** Catatan yang masih harus menunggu (batas unduhan belum lewat). */
-export function stillWaiting(j, now = Date.now()) {
+/**
+ * Catatan yang masih harus menunggu (batas unduhan belum lewat). Kalau sekarang ada login Google tapi
+ * file-filenya ditahan waktu server masih mengunduh tanpa login (j.qg kosong), tidak perlu menunggu:
+ * batas untuk unduhan tanpa login tidak berlaku untuk akun yang login.
+ */
+export function stillWaiting(j, now = Date.now(), withLogin = false) {
+  if (withLogin && !j.qg) return false;
   const due = j.rr ?? j.ra;
   return !!due && due - EARLY > now;
 }
