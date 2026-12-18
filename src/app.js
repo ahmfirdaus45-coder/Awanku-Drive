@@ -5,6 +5,7 @@ import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
 import { findSubs, toVtt } from './subs.js';
 import { attachZoom } from './zoom.js';
+import { openNote, canEditText } from './note.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
@@ -565,6 +566,7 @@ export function startDrive(root, { onLogout }) {
     }
   };
   const close = () => {
+    ov._guard = null;
     ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov';
     if (ovRet?.isConnected && ovRet.offsetParent !== null) ovRet.focus?.();
     else if (!$('#pv').hidden) $('#pvx').focus();
@@ -584,7 +586,8 @@ export function startDrive(root, { onLogout }) {
     else if (!$('#set').hidden) trap($('#set'), e);
     else if (!$('#pv').hidden) trap($('#pv'), e);
   });
-  ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+  // ov._guard: dialog yang punya isi belum tersimpan (catatan teks) menangani penutupan sendiri
+  ov.addEventListener('click', (e) => { if (e.target === ov && !ov._guard?.()) close(); });
   document.addEventListener('keydown', (e) => {
     // Layar kunci tampil: pintasan (Delete, Ctrl+A, /, Esc, panah) tidak boleh mengubah apa pun di baliknya
     if (isLocked()) return;
@@ -912,6 +915,23 @@ export function startDrive(root, { onLogout }) {
       onCancel: () => clearShared(files),
     });
   }
+  /** Catatan teks baru di folder yang sedang dibuka (disimpan sebagai .txt). */
+  function newNote() {
+    const dest = st.tab === 'home' && !st.q ? st.folder : 'root';
+    openNote({ ov, showOv, close, title: 'Catatan baru', name: '', onSave: (n, text) => {
+      enqueueUp([new File([text], n, { type: 'text/plain' })], dest, null);
+    } });
+  }
+  /** Ubah file teks; disimpan sebagai versi baru (isi lama tetap ada di Versi lama). */
+  function editText(it, text) {
+    openNote({ ov, showOv, close, title: `Ubah "${it.n}"`, text, onSave: (_, v) => {
+      if (v === text) return toast('Tidak ada perubahan');
+      const now = items.get(it.id);
+      if (!now || now.t) return toast('File ini sudah dipindah ke sampah');
+      enqueueUp([new File([v], now.n, { type: now.m || 'text/plain' })], pid(now), new Map([[now.n.toLowerCase(), now]]));
+    } });
+  }
+
   function newFolder() {
     const parent = st.tab === 'home' ? st.folder : 'root';
     ask('Folder baru', uniqueName(namesIn(parent), 'Folder tanpa judul', true), 'Buat', (v) => {
@@ -1918,8 +1938,11 @@ export function startDrive(root, { onLogout }) {
           indexBlob(it, blob);
           let t = await blob.text();
           if (t.length > 400000) t = t.slice(0, 400000) + '\n\n… (dipotong)';
-          b.innerHTML = '<pre></pre>';
+          const cut = t.length > 400000;
+          b.innerHTML = (!cut && canEditText(it) ? `<div class="txe"><button class="btn" id="pvedit">${ic('edit')}Ubah</button></div>` : '') + '<pre></pre>';
           b.querySelector('pre').textContent = t;
+          const eb = $('#pvedit');
+          if (eb) eb.onclick = () => { closePv(); editText(it, t); };
         } else {
           const u = URL.createObjectURL(blob);
           b.innerHTML = `<img src="${u}" alt="${esc(it.n)}">`;
@@ -2209,6 +2232,7 @@ export function startDrive(root, { onLogout }) {
   };
   $('#fab').onclick = () => sheet('Buat baru', [
     { i: 'newf', t: 'Folder baru', f: newFolder },
+    { i: 'text', t: 'Catatan teks baru', f: newNote },
     { i: 'upload', t: 'Upload file', f: () => pickFiles('') },
     { i: 'image', t: 'Upload foto atau video', f: () => pickFiles('image/*,video/*') },
     ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: pickFolder }] : []),
@@ -2276,7 +2300,7 @@ export function startDrive(root, { onLogout }) {
       sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder,
     });
     if (step === 'ask') document.querySelector('.lk-ask')?.remove();
-    else if (step === 'ov') close();
+    else if (step === 'ov') { if (!ov._guard?.()) close(); }
     else if (step === 'set') closeSet();
     else if (step === 'pv') closePv();
     else if (step === 'jobs') closeUp();
