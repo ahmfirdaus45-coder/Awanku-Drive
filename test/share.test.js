@@ -58,3 +58,9 @@ test('ukuran file', () => {
   assert.equal(fmtSize(1234567), '1,2 MB');
   assert.equal(fmtSize(500), '500 B');
 });
+
+test('link bot: hanya jenis tanpa skrip yang ditampilkan langsung', async () => {
+  const { safeInline } = await import('../api/share.js');
+  for (const t of ['image/jpeg', 'image/png', 'video/mp4', 'audio/mpeg', 'application/pdf', 'video/webm; codecs=vp9']) assert.equal(safeInline(t), true, t);
+  for (const t of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', '', 'application/javascript']) assert.equal(safeInline(t), false, t);
+});
