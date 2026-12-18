@@ -393,3 +393,14 @@ button.srow:active{background:var(--zone)}
 /* Bilah pilih di HP sempit: tombol tetap muat (salin & opsi lainnya ikut tampil) */
 @media (max-width:420px){.selbar .ib{min-width:38px}.selbar b{font-size:16px;padding:0 4px}}
 @media (max-width:380px){.selbar .ib{min-width:35px}.selbar .sbl{display:none}}
+
+/* Warna folder (dipilih dari menu folder) */
+.fold[style*="--fc"]>svg.i,.card[style*="--fc"] .thumb[data-k=folder]{color:var(--fc);fill:color-mix(in srgb,var(--fc) 28%,transparent)}
+.tree button[style*="--fc"]>svg.i{color:var(--fc)}
+.fcgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;padding:4px 8px 12px}
+.fcd{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 2px;border-radius:14px;background:none;border:0;color:var(--ink);cursor:pointer;font:inherit}
+.fcd:hover,.fcd:focus-visible{background:var(--zone)}
+.fcd i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#fff;box-shadow:inset 0 0 0 2px color-mix(in srgb,#000 8%,transparent)}
+.fcd i svg{width:18px;height:18px;stroke:currentColor}
+.fcd.on i{box-shadow:0 0 0 3px var(--card),0 0 0 5px var(--acc)}
+.fcd small{font-size:11.5px;color:var(--mut);text-align:center;line-height:1.2}
