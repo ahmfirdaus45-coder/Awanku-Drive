@@ -60,11 +60,11 @@ export function startDrive(root, { onLogout }) {
 
   root.innerHTML = `
 <header><div class="wrap">
-  <div class="top"><div class="logo">${ic('cloud')}</div><h1>Awanku Drive</h1>
-    <button class="ib" id="rf" aria-label="Muat ulang">${ic('refresh')}</button>
+  <div class="top"><div class="brand"><div class="logo">${ic('cloud')}</div><h1>Awanku Drive</h1></div>
+    <label class="srch">${ic('search')}<input id="q" type="search" placeholder="Cari di Drive" aria-label="Cari file">
+      <button class="ib" id="qx" aria-label="Hapus pencarian" hidden>${ic('close')}</button>
+      <button class="ib" id="rf" aria-label="Muat ulang" title="Muat ulang">${ic('refresh')}</button></label>
     <button class="ib acc" id="acc" aria-label="Akun dan pengaturan" aria-haspopup="dialog"></button></div>
-  <label class="srch">${ic('search')}<input id="q" type="search" placeholder="Cari di Drive" aria-label="Cari file">
-    <button class="ib" id="qx" aria-label="Hapus pencarian" hidden>${ic('close')}</button></label>
   <div class="qh" id="qh" hidden></div>
   <button class="quota" id="qt" aria-label="Lihat pemakaian penyimpanan">Memuat…</button>
 </div></header>
@@ -81,7 +81,7 @@ export function startDrive(root, { onLogout }) {
   <button data-t="recent">${ic('clock')}Terbaru</button>
   <button data-t="trash">${ic('trash')}Sampah</button>
 </nav>
-<button class="fab" id="fab" aria-label="Baru">${ic('upload')}<span>Baru</span></button>
+<button class="fab" id="fab" aria-label="Baru">${ic('plus')}<span>Baru</span></button>
 <input type="file" id="fi" multiple hidden>
 <input type="file" id="fd" webkitdirectory multiple hidden>
 <div class="selbar" id="sb" hidden><div class="wrap" id="sbw"></div></div>
@@ -303,7 +303,7 @@ export function startDrive(root, { onLogout }) {
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}${canDrag && !it.t && !it.broken ? ' draggable="true"' : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
       <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? cols(it) + star : ''}${more}</div>`;
   }
   // Tampilan daftar di layar lebar: kolom Diubah dan Ukuran dengan judul yang bisa diklik untuk mengurutkan
@@ -327,10 +327,12 @@ export function startDrive(root, { onLogout }) {
     const one = '<div class="card sk" aria-hidden="true"><div class="thumb"></div><div class="meta"><b></b><small></small></div></div>';
     return `<div class="skwrap" role="status" aria-label="Memuat Drive"><div class="sec sk-t"></div><div class="${view === 'grid' ? 'grid' : 'list'}">${one.repeat(n)}</div></div>`;
   }
+  /** Label ekstensi (MKV, PDF, ...) di bawah ikon file yang tidak punya thumbnail. */
+  const extTag = (it) => { const m = /\.([a-z0-9]{1,5})$/i.exec(it.n || ''); return m ? `<span class="ext">${esc(m[1].toUpperCase())}</span>` : ''; };
   let quickL = [];
   function qcard(it) {
     const k = kind(it);
-    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(day(it.e))}"><div class="thumb" data-k="${k}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(k)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(day(it.e))}</small></button>`;
+    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(day(it.e))}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${k}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(k)}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(day(it.e))}</small></button>`;
   }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
@@ -630,9 +632,13 @@ export function startDrive(root, { onLogout }) {
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !zoomer?.zoomed() && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
     else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && !(st.tab === 'trash' && !st.q) && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
   });
-  function sheet(title, acts, extra = '') {
+  function sheet(title, acts, extra = '', o = {}) {
     ov.className = 'ov';
-    ov.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="grab"></div><h3>${esc(title)}</h3>${extra}${acts.map((a, i) => `<button class="act${a.bad ? ' bad' : ''}" data-i="${i}">${ic(a.i)}${esc(a.t)}</button>`).join('')}</div>`;
+    const head = o.head || `<h3>${esc(title)}</h3>`;
+    const body = o.tiles
+      ? `<div class="tiles">${acts.map((a, i) => `<button class="act tile" data-i="${i}"><span class="tic" data-c="${esc(a.c || '')}">${ic(a.i)}</span><span>${esc(a.t)}</span></button>`).join('')}</div>`
+      : acts.map((a, i) => `<button class="act${a.bad ? ' bad' : ''}${a.sep ? ' sep' : ''}" data-i="${i}">${ic(a.i)}${esc(a.t)}</button>`).join('');
+    ov.innerHTML = `<div class="sheet${o.tiles ? ' tl' : ''}" role="dialog" aria-label="${esc(title)}"><div class="grab"></div>${head}${extra}${body}</div>`;
     showOv();
     ov.querySelectorAll('.act').forEach((b) => (b.onclick = () => { close(); acts[+b.dataset.i].f(); }));
   }
@@ -679,7 +685,7 @@ export function startDrive(root, { onLogout }) {
       if (it.broken && !it.t) A.push({ i: 'upload', t: 'Lanjutkan upload', f: () => resumeBroken(it) });
       if (it.t) A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
       A.push({ i: 'trash', t: 'Hapus permanen', bad: 1, f: () => confirmD('Hapus permanen?', `"${it.n}"${it.k === 'folder' ? ' beserta isinya' : ''} akan dihapus selamanya dari Telegram.`, 'Hapus', () => purge([it])) });
-      return sheet(it.n, A);
+      return sheet(it.n, A, '', { head: sheetHead(it) });
     }
     const A = [{ i: 'open', t: 'Buka', f: () => openItem(it) }];
     if (it.k !== 'folder') A.push({ i: 'dl', t: 'Unduh ke perangkat', f: () => download(it) });
@@ -699,9 +705,15 @@ export function startDrive(root, { onLogout }) {
       ...(it.k === 'file' && !it.broken ? [{ i: 'copy', t: 'Buat salinan', f: () => copyItems([it]) }] : []),
       ...(it.k === 'file' && versionsOf(items, it).length ? [{ i: 'clock', t: `Versi lama (${versionsOf(items, it).length})`, f: () => versionsDlg(it) }] : []),
       { i: 'info', t: 'Detail', f: () => details(it) },
-      { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, f: () => trash(it) },
+      { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, sep: 1, f: () => trash(it) },
     );
-    sheet(it.n, A);
+    sheet(it.n, A, '', { head: sheetHead(it) });
+  }
+  /** Kepala lembar menu: ikon/jenis file, nama, dan keterangan singkat (seperti Google Drive). */
+  function sheetHead(it) {
+    const k = kind(it);
+    const sub = it.k === 'folder' ? `Folder · ${where(it)}` : `${fmt(it.s)} · ${day(it.e)}`;
+    return `<div class="shd"><span class="thumb mini" data-k="${k}"${it.k === 'folder' ? folderStyle(it.fc) : ''}>${ic(k)}</span><div><h3>${esc(it.n)}</h3><small>${esc(sub)}</small></div></div>`;
   }
   /** Pilih warna folder (seperti Google Drive): membantu membedakan folder penting sekilas. */
   function colorDlg(it) {
@@ -776,7 +788,7 @@ export function startDrive(root, { onLogout }) {
       ['Dibuat', new Date(it.c || 0).toLocaleString('id-ID')],
       ['Diubah', new Date(it.e || 0).toLocaleString('id-ID')],
     ];
-    sheet(it.n, [], `<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`);
+    sheet(it.n, [], `<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`, { head: sheetHead(it) });
   }
   // ---------- versi file ----------
   function versionsDlg(it) {
@@ -2295,13 +2307,13 @@ export function startDrive(root, { onLogout }) {
     sheet('Akun', A, `<div class="accs">${avatar(prof, 'big')}<div><b>${esc(meName(prof))}</b><small>${esc(meSub(prof) || 'Masuk lewat Telegram')}</small></div></div>`);
   };
   $('#fab').onclick = () => sheet('Buat baru', [
-    { i: 'newf', t: 'Folder baru', f: newFolder },
-    { i: 'text', t: 'Catatan teks baru', f: newNote },
-    { i: 'upload', t: 'Upload file', f: () => pickFiles('') },
-    { i: 'image', t: 'Upload foto atau video', f: () => pickFiles('image/*,video/*') },
-    ...(canFolder ? [{ i: 'newf', t: 'Upload folder', f: pickFolder }] : []),
-    { i: 'link', t: 'Tambah dari link', f: pindah },
-  ]);
+    { i: 'newf', t: 'Folder', c: 'folder', f: newFolder },
+    { i: 'upload', t: 'Upload file', c: 'up', f: () => pickFiles('') },
+    { i: 'image', t: 'Foto & video', c: 'img', f: () => pickFiles('image/*,video/*') },
+    ...(canFolder ? [{ i: 'move', t: 'Upload folder', c: 'fold', f: pickFolder }] : []),
+    { i: 'text', t: 'Catatan', c: 'note', f: newNote },
+    { i: 'link', t: 'Dari link', c: 'link', f: pindah },
+  ], '', { tiles: true, head: '<h3>Buat baru</h3>' });
   gal = initGallery({
     ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
     invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
