@@ -330,3 +330,17 @@ dl.info dd{font-weight:600;color:var(--ink)}
 .stor .sg small{order:0;flex:1;font-size:12.5px;color:var(--mut)}
 .stor .sg b{font-weight:700;color:var(--ink)}
 .stor .sec{margin:18px 0 2px!important}
+
+/* Pindah dari link & Bagikan link: judul bagian biasa (bukan huruf besar), kotak link pakai huruf aplikasi,
+   ikon pemindahan dalam ubin warna */
+.psec,.ssec{text-transform:none!important;letter-spacing:-.005em!important;font-size:14px!important;font-weight:700!important;color:var(--ink)!important}
+.pindah textarea{font-family:var(--font)!important;font-size:14px!important;border-radius:14px!important;border:1.5px solid var(--line)!important;background:var(--card2)!important;padding:12px 14px!important}
+.pindah textarea:focus{border-color:var(--acc)!important;background:var(--card)!important;outline:0}
+.pjob{border-radius:16px!important;border:1px solid var(--line)!important;box-shadow:none!important}
+.pjh>svg{width:36px!important;height:36px!important;padding:8px;border-radius:11px;box-sizing:border-box;background:var(--acct);color:var(--acc)}
+.s-selesai .pjh>svg{background:color-mix(in srgb,#2fb36d 14%,transparent)}
+.pst{font-weight:700!important;border-radius:999px!important}
+.pwarn{border-radius:14px!important}
+/* Pemutar & pratinjau: tombol bulat lembut */
+.pv .ib{border-radius:999px}
+.pv .ib:hover{background:rgba(255,255,255,.1)}
