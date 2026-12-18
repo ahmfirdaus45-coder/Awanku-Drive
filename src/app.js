@@ -106,6 +106,14 @@ export function startDrive(root, { onLogout }) {
     for (const j of jobs) if (j.type === 'up' && j.dest === dest && j.st !== 'ok' && j.st !== 'cancel') s.add(j.name.toLowerCase());
     return s;
   }
+  /** Versi lama file ikut pindah bersama filenya, supaya tidak tertinggal (dan terhapus) di folder lama. */
+  async function moveVersions(it, dest) {
+    if (it.k !== 'file') return;
+    for (const v of versionsOf(items, it)) {
+      if (pid(v) === dest) continue;
+      try { await tg.editMeta(v, { p: dest }); } catch (e) { console.warn('pindah versi lama', v.n, e); }
+    }
+  }
   /** Perubahan untuk memindah item ke `dest`; nama diberi nomor kalau sudah ada yang sama di sana. */
   function movePatch(it, dest, used) {
     const n = uniqueName(used, it.n, it.k === 'folder');
@@ -478,7 +486,7 @@ export function startDrive(root, { onLogout }) {
         const { okL, fail } = await bulk(list.filter((it) => pid(it) !== dest), (it) => {
           const patch = movePatch(it, dest, used);
           if (patch.n) ren++;
-          return tg.editMeta(it, patch);
+          return tg.editMeta(it, patch).then(() => moveVersions(it, dest));
         });
         toast(`${okL.length} item dipindahkan${failNote(fail)}${ren ? `, ${ren} diberi nama baru karena namanya sudah ada` : ''}`);
       },
@@ -768,6 +776,12 @@ export function startDrive(root, { onLogout }) {
     for (const it of list) { seen.set(it.id, it); if (it.k === 'folder') for (const d of desc(it.id)) seen.set(d.id, d); }
     // File yang dihapus permanen: versi lamanya ikut dihapus (tidak ada lagi yang bisa memulihkannya)
     for (const x of [...seen.values()]) if (x.k === 'file' && !x.vh) for (const v of versionsOf(items, x)) seen.set(v.id, v);
+    // Versi lama yang tertinggal di folder ini tapi filenya masih hidup di tempat lain: jangan ikut dihapus
+    for (const x of [...seen.values()]) {
+      if (!x.vh) continue;
+      const cur = currentOf(items, x);
+      if (cur && !seen.has(cur.id)) seen.delete(x.id);
+    }
     return [...seen.values()];
   }
   async function purge(list) {
@@ -806,7 +820,7 @@ export function startDrive(root, { onLogout }) {
       onOk: (sel) => {
         if (sel === pid(it)) return;
         const patch = movePatch(it, sel, namesIn(sel, it.id));
-        act(async () => { await tg.editMeta(it, patch); toast(patch.n ? `Dipindahkan sebagai "${patch.n}"` : 'Dipindahkan'); });
+        act(async () => { await tg.editMeta(it, patch); await moveVersions(it, sel); toast(patch.n ? `Dipindahkan sebagai "${patch.n}"` : 'Dipindahkan'); });
       },
     });
   }
