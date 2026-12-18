@@ -115,6 +115,14 @@ export function openPindah(h) {
   const onVis = () => { if (document.visibilityState === 'visible' && alive) refreshSrv().then(() => { if (view === 'setup') render(); }); };
   document.addEventListener('visibilitychange', onVis);
 
+  // Server menandai catatan terbaru dengan gx kalau login Google-nya ditolak Google
+  const gExpired = () => {
+    if (!srv?.ready?.google) return false;
+    const last = jobs.filter((j) => j.upd).sort((a, b) => b.upd - a.upd)[0];
+    return !!last?.gx && !(gAt && gAt > last.upd);
+  };
+  let gKicked = 0;
+  let gAt = 0; // waktu Sambungkan Google terakhir dari HP ini (tanda lama dari server diabaikan sesudahnya)
   const running = () => (srv?.runs || []).some((r) => r.st === 'antre' || r.st === 'jalan');
   const setupOk = () => !srvErr && srv?.ready?.session !== false;
 
@@ -124,6 +132,7 @@ export function openPindah(h) {
     if (srv.ready && !srv.ready.session) return `<div class="pwarn">${ic('info')}<span>Login server belum disambungkan.</span><button class="btn p" data-a="setup">Sambungkan</button></div>`;
     const r = srv.runs?.[0];
     const pending = jobs.some((j) => j.st === 'antre' || j.st === 'jalan');
+    if (gExpired()) return `<div class="pwarn">${ic('info')}<span>Login Google di server sudah tidak berlaku (dicabut, diganti, atau kedaluwarsa). Sambungkan ulang supaya Google Drive tidak cepat dibatasi.</span><button class="btn p" data-a="setup">Sambungkan ulang</button></div>`;
     if (r?.st === 'antre') return `<div class="pok"><i class="dot on"></i>Server sedang dinyalakan di GitHub, biasanya kurang dari 1 menit</div>`;
     if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja${r?.started ? `, mulai ${esc(ago(Date.parse(r.started)))}` : ''}</div>`;
     if (r?.st === 'gagal' && srv.fatal) return `<div class="pwarn">${ic('info')}<span>${esc(srv.fatal)}</span>${pending ? '<button class="btn" data-a="kick">Jalankan lagi</button>' : ''}</div>`;
@@ -233,7 +242,7 @@ export function openPindah(h) {
       </div>
       <div class="pstep"><b>3. Login Google (disarankan)</b>
         <p>Server mengunduh dari Google Drive pakai akun Google kamu, jadi jauh lebih jarang kena batas unduhan dibanding unduhan tanpa login. Izinnya cuma melihat dan mengunduh file, tidak bisa mengubah atau menghapus. Login tersimpan terkunci di GitHub.</p>
-        <p class="pm">${ready ? (ready.google ? 'Sudah tersambung.' : ready.gcfg === false ? 'Pasang GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di Vercel dulu, lalu Redeploy.' : 'Belum tersambung.') : ''}</p>
+        <p class="pm">${ready ? (ready.google ? (gExpired() ? 'Login Google sudah tidak berlaku. Tekan Sambungkan ulang.' : 'Sudah tersambung.') : ready.gcfg === false ? 'Pasang GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di Vercel dulu, lalu Redeploy.' : 'Belum tersambung.') : ''}</p>
         <div class="row"><button class="btn p" data-a="gconn" ${srvErr || ready?.gcfg === false ? 'disabled' : ''}>${ready?.google ? 'Sambungkan ulang' : 'Sambungkan Google'}</button>${ready?.google ? '<button class="btn" data-a="gdisc">Putuskan</button>' : ''}</div>
       </div>
       <div class="pstep"><b>4. Kunci Google API (opsional)</b>
@@ -263,8 +272,11 @@ export function openPindah(h) {
     const hadGoogle = srv?.ready ? !!srv.ready.google : null;
     try { srv = await api('GET'); srvErr = null; } catch (e) { srvErr = e; srv = null; }
     // Baru saja menyambungkan Google: file yang tertahan waktu masih tanpa login langsung dicoba lagi
-    if (hadGoogle === false && srv?.ready?.google && !running()
-      && jobs.some((j) => (j.st === 'antre' || j.st === 'jalan') && j.ra > Date.now() && !j.qg)) {
+    const waiting = jobs.filter((j) => (j.st === 'antre' || j.st === 'jalan') && j.ra > Date.now());
+    // Sambungkan ulang setelah login lama kedaluwarsa: sekali saja, sesudah kembali dari halaman Google
+    const reconn = gAt && gAt !== gKicked && Date.now() - gAt < 20 * 60 * 1000 && hadGoogle && srv?.ready?.google && waiting.some((j) => j.gx);
+    if (reconn) gKicked = gAt;
+    if (((hadGoogle === false && srv?.ready?.google && waiting.some((j) => !j.qg)) || reconn) && !running()) {
       kick('google', true).then(() => toast('Login Google tersambung, file yang tertahan dicoba lagi sekarang'), () => {});
     }
     if (srvErr?.code === 'kunci_salah') {
@@ -402,7 +414,7 @@ export function openPindah(h) {
     } else if (a === 'link') linkServer();
     else if (a === 'gconn') {
       b.disabled = true;
-      try { const r = await api('POST', { act: 'gstart' }); openOut(r.url); toast('Login di Google, lalu kembali ke sini'); }
+      try { const r = await api('POST', { act: 'gstart' }); gAt = Date.now(); openOut(r.url); toast('Login di Google, lalu kembali ke sini'); }
       catch (err) { toast(eText(err)); }
       b.disabled = false;
     } else if (a === 'gdisc') {
