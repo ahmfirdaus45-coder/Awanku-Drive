@@ -1142,7 +1142,7 @@ export function startDrive(root, { onLogout }) {
 
   function showJobs() {
     const run = jobs.filter(active);
-    const left = jobs.filter((j) => j.st === 'bad' || j.st === 'lost').length;
+    const left = jobs.filter((j) => j.st === 'bad' || j.st === 'lost' || !!j.retry).length;
     const sum = overall(run);
     // Judul satu baris; ringkasan angka di baris kedua hanya kalau daftar dikecilkan atau ada lebih dari satu
     // transfer, supaya tidak dobel dengan baris file di bawahnya.
@@ -1162,6 +1162,8 @@ export function startDrive(root, { onLogout }) {
         const why = j.st === 'lost' ? (native && (j.uri || srcOf(j.resume?.itemId)) ? 'Terputus. Ketuk Lanjutkan untuk meneruskan dari bagian terakhir.' : 'Terputus. Pilih file yang sama untuk melanjutkan.') : j.msg;
         return `<div>${head}<em class="bad">${esc(why)}</em><span class="acts"><button class="btn" data-r="${i}">${j.f ? 'Coba lagi' : 'Lanjutkan'}</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
       }
+      // Unduhan gagal (koneksi putus, Telegram sibuk): bisa dicoba lagi tanpa mencari filenya lagi
+      if (j.retry) return `<div>${head}<em class="bad">${esc(j.msg || 'Gagal')}</em><span class="acts"><button class="btn" data-dr="${i}">Coba lagi</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
       const openBtn = j.st === 'ok' && j.uri ? `<span class="acts"><button class="btn" data-o="${i}">Buka</button></span>` : '';
       return `<div>${head}<em class="${j.st === 'ok' ? 'ok' : ''}">${esc(j.msg || '')}</em>${openBtn}</div>`;
     }).join('');
@@ -1242,6 +1244,12 @@ export function startDrive(root, { onLogout }) {
     const x = e.target.closest('[data-x]');
     const o = e.target.closest('[data-o]');
     if (o) { const j = jobs[+o.dataset.o]; if (j) openLocal(j); return; }
+    const dr = e.target.closest('[data-dr]');
+    if (dr) {
+      const i = +dr.dataset.dr, j = jobs[i];
+      if (j?.retry) { jobs.splice(i, 1); j.retry(); }
+      return;
+    }
     if (c) {
       const j = jobs[+c.dataset.c];
       if (j) cancelJob(j);
@@ -1445,6 +1453,7 @@ export function startDrive(root, { onLogout }) {
     } catch (e) {
       j.st = 'cancel';
       j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
+      if (e.message !== 'CANCELLED') j.retry = () => download(items.get(it.id) || it, { open, send });
     }
     showJobs();
     if (open && j.uri) openLocal(j);
@@ -1494,6 +1503,7 @@ export function startDrive(root, { onLogout }) {
       console.error(e);
       j.st = 'cancel';
       j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
+      if (e.message !== 'CANCELLED') j.retry = () => downloadZip(list, name);
     }
     showJobs();
     if (skipped) toast(`${skipped} file yang upload-nya belum selesai tidak ikut dimasukkan`);
@@ -1515,6 +1525,7 @@ export function startDrive(root, { onLogout }) {
       console.error(e);
       j.st = 'cancel';
       j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : `Gagal menyimpan offline: ${tg.errText(e)}`;
+      if (e.message !== 'CANCELLED') j.retry = () => toOffline(items.get(it.id) || it);
     }
     showJobs();
   }
