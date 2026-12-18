@@ -1270,9 +1270,14 @@ export function startDrive(root, { onLogout }) {
   function enqueueUp(files, dest, same, mark = null) {
     const used = namesIn(dest);
     let ren = 0, vers = 0, loud = false;
+    const verUsed = new Set();
     for (const f of files) {
-      // File bernama sama: jadi versi baru (nama tetap), atau diberi nomor kalau memilih simpan keduanya
-      const old = same?.get((f.name || '').toLowerCase());
+      // File bernama sama: jadi versi baru (nama tetap), atau diberi nomor kalau memilih simpan keduanya.
+      // Dua file bernama sama dalam satu pilihan: hanya yang pertama jadi versi baru, sisanya diberi nomor
+      // (sebelumnya keduanya menimpa file lama yang sama dan salah satunya jadi versi yatim).
+      let old = same?.get((f.name || '').toLowerCase());
+      if (old && verUsed.has(old.id)) old = null;
+      if (old) verUsed.add(old.id);
       const name = old ? old.n : uniqueName(used, f.name || 'Tanpa nama');
       const extra = mark ? mark(f) || {} : {};
       if (!extra.quiet) loud = true;
