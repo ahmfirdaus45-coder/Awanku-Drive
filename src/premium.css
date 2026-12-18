@@ -390,3 +390,6 @@ button.srow:active{background:var(--zone)}
 .ptr svg.i{width:20px;height:20px;stroke-width:2.2}
 .ptr.go{color:#fff;background:linear-gradient(135deg,var(--accb),var(--accb2));border-color:transparent}
 .ptr.run svg{animation:sp .8s linear infinite}
+/* Bilah pilih di HP sempit: tombol tetap muat (salin & opsi lainnya ikut tampil) */
+@media (max-width:420px){.selbar .ib{min-width:38px}.selbar b{font-size:16px;padding:0 4px}}
+@media (max-width:380px){.selbar .ib{min-width:35px}.selbar .sbl{display:none}}

@@ -447,17 +447,21 @@ export function startDrive(root, { onLogout }) {
     else {
       const allStar = list.every((x) => x.st);
       acts = B('sS', 'star', allStar ? 'Hapus bintang' : 'Beri bintang') + B('sM', 'move', 'Pindahkan')
+        + (list.some((x) => x.k === 'file' && !x.broken) ? B('sC', 'copy', 'Buat salinan') : '')
         + (list.some((x) => x.k === 'folder' || !x.broken) ? B('sD', 'dl', 'Unduh ke perangkat') : '')
-        + B('sT', 'trash', 'Pindahkan ke sampah', 1);
+        + B('sT', 'trash', 'Pindahkan ke sampah', 1)
+        + (list.length === 1 ? B('sO', 'more', 'Opsi lainnya') : '');
     }
     const all = L.length > 0 && L.every((x) => sel.has(x.id));
-    $('#sbw').innerHTML = `<button class="ib" id="sX" aria-label="Batal pilih">${ic('close')}</button><b>${sel.size} dipilih</b>`
+    $('#sbw').innerHTML = `<button class="ib" id="sX" aria-label="Batal pilih">${ic('close')}</button><b aria-label="${sel.size} dipilih">${sel.size}<span class="sbl"> dipilih</span></b>`
       + (all ? '' : B('sA', 'all', 'Pilih semua')) + acts;
     const on = (id, f) => { const b = $('#' + id); if (b) b.onclick = f; };
     on('sX', clearSel);
     on('sA', () => { rows().forEach((x) => sel.add(x.id)); render(); });
     on('sS', bulkStar);
     on('sM', bulkMove);
+    on('sC', () => { const L2 = selItems(); clearSel(); copyItems(L2); });
+    on('sO', () => { const it = selItems()[0]; clearSel(); if (it) menu(it); });
     on('sD', bulkDownload);
     on('sT', bulkTrash);
     on('sR', bulkRestore);
