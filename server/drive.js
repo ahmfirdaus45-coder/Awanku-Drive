@@ -147,7 +147,8 @@ export class Drive {
       f.parts.sort((a, b) => a.i - b.i);
       f.broken = f.n == null || f.parts.length !== (f.c || 1) || f.parts.some((p, i) => p.i !== i);
     }
-    this.log(`Isi Drive: ${this.folders.size} folder, ${this.files.size} file`);
+    const rusak = [...this.files.values()].filter((f) => f.broken).length;
+    this.log(`Isi Drive: ${this.folders.size} folder, ${this.files.size} file${rusak ? `, ${rusak} belum utuh` : ''}`);
   }
 
   /** Ubah metadata bagian pertama file (nama, tipe, gambar kecil) tanpa mengunggah ulang. */
@@ -243,6 +244,32 @@ export class Drive {
   }
 
   /** Hapus sisa upload setengah jadi (file rusak) supaya tidak dobel. */
+  /**
+   * Hapus sisa upload yang belum utuh dengan nama yang sama di folder yang sama, kalau versi utuhnya sudah ada.
+   * Sisa yang baru dibuat (< 2 jam) dibiarkan: bisa jadi upload dari aplikasi yang masih berjalan.
+   */
+  async dropBroken(parent, name, keepId, now = Date.now()) {
+    const want = String(name).toLowerCase();
+    let n = 0;
+    for (const f of [...this.files.values()]) {
+      if (f.id === keepId || !f.broken || f.t || f.p !== parent || !sameName(f.n?.toLowerCase(), want)) continue;
+      if (!(f.meta?.cr && now - f.meta.cr > 2 * 3600 * 1000)) continue;
+      await this.removeItem(f.id);
+      n++;
+    }
+    return n;
+  }
+
+  /** Sapu semua sisa upload belum utuh yang sudah punya versi utuh dengan nama sama di folder yang sama. */
+  async sweepBroken(now = Date.now()) {
+    let n = 0;
+    for (const f of [...this.files.values()]) {
+      if (f.broken || f.t || !f.n) continue;
+      n += await this.dropBroken(f.p, f.n, f.id, now);
+    }
+    return n;
+  }
+
   async removeItem(id) {
     const f = this.files.get(id);
     if (!f) return;

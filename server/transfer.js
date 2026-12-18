@@ -341,6 +341,8 @@ async function processJob(drive, d) {
             doneB += size;
             job.up += size;
             log(`Selesai: ${name} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk, ${speedText(size, Date.now() - t1)})`);
+            const gone = await drive.dropBroken(fid, name, itemId).catch(() => 0);
+            if (gone) log(`Sisa upload ${name} yang belum utuh dihapus (${gone})`);
           } catch (err) {
             if (hard.signal.aborted) return 'waktu';
             if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(err.errorMessage || '')) throw err;
@@ -445,6 +447,8 @@ async function main() {
   log(gauth?.dead() ? 'Login Google tidak berlaku lagi, Google Drive diunduh tanpa login sampai disambungkan ulang dari aplikasi' : gauth ? 'Google Drive diunduh pakai login Google yang disambungkan' : env.GDRIVE_API_KEY ? 'Google Drive diunduh pakai kunci API (tanpa login Google)' : 'Google Drive diunduh tanpa login (lebih cepat kena batas Google)');
   await drive.open(env.AWK_CHANNEL || '');
   await drive.load();
+  const swept = await drive.sweepBroken().catch(() => 0);
+  if (swept) log(`${swept} sisa upload belum utuh dihapus (versi utuhnya sudah ada)`);
 
   // File lama dirapikan bersamaan dengan pemindahan (ekstensi dari isi file dan gambar kecil),
   // jadi tidak perlu menunggu antrean ratusan GB habis dulu
