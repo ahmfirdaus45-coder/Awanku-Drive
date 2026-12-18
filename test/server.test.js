@@ -280,3 +280,11 @@ test('file lama dirapikan: nama diberi ekstensi dan gambar kecil ditautkan tanpa
   assert.ok(drive.existing('root', 'Episode 1', 9));
   await fs.rm(d, { recursive: true, force: true });
 });
+
+test('nama yang memuat tanda #awkdrive tetap terbaca', () => {
+  const m = fileMeta({ id: 'x2', i: 0, count: 1, name: 'Catatan #awkdrive rahasia.txt', parent: 'root', mime: 'text/plain', size: 3, cr: 1 });
+  assert.deepEqual(parseMeta(caption(m)), m);
+  const d = { id: 'd1', k: 'd', n: 'Folder #awkdrive {x}', p: 'root' };
+  assert.deepEqual(parseMeta(caption(d)), d);
+  assert.equal(parseMeta('#awkdrive {"id":"lama","k":"d"}').id, 'lama');
+});
