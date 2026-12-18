@@ -10,7 +10,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import tg from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
-import { Drive } from './drive.js';
+import { Drive, speedText } from './drive.js';
 import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
 import { shortLink } from './links.js';
 import { googleAuth } from './gauth.js';
@@ -30,7 +30,7 @@ const MAX_CHAIN = 60;
 const SAVE_MS = Number(env.AWK_SAVE_MS || 10000);
 const QUOTA_WAIT = 345 * MIN; // jeda sebelum file yang kena batas unduhan dicoba lagi (jadwal berkala tiap 6 jam)
 const QUOTA_ROUNDS = 4;
-const UP_WORKERS = Number(env.AWK_UP_WORKERS || 16); // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
+const UP_WORKERS = Number(env.AWK_UP_WORKERS || 32); // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const elapsed = () => Date.now() - T0;
@@ -340,7 +340,7 @@ async function processJob(drive, d) {
             done++;
             doneB += size;
             job.up += size;
-            log(`Selesai: ${name} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk)`);
+            log(`Selesai: ${name} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk, ${speedText(size, Date.now() - t1)})`);
           } catch (err) {
             if (hard.signal.aborted) return 'waktu';
             if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(err.errorMessage || '')) throw err;
@@ -423,7 +423,7 @@ async function main() {
   const drive = new Drive(client, { log });
   // Sambungan tambahan (login yang sama, mesin yang sama) supaya bagian file terkirim bersamaan: jauh lebih cepat
   const extra = [];
-  const nUp = Math.max(0, Math.min(8, Number(env.AWK_UP_CONNS ?? 4)));
+  const nUp = Math.max(0, Math.min(12, Number(env.AWK_UP_CONNS ?? 8)));
   await Promise.all(Array.from({ length: nUp }, async () => {
     const c = new TelegramClient(new StringSession(ss.save()), Number(env.TG_API_ID), env.TG_API_HASH, {
       connectionRetries: 3, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 0,

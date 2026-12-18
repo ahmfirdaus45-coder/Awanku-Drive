@@ -288,3 +288,50 @@ test('nama yang memuat tanda #awkdrive tetap terbaca', () => {
   assert.deepEqual(parseMeta(caption(d)), d);
   assert.equal(parseMeta('#awkdrive {"id":"lama","k":"d"}').id, 'lama');
 });
+
+test('file besar: bagian berikutnya diunggah sambil pesan bagian sebelumnya dikirim, urutan tetap', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const f = path.join(d, 'film.mkv');
+  const size = 31 * 1024 * 1024;
+  await fs.writeFile(f, Buffer.alloc(size, 9));
+  const c = fakeClient();
+  const order = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const main = { ...c, invoke: async (req) => {
+    if (req.className === 'messages.SendMedia') { order.push('kirim'); if (order.filter((x) => x === 'kirim').length === 1) await gate; }
+    else if (/Part$/.test(req.className) && order.at(-1) !== 'bagian') order.push('bagian');
+    return c.invoke(req);
+  } };
+  const drive = new Drive(main, { log: () => {} });
+  drive.usePeer('1', '2');
+  const up = drive.uploadFile(f, { name: 'film.mkv', parent: 'root', partSize: 15 * 1024 * 1024, workers: 4 });
+  // Pesan pertama ditahan: bagian kedua tetap terunggah dulu
+  while (order.filter((x) => x === 'bagian').length < 2) await new Promise((r) => setTimeout(r, 5));
+  release();
+  const it = await up;
+  assert.equal(it.parts.length, 3);
+  assert.deepEqual(c.calls.sent.map((s) => parseMeta(s.message).i), [0, 1, 2]);
+  assert.deepEqual(it.parts.map((p) => p.i), [0, 1, 2]);
+  await fs.rm(d, { recursive: true, force: true });
+});
+
+test('pesan bagian gagal: unggahan berhenti dan gagal, tidak menggantung', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const f = path.join(d, 'film.mkv');
+  await fs.writeFile(f, Buffer.alloc(31 * 1024 * 1024, 1));
+  const c = fakeClient();
+  const main = { ...c, invoke: async (req) => {
+    if (req.className === 'messages.SendMedia') throw Object.assign(new Error('CHAT_WRITE_FORBIDDEN'), { errorMessage: 'CHAT_WRITE_FORBIDDEN', code: 403 });
+    return c.invoke(req);
+  } };
+  const drive = new Drive(main, { log: () => {} });
+  drive.usePeer('1', '2');
+  await assert.rejects(drive.uploadFile(f, { name: 'film.mkv', parent: 'root', partSize: 10 * 1024 * 1024, workers: 4 }), /CHAT_WRITE_FORBIDDEN/);
+  await fs.rm(d, { recursive: true, force: true });
+});
+
+test('teks kecepatan unggah', async () => {
+  const { speedText } = await import('../server/drive.js');
+  assert.equal(speedText(10 * 1048576, 2000), '5.0 MB/dtk');
+});
