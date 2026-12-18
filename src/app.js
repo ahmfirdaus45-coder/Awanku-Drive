@@ -88,6 +88,8 @@ export function startDrive(root, { onLogout }) {
 <div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
   const $ = (s) => root.querySelector(s);
+  // Seret-lepas antar folder hanya di perangkat bermouse (di HP tekan lama dipakai untuk memilih)
+  const canDrag = !native && !!window.matchMedia?.('(hover: hover) and (pointer: fine)')?.matches;
   $('#sort').value = st.sort;
 
   initStream();
@@ -293,7 +295,7 @@ export function startDrive(root, { onLogout }) {
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
     const on = sel.has(it.id);
     const chk = `<span class="chk">${ic('check')}</span>`;
-    const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}`;
+    const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}${canDrag && !it.t && !it.broken ? ' draggable="true"' : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
@@ -1620,9 +1622,11 @@ export function startDrive(root, { onLogout }) {
     if (files.length) uploadFiles(files);
   }
   const main = $('#main');
-  main.addEventListener('dragover', (e) => { e.preventDefault(); main.classList.add('drop'); });
+  const fromOutside = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  main.addEventListener('dragover', (e) => { if (!fromOutside(e)) return; e.preventDefault(); main.classList.add('drop'); });
   main.addEventListener('dragleave', () => main.classList.remove('drop'));
   main.addEventListener('drop', async (e) => {
+    if (!fromOutside(e)) return;
     e.preventDefault();
     main.classList.remove('drop');
     // ambil entri secara sinkron (DataTransfer kosong setelah await)
@@ -1634,6 +1638,67 @@ export function startDrive(root, { onLogout }) {
     }
     if (plain.length) uploadFiles(plain);
   });
+  // ---------- seret ke folder (desktop, seperti Google Drive/Dropbox/OneDrive) ----------
+  // Seret file/folder (atau semua yang dipilih) ke kartu folder atau ke lokasi di atas daftar untuk memindahkannya.
+  // File dari komputer yang dilepas di atas kartu folder langsung diunggah ke folder itu.
+  let dragIds = null;
+  const dropTarget = (e) => {
+    const f = e.target.closest?.('#out [data-id], #crumbs [data-f]');
+    if (!f) return null;
+    const id = f.dataset.f || f.dataset.id;
+    if (f.dataset.id) { const x = items.get(id); if (!x || x.k !== 'folder' || x.t) return null; }
+    if (id !== 'root' && !items.get(id)) return null;
+    return { el: f, id };
+  };
+  const canDropIn = (id) => {
+    if (!dragIds) return true; // file dari luar
+    if (dragIds.includes(id)) return false;
+    return !dragIds.some((d) => { const x = items.get(d); return x?.k === 'folder' && desc(d).some((y) => y.id === id); });
+  };
+  let dropEl = null;
+  const markDrop = (el) => { if (dropEl === el) return; dropEl?.classList.remove('dropto'); dropEl = el; el?.classList.add('dropto'); };
+  root.addEventListener('dragstart', (e) => {
+    const c = e.target.closest?.('#out [data-id][draggable]');
+    if (!c) return;
+    const it = items.get(c.dataset.id);
+    if (!it) return;
+    dragIds = sel.has(it.id) ? [...sel] : [it.id];
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', dragIds.length > 1 ? `${dragIds.length} item` : it.n);
+  });
+  root.addEventListener('dragend', () => { dragIds = null; markDrop(null); });
+  root.addEventListener('dragover', (e) => {
+    if (!dragIds && !fromOutside(e)) return;
+    const t = dropTarget(e);
+    if (!t || !canDropIn(t.id)) { markDrop(null); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    main.classList.remove('drop');
+    e.dataTransfer.dropEffect = dragIds ? 'move' : 'copy';
+    markDrop(t.el);
+  }, true);
+  root.addEventListener('drop', (e) => {
+    const t = dropTarget(e);
+    markDrop(null);
+    if (!t || !canDropIn(t.id)) return;
+    if (dragIds) {
+      e.preventDefault();
+      e.stopPropagation();
+      const list = dragIds.map((id) => items.get(id)).filter(Boolean);
+      dragIds = null;
+      moveItems(list, t.id);
+      return;
+    }
+    if (!fromOutside(e)) return;
+    const ents = [...(e.dataTransfer?.items || [])].map((x) => x.webkitGetAsEntry?.()).filter(Boolean);
+    if (ents.some((x) => x.isDirectory)) return; // folder dari komputer: ditangani area utama (ke folder yang sedang dibuka)
+    const plain = [...(e.dataTransfer?.files || [])];
+    if (!plain.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    main.classList.remove('drop');
+    uploadFiles(plain, t.id);
+  }, true);
   window.addEventListener('beforeunload', (e) => { if (jobs.some((j) => !j.remote && active(j))) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- preview ----------
