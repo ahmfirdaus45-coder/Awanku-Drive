@@ -409,3 +409,14 @@ button.srow:active{background:var(--zone)}
 .card.dropto, #crumbs button.dropto { outline: 2px solid var(--acc); outline-offset: -2px; background: color-mix(in srgb, var(--acc) 14%, var(--card)); }
 #crumbs button.dropto { border-radius: 10px; }
 .card[draggable="true"] { -webkit-user-drag: element; }
+
+/* Riwayat pencarian di bawah kotak cari */
+.qh{position:fixed;z-index:60;background:var(--card);color:var(--ink);border-radius:18px;box-shadow:0 16px 40px rgba(6,10,40,.28);padding:6px 0 8px;overflow:hidden}
+.qhh{display:flex;align-items:center;justify-content:space-between;padding:6px 16px 4px;font-size:12.5px;color:var(--mut);font-weight:600}
+.qhh button{background:none;border:0;color:var(--acc);font:inherit;font-weight:600;cursor:pointer;padding:4px 0}
+.qhr{display:flex;align-items:center}
+.qhq{flex:1;display:flex;align-items:center;gap:12px;min-height:44px;padding:0 8px 0 16px;background:none;border:0;color:inherit;font:inherit;font-size:15px;text-align:start;cursor:pointer;overflow:hidden}
+.qhq span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qhq svg.i{color:var(--mut);flex:none}
+.qhq:hover,.qhq:focus-visible{background:var(--zone)}
+.qhx{flex:none;color:var(--mut)}
