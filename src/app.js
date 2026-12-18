@@ -257,8 +257,10 @@ export function startDrive(root, { onLogout }) {
     if (q) {
       // Cocok di nama, atau di isi dokumen yang sudah dibaca (PDF, Word, teks)
       const ws = words(q), fq = fold(q);
+      // Di tab Sampah, cari di isi sampah (seperti Drive); di tab lain, cari file yang masih hidup
+      const inTrash = st.tab === 'trash';
       L = L.filter((it) => {
-        if (!alive(it)) return false;
+        if (inTrash ? !(it.t && !par(it)?.t) : !alive(it)) return false;
         if (it.n.toLowerCase().includes(q) || fold(it.n).includes(fq)) return true;
         const h = it.k === 'file' ? contentHit(it, ws) : null;
         if (h === null) return false;
@@ -277,7 +279,7 @@ export function startDrive(root, { onLogout }) {
   }
   function card(it) {
     const k = kind(it);
-    let sub = it.t && st.tab === 'trash' && !st.q ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
+    let sub = it.t && st.tab === 'trash' ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
       : it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
     // Berbintang: tunjukkan foldernya, karena isinya datang dari mana saja
     if (st.tab === 'star' && !st.q) sub += ` · ${where(it)}`;
@@ -306,7 +308,7 @@ export function startDrive(root, { onLogout }) {
     treeC = null;
     root.querySelectorAll('#nav button').forEach((b) => (b.dataset.t === st.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
     const cr = $('#crumbs');
-    if (st.q) cr.innerHTML = '<button>Hasil pencarian</button>';
+    if (st.q) cr.innerHTML = `<button>${st.tab === 'trash' ? 'Hasil pencarian di Sampah' : 'Hasil pencarian'}</button>`;
     else if (st.tab === 'home') {
       cr.innerHTML = ['<button data-f="root">Drive Saya</button>', ...path(st.folder).map((x) => `<span class="sep" aria-hidden="true">${ic('chevr')}</span><button data-f="${esc(x.id)}">${esc(x.n)}</button>`)].join('');
       cr.scrollLeft = cr.scrollWidth;
@@ -326,6 +328,7 @@ export function startDrive(root, { onLogout }) {
     $('#sort').hidden = st.tab === 'recent' && !st.q;
     $('#vw').innerHTML = ic(st.view === 'grid' ? 'list' : 'grid');
     $('#vw').setAttribute('aria-label', st.view === 'grid' ? 'Tampilan daftar' : 'Tampilan grid');
+    $('#q').placeholder = st.tab === 'trash' ? 'Cari di Sampah' : 'Cari di Drive';
     $('#fab').hidden = (st.loading && !items.size) || st.tab === 'trash' || !!st.q || sel.size > 0;
     if (!st.loading) saveCache();
     let used = 0, count = 0;
