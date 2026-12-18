@@ -335,3 +335,21 @@ test('teks kecepatan unggah', async () => {
   const { speedText } = await import('../server/drive.js');
   assert.equal(speedText(10 * 1048576, 2000), '5.0 MB/dtk');
 });
+
+test('sisa upload belum utuh dengan nama sama dihapus setelah versi utuh terkirim', async () => {
+  const removed = [];
+  const drive = new Drive({}, { log: () => {} });
+  drive.removeItem = async (id) => { removed.push(id); drive.files.delete(id); };
+  const old = { cr: Date.now() - 3 * 3600 * 1000 };
+  drive.files.set('a', { id: 'a', n: 'Film.mkv', p: 'x', broken: true, parts: [], meta: old });
+  drive.files.set('b', { id: 'b', n: 'film.mkv', p: 'x', broken: false, parts: [] });
+  drive.files.set('c', { id: 'c', n: 'Film.mkv', p: 'y', broken: true, parts: [], meta: old });
+  drive.files.set('d', { id: 'd', n: 'Lain.mkv', p: 'x', broken: true, parts: [], meta: old });
+  drive.files.set('e', { id: 'e', n: 'Film.mkv', p: 'x', broken: true, parts: [], meta: { cr: Date.now() - 60000 } });
+  assert.equal(await drive.dropBroken('x', 'film.mkv', 'b'), 1, 'yang baru (mungkin masih diunggah aplikasi) dibiarkan');
+  assert.deepEqual(removed, ['a']);
+  drive.files.set('a2', { id: 'a2', n: 'Lain.mkv', p: 'x', broken: false, parts: [] });
+  assert.equal(await drive.sweepBroken(), 1);
+  assert.deepEqual(removed, ['a', 'd']);
+  assert.ok(drive.files.has('c'), 'folder lain tanpa versi utuh tidak disentuh');
+});
