@@ -113,6 +113,7 @@ public class NativePlayerPlugin extends Plugin {
     private boolean autoNext;
     private boolean goNext;
     private View nextBox;
+    private PlayerUi pui;
     private TextView nextText;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Runnable tick;
@@ -244,49 +245,21 @@ public class NativePlayerPlugin extends Plugin {
         overlay.setFocusable(true);
 
         PlayerView view = new PlayerView(a);
-        view.setShowSubtitleButton(true);
-        view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
         view.setKeepScreenOn(true);
         overlay.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Bilah atas: tombol kembali + nama file (ikut muncul/hilang bersama kontrol)
-        LinearLayout top = new LinearLayout(a);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(4), dp(4), dp(16), dp(12));
-        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0xB3000000, 0x00000000 }));
-        ImageButton back = new ImageButton(a);
-        back.setImageResource(R.drawable.awk_back);
-        back.setBackgroundColor(Color.TRANSPARENT);
-        back.setContentDescription("Tutup pemutar");
-        back.setPadding(dp(12), dp(12), dp(12), dp(12));
-        back.setOnClickListener((v) -> teardown(true));
-        top.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView title = new TextView(a);
-        title.setText(name);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        if (nextName != null) {
-            TextView nb = new TextView(a);
-            nb.setText("Berikutnya  \u203A");
-            nb.setTextColor(Color.WHITE);
-            nb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            nb.setPadding(dp(14), dp(8), dp(14), dp(8));
-            GradientDrawable nbg = new GradientDrawable();
-            nbg.setColor(0x33FFFFFF);
-            nbg.setCornerRadius(dp(18));
-            nb.setBackground(nbg);
-            nb.setContentDescription("Putar video berikutnya: " + nextName);
-            nb.setOnClickListener((v) -> playNext());
-            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            np.leftMargin = dp(8);
-            top.addView(nb, np);
-        }
-        overlay.addView(top, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-        view.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) (vis) -> top.setVisibility(vis));
+        // Kontrol modern (gestur, kecepatan, subtitel, kunci layar, dll.) ada di PlayerUi
+        pui = new PlayerUi(a, overlay, view, name, nextName != null, new PlayerUi.Host() {
+            @Override
+            public void close() {
+                teardown(true);
+            }
+
+            @Override
+            public void next() {
+                playNext();
+            }
+        });
 
         // Pesan error + coba lagi
         LinearLayout eb = new LinearLayout(a);
@@ -367,14 +340,6 @@ public class NativePlayerPlugin extends Plugin {
             overlay.addView(nbx, xp);
         }
 
-        // Poni/notch: geser kontrol supaya tidak tertutup
-        ViewCompat.setOnApplyWindowInsetsListener(overlay, (v, ins) -> {
-            Insets c = ins.getInsets(WindowInsetsCompat.Type.displayCutout());
-            view.setPadding(c.left, 0, c.right, 0);
-            top.setPadding(dp(4) + c.left, dp(4) + c.top, dp(16) + c.right, dp(12));
-            return ins;
-        });
-
         ViewGroup root = a.findViewById(android.R.id.content);
         root.addView(overlay, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ViewCompat.requestApplyInsets(overlay);
@@ -434,20 +399,9 @@ public class NativePlayerPlugin extends Plugin {
                 if (state == Player.STATE_READY && errBox != null) errBox.setVisibility(View.GONE);
                 if (state == Player.STATE_ENDED) showNext();
             }
-
-            @Override
-            public void onVideoSizeChanged(VideoSize vs) {
-                // Video melebar: putar ke mode lanskap (tetap ikut sensor, bisa dibalik)
-                if (vs.width > 0 && vs.height > 0 && overlay != null) {
-                    boolean wide = vs.width * vs.pixelWidthHeightRatio > vs.height;
-                    Activity act = getActivity();
-                    if (act != null) act.setRequestedOrientation(wide
-                        ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        : ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
-                }
-            }
         });
         view.setPlayer(player);
+        pui.attach(player);
         player.prepare();
         player.play();
 
@@ -460,6 +414,7 @@ public class NativePlayerPlugin extends Plugin {
             backCb = new OnBackPressedCallback(true) {
                 @Override
                 public void handleOnBackPressed() {
+                    if (pui != null && pui.onBack()) return;
                     teardown(true);
                 }
             };
@@ -540,6 +495,10 @@ public class NativePlayerPlugin extends Plugin {
         nextName = null;
         long pos = 0;
         long dur = 0;
+        if (pui != null) {
+            pui.release();
+            pui = null;
+        }
         if (player != null) {
             pos = player.getCurrentPosition();
             dur = player.getDuration();
