@@ -6,6 +6,7 @@ import { hasNativePlayer, playNative } from './nplayer.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
+import { addQuery, readQ, writeQ } from './qhist.js';
 import { zipSafe, uniqueIn } from './zip.js';
 import { onShared, clearShared, pickNative, pickTreeNative, reopenNative, releaseUris } from './share.js';
 import { bgSet, bgKept, onBgWarn } from './bg.js';
@@ -61,6 +62,7 @@ export function startDrive(root, { onLogout }) {
     <button class="ib acc" id="acc" aria-label="Akun dan pengaturan" aria-haspopup="dialog"></button></div>
   <label class="srch">${ic('search')}<input id="q" type="search" placeholder="Cari di Drive" aria-label="Cari file">
     <button class="ib" id="qx" aria-label="Hapus pencarian" hidden>${ic('close')}</button></label>
+  <div class="qh" id="qh" hidden></div>
   <button class="quota" id="qt" aria-label="Lihat pemakaian penyimpanan">Memuat…</button>
 </div></header>
 <main class="wrap" id="main">
@@ -632,6 +634,7 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- actions ----------
   function openItem(it) {
+    if (st.q) rememberQ(st.q);
     if (it.k === 'folder') {
       if (it.t) return menu(it);
       sel.clear();
@@ -2067,7 +2070,38 @@ export function startDrive(root, { onLogout }) {
   $('#vw').onclick = () => { st.view = st.view === 'grid' ? 'list' : 'grid'; savePref(); render(); };
   $('#sort').onchange = (e) => { st.sort = e.target.value; st.rev = false; savePref(); render(); };
   $('#dir').onclick = () => { st.rev = !st.rev; savePref(); render(); };
-  $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; render(); };
+  $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; showQh(); render(); };
+  // ---------- riwayat pencarian (kotak cari kosong diketuk: kata kunci terakhir) ----------
+  function rememberQ(q) { writeQ(addQuery(readQ(), q)); }
+  function showQh() {
+    const box = $('#qh');
+    const L = readQ();
+    const on = document.activeElement === $('#q') && !$('#q').value && L.length > 0;
+    box.hidden = !on;
+    if (!on) return;
+    // Posisi tetap di bawah kotak cari (header memotong isi yang keluar dari batasnya)
+    const r = root.querySelector('.srch').getBoundingClientRect();
+    Object.assign(box.style, { top: `${Math.round(r.bottom + 6)}px`, left: `${Math.round(r.left)}px`, width: `${Math.round(r.width)}px` });
+    box.innerHTML = `<div class="qhh"><span>Pencarian terakhir</span><button type="button" data-qc>Hapus semua</button></div>${L.map((q, i) => `<div class="qhr"><button type="button" class="qhq" data-qi="${i}">${ic('clock')}<span>${esc(q)}</span></button><button type="button" class="ib qhx" data-qd="${i}" aria-label="Hapus ${esc(q)} dari riwayat">${ic('close')}</button></div>`).join('')}`;
+  }
+  $('#q').addEventListener('focus', showQh);
+  addEventListener('resize', () => { if (!$('#qh').hidden) showQh(); });
+  $('#q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#q') && !$('#qh').contains(document.activeElement)) $('#qh').hidden = true; }, 150));
+  $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && st.q.trim()) { rememberQ(st.q); $('#qh').hidden = true; e.target.blur(); } else if (e.key === 'Escape') $('#qh').hidden = true; });
+  // pointerdown + preventDefault: kotak cari tidak kehilangan fokus sebelum klik terbaca
+  $('#qh').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+  $('#qh').addEventListener('click', (e) => {
+    const L = readQ();
+    const q = e.target.closest('[data-qi]'), d = e.target.closest('[data-qd]');
+    if (e.target.closest('[data-qc]')) { writeQ([]); $('#qh').hidden = true; return; }
+    if (d) { L.splice(+d.dataset.qd, 1); writeQ(L); showQh(); return; }
+    if (q && L[+q.dataset.qi] != null) {
+      const v = L[+q.dataset.qi];
+      $('#q').value = v; st.q = v; $('#qx').hidden = false; $('#qh').hidden = true;
+      rememberQ(v);
+      render();
+    }
+  });
   $('#qx').onclick = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
   // Tarik ke bawah dari puncak daftar untuk menyinkronkan ulang (seperti Drive/Dropbox di HP)
