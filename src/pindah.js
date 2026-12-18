@@ -3,7 +3,7 @@
 import { remote, errText } from './tg.js';
 import { get as savedGet } from './session.js';
 import { splitLinks, classify } from '../server/links.js';
-import { jobView, etaText } from './jobs.js';
+import { jobView, etaText, overdueWait } from './jobs.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
 import './pindah.css';
@@ -50,7 +50,20 @@ async function api(method, body) {
   return j;
 }
 // channel = channel Drive yang dibuka app ini, supaya server pasti membuka channel yang sama
-const kick = (note) => api('POST', { act: 'kick', note: note ? String(note) : '', channel: savedGet('awk_channel') || '' });
+const kick = (note, ifIdle = false) => api('POST', { act: 'kick', note: note ? String(note) : '', channel: savedGet('awk_channel') || '', ...(ifIdle ? { ifIdle: true } : {}) });
+
+/**
+ * Pemindahan yang menunggu batas unduhan sudah lewat waktunya tapi server belum jalan (jadwal GitHub telat atau
+ * terlewat): jalankan server sekali dari aplikasi. Paling sering tiap 30 menit, dan server tidak dijalankan kalau
+ * masih ada run lain yang jalan/antre. Mengembalikan true kalau server dijalankan.
+ */
+export async function resumeOverdue(jobs, now = Date.now()) {
+  if (!overdueWait(jobs, now) || !LS.get(KEY)) return false;
+  const last = Number(LS.get('awk_autokick') || 0);
+  if (now - last < 30 * 60 * 1000) return false;
+  LS.set('awk_autokick', String(now));
+  try { const r = await kick('', true); return !r.already && !r.busy; } catch { return false; }
+}
 
 const ago = (t) => {
   const sec = Math.round((Date.now() - t) / 1000);

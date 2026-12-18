@@ -135,6 +135,8 @@ export default async function handler(req, res) {
       const runs = await listRuns();
       // Sudah ada run yang menunggu giliran: run itu yang akan mengambil antrean terbaru.
       if (runs.some((r) => WAITING.includes(r.status))) return res.status(200).json({ ok: true, already: true });
+      // Dijalankan otomatis dari aplikasi (pemindahan tertunda lewat waktunya): jangan antre di belakang run yang jalan.
+      if (b.ifIdle && runs.some((r) => r.status !== 'completed')) return res.status(200).json({ ok: true, busy: true });
       const inputs = {
         channel: /^\d+:-?\d+$/.test(String(b.channel || '')) ? String(b.channel) : '',
         note: /^\d{1,12}$/.test(String(b.note || '')) ? String(b.note) : '',

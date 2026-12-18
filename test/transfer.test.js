@@ -93,6 +93,19 @@ test('endpoint menolak tanpa kunci, memicu workflow, dan menyimpan secret terenk
     assert.deepEqual(d.inputs, { channel: '', note: '42', lanjut: '0' });
     assert.equal(calls.find((c) => c.url.endsWith('/dispatches')).init.headers.Authorization, 'Bearer tok');
 
+    // Dijalankan otomatis dari aplikasi: tidak antre di belakang run yang sedang jalan
+    const before = calls.length;
+    const fetch0 = globalThis.fetch;
+    globalThis.fetch = async (url, init) => (url.endsWith('/runs?per_page=15')
+      ? { ok: true, status: 200, json: async () => ({ workflow_runs: [{ id: 10, status: 'in_progress' }] }) }
+      : fetch0(url, init));
+    r = res();
+    await handler({ method: 'POST', headers: H, body: { act: 'kick', ifIdle: true } }, r);
+    assert.equal(r.code, 200);
+    assert.equal(r.body.busy, true);
+    assert.ok(!calls.slice(before).some((c) => c.url.endsWith('/dispatches')));
+    globalThis.fetch = fetch0;
+
     const session = '1' + 'A'.repeat(300);
     r = res();
     await handler({ method: 'POST', headers: H, body: { act: 'setup', session } }, r);

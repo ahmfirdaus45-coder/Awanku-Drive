@@ -84,7 +84,10 @@ jobs:
               if [ "$gagal" -gt 0 ]; then break; fi
               if [ "$(step 'Masih ada yang tertunda')" = "success" ]; then
                 end=$(date -d "$(echo "$job" | jq -r '.completed_at')" +%s)
-                if [ $(( $(date +%s) - end )) -ge $(( 345 * 60 )) ]; then go=1; alasan="ada pemindahan tertunda"; else alasan="pemindahan tertunda belum waktunya dicoba lagi"; fi
+                # Waktu boleh dicoba lagi dari server (langkah "Dicoba lagi <detik>"); kalau tidak ada, 5 jam 45 menit setelah run selesai
+                rt=$(echo "$job" | jq -r '[.steps[] | .name | select(test("^Dicoba lagi [0-9]{9,}$"))][0] // ""' | grep -oE '[0-9]+$' || true)
+                if [ -n "$rt" ]; then due=$(( rt - 15 * 60 )); else due=$(( end + 345 * 60 )); fi
+                if [ "$(date +%s)" -ge "$due" ]; then go=1; alasan="ada pemindahan tertunda"; else alasan="pemindahan tertunda belum waktunya dicoba lagi (mulai $(date -u -d @"$due" +%H:%M) UTC)"; fi
               fi
               break
             done
@@ -163,6 +166,11 @@ jobs:
       - name: Masih ada yang tertunda
         if: always() && steps.pindah.outputs.pending == '1'
         run: echo "Masih ada pemindahan yang belum selesai, dilanjutkan jadwal berkala"
+      - name: "Dicoba lagi ${{ steps.pindah.outputs.retry }}"
+        if: always() && steps.pindah.outputs.retry != ''
+        env:
+          RT: ${{ steps.pindah.outputs.retry }}
+        run: echo "File yang tertahan batas unduhan boleh dicoba lagi mulai $(date -u -d @"$RT") (dibaca jadwal berkala)"
       - name: Berhenti karena masalah tetap
         if: always() && steps.pindah.outputs.fatal == '1'
         run: echo "Login server atau pengaturan perlu diperbaiki dari aplikasi, tidak dicoba lagi otomatis"

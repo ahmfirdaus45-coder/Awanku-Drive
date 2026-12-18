@@ -21,7 +21,7 @@ import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
 import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
-import { openPindah } from './pindah.js';
+import { openPindah, resumeOverdue } from './pindah.js';
 import { jobView, etaText } from './jobs.js';
 import { mountSettings, avatar, meName, meSub } from './settings.js';
 import { readPrefs, wifiHold, applyTheme } from './prefs.js';
@@ -1993,6 +1993,8 @@ export function startDrive(root, { onLogout }) {
     let act = [];
     try { act = (await tg.remote('listJobs')).filter((j) => j.st === 'antre' || j.st === 'jalan'); } catch {}
     srvAct = act;
+    // Jadwal GitHub telat/terlewat padahal waktu tunggu batas unduhan sudah lewat: jalankan server sekarang
+    resumeOverdue(act).then((ok) => { if (ok) toast('Melanjutkan pemindahan yang tertunda di server'); });
     srvPaint();
     const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 4000); };
     if (act.length) next();
