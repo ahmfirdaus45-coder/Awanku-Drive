@@ -495,7 +495,6 @@ export function startDrive(root, { onLogout }) {
       if (list.length > 2) msg(`Memproses ${okL.length + fail} dari ${list.length}…`);
     }
     msg('');
-    treeC = null; // pohon folder dibuat ulang: tanpa ini item yang baru dipindah/dibuang masih tampil di tempat lama
     render();
     return { okL, fail };
   }
