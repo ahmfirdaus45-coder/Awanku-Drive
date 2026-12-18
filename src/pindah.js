@@ -138,6 +138,10 @@ export function openPindah(h) {
       if (wait.length === act.length) {
         const t = Math.min(...wait.map((j) => j.ra));
         const jam = new Date(t).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        // Ditahan waktu server masih tanpa login Google, padahal sekarang sudah tersambung: bisa dicoba sekarang
+        if (srv.ready?.google && wait.some((j) => !j.qg)) {
+          return `<div class="pok"><i class="dot"></i><span>Login Google sudah tersambung. File yang tertahan bisa dicoba lagi sekarang tanpa menunggu pukul ${esc(jam)}.</span><button class="btn p" data-a="kick">Coba sekarang</button></div>`;
+        }
         const tip = srv.ready && !srv.ready.google ? ' <button class="lnk" data-a="setup">Sambungkan Google supaya lebih jarang dibatasi</button>' : '';
         return `<div class="pok"><i class="dot"></i><span>Menunggu batas unduhan pulih, dilanjutkan otomatis sekitar pukul ${esc(jam)}.${tip}</span></div>`;
       }
@@ -256,7 +260,13 @@ export function openPindah(h) {
     } catch (e) { console.error(e); }
   }
   async function refreshSrv() {
+    const hadGoogle = srv?.ready ? !!srv.ready.google : null;
     try { srv = await api('GET'); srvErr = null; } catch (e) { srvErr = e; srv = null; }
+    // Baru saja menyambungkan Google: file yang tertahan waktu masih tanpa login langsung dicoba lagi
+    if (hadGoogle === false && srv?.ready?.google && !running()
+      && jobs.some((j) => (j.st === 'antre' || j.st === 'jalan') && j.ra > Date.now() && !j.qg)) {
+      kick('google', true).then(() => toast('Login Google tersambung, file yang tertahan dicoba lagi sekarang'), () => {});
+    }
     if (srvErr?.code === 'kunci_salah') {
       // App baru dipasang ulang: pakai kunci yang tersimpan di channel Drive kalau itu yang cocok dengan Vercel
       await syncCfg().catch(() => {});
