@@ -24,6 +24,8 @@ import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
 import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
+import { initMusic } from './music.js';
+import { coverScore } from './cover.js';
 import { groupByWhen } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah, resumeOverdue } from './pindah.js';
@@ -1900,7 +1902,68 @@ export function startDrive(root, { onLogout }) {
     const nx = pvList[i + d];
     if (i >= 0 && nx) preview(nx);
   }
+  // Pemutar musik (layar Sedang diputar + pemutar mini), dibuat saat lagu pertama diputar
+  let music = null;
+  /** Baca potongan file berapa pun panjangnya (per 512 KB). */
+  async function readRange(id, off, len) {
+    const out = new Uint8Array(len);
+    let got = 0;
+    while (got < len) {
+      const v = new Uint8Array(await tg.readAt(id, off + got, Math.min(512 * 1024, len - got)));
+      if (!v.length) break;
+      out.set(v, got);
+      got += v.length;
+    }
+    return out.subarray(0, got);
+  }
+  function musicPlayer() {
+    if (music) return music;
+    music = initMusic({
+      readAt: readRange,
+      src: async (x) => {
+        if (offlineSupported && isOffline(x.id)) {
+          const s = await offlineSrc(x.id);
+          if (s) return { url: s.url, revoke: s.blob ? () => URL.revokeObjectURL(s.url) : null };
+        }
+        const url = await streamUrl(x);
+        return url ? { url } : null;
+      },
+      prefs: readPrefs,
+      resume: { at: (id) => resumeAt(posMap(), id), save: savePos },
+      size: (x) => fmt(x.s),
+      folderName: (x) => items.get(pid(x))?.n || 'Drive Saya',
+      // Sampul dari gambar di folder yang sama: nama sama dengan lagunya, cover.jpg, folder.jpg, dll.
+      coverFile: (x) => {
+        const p = pid(x);
+        const base = x.n.replace(/\.[^.]+$/, '');
+        let best = null;
+        let bs = 0;
+        for (const y of items.values()) {
+          if (y.k !== 'file' || y.broken || pid(y) !== p || y.t) continue;
+          const sc = coverScore(y.n, base);
+          if (sc > bs) { bs = sc; best = y; }
+        }
+        return best;
+      },
+      imageUrl: async (img) => {
+        if (img.s && img.s <= 8 * 1024 * 1024) {
+          const b = await Promise.race([blobOf(img), new Promise((_, no) => setTimeout(() => no(new Error('lama')), 15000))]);
+          return URL.createObjectURL(b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/jpeg' }));
+        }
+        return tg.thumbUrl(img);
+      },
+      download: (x) => download(x),
+      toast: (t) => toast(t),
+    });
+    return music;
+  }
   async function preview(it) {
+    // Lagu: buka pemutar musik (tetap jalan di pemutar mini walau pindah folder)
+    if (kind(it) === 'audio' && it.k === 'file' && !it.broken) {
+      if (!$('#pv').hidden) closePv();
+      musicPlayer().play(it, pvList.filter((x) => kind(x) === 'audio'));
+      return;
+    }
     if (cur) clearPv();
     cur = it;
     pvAbort = new AbortController();
@@ -2382,11 +2445,12 @@ export function startDrive(root, { onLogout }) {
   function goBack() {
     const step = backStep({
       lock: isLocked(), ask: !!document.querySelector('.lk-ask'),
-      ov: !ov.hidden, set: !$('#set').hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
+      ov: !ov.hidden, mus: !!music?.isOpen(), set: !$('#set').hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
       sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder,
     });
     if (step === 'ask') document.querySelector('.lk-ask')?.remove();
     else if (step === 'ov') { if (!ov._guard?.()) close(); }
+    else if (step === 'mus') music.back();
     else if (step === 'set') closeSet();
     else if (step === 'pv') closePv();
     else if (step === 'jobs') closeUp();
