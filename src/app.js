@@ -3,6 +3,7 @@ import { initPull } from './pull.js';
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
+import { findSubs, toVtt } from './subs.js';
 import { videoMime } from './mime.js';
 import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
@@ -1757,8 +1758,44 @@ export function startDrive(root, { onLogout }) {
     const b = $('#pvb');
     b.classList.remove('doc');
     b.querySelectorAll('video,audio').forEach((m) => { m.pause(); m.removeAttribute('src'); m.load(); });
-    b.querySelectorAll('img,iframe').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
+    b.querySelectorAll('img,iframe,track').forEach((m) => m.src.startsWith('blob:') && URL.revokeObjectURL(m.src));
     b.innerHTML = '';
+  }
+  /**
+   * Subtitel terpisah untuk video (file .srt/.vtt/.ass bernama sama di folder yang sama), sudah dibaca isinya.
+   * Paling lama 10 detik; lewat dari itu video diputar tanpa subtitel.
+   */
+  function subsFor(it, sig) {
+    const p = pid(it);
+    const L = findSubs(it, [...items.values()].filter((x) => pid(x) === p));
+    if (!L.length) return Promise.resolve([]);
+    const read = (async () => {
+      const out = [];
+      for (const s of L) {
+        try {
+          const text = (await (await blobOf(s.item, sig)).text()).replace(/^\uFEFF/, '');
+          if (text.trim()) out.push({ ...s, text });
+        } catch (e) {
+          if (e?.message === 'CANCELLED') break;
+          console.warn('subtitel', s.item.n, e);
+        }
+      }
+      return out;
+    })();
+    return Promise.race([read, new Promise((r) => setTimeout(() => r([]), 10000))]);
+  }
+  /** Pasang subtitel di pemutar browser (<track> WebVTT). */
+  function addTracks(vid, L) {
+    L.forEach((s, i) => {
+      const tr = document.createElement('track');
+      tr.kind = 'subtitles';
+      tr.label = s.label;
+      if (s.lang) tr.srclang = s.lang;
+      tr.src = URL.createObjectURL(new Blob([toVtt(s.text, s.ext)], { type: 'text/vtt' }));
+      if (i === 0) tr.default = true;
+      vid.appendChild(tr);
+    });
+    if (L.length && vid.textTracks[0]) vid.textTracks[0].mode = 'showing';
   }
   /** Video sesudah `it` di daftar yang sedang dibuka (episode berikutnya). */
   function nextVideo(it) {
@@ -1799,13 +1836,15 @@ export function startDrive(root, { onLogout }) {
       if (cur !== it) { if (s?.blob) URL.revokeObjectURL(s.url); return; }
       if (s) return showLocal(it, k, s, b, fallback);
     }
+    // Subtitel terpisah (.srt/.vtt/.ass) di folder yang sama, mulai dibaca bersamaan
+    const subsP = k === 'video' && it.k === 'file' ? subsFor(it, sig).catch(() => []) : null;
     if (k === 'video' && hasNativePlayer()) {
-      // APK: pemutar bawaan (MKV, AVI, TS, audio AC3/DTS, subtitel bawaan, file 4 GB+)
-      const play = () => playNative(it, (id, next) => {
+      // APK: pemutar bawaan (MKV, AVI, TS, audio AC3/DTS, subtitel bawaan & terpisah, file 4 GB+)
+      const play = async () => playNative(it, (id, next) => {
         if (cur !== it || id !== it.id) return;
         const nx = next && nextVideo(it);
         if (nx) preview(nx); else closePv();
-      }, nextVideo(it));
+      }, nextVideo(it), (await subsP) || []);
       b.innerHTML = `<div class="nopv">${ic('video')}<p>${esc(it.n)}</p><button class="btn p" id="pvplay">${ic('play')} Putar</button><button class="btn" id="pvd2">Unduh ke perangkat</button></div>`;
       $('#pvd2').onclick = () => download(it);
       $('#pvplay').onclick = () => play().catch((e) => toast('Pemutar gagal dibuka: ' + (e?.message || e)));
@@ -1826,6 +1865,7 @@ export function startDrive(root, { onLogout }) {
         : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(url)}" controls autoplay></audio></div>`;
       const vid = b.querySelector('video');
       if (vid) {
+        subsP?.then((L) => { if (cur === it && vid.isConnected) addTracks(vid, L); });
         resumeWeb(vid, it);
         // Selesai: putar video berikutnya di folder yang sama (bisa dimatikan di Pengaturan)
         vid.addEventListener('ended', () => {

@@ -36,11 +36,15 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.ui.PlayerView;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -48,6 +52,10 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONObject;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -76,6 +84,18 @@ public class NativePlayerPlugin extends Plugin {
             this.rid = rid;
             this.start = start;
             this.len = len;
+        }
+    }
+
+    /** Subtitel terpisah (.srt/.vtt/.ass) yang dikirim aplikasi web bersama videonya. */
+    static final class Sub {
+        final String text, mime, label, lang;
+
+        Sub(String text, String mime, String label, String lang) {
+            this.text = text;
+            this.mime = mime;
+            this.label = label;
+            this.lang = lang;
         }
     }
 
@@ -163,6 +183,17 @@ public class NativePlayerPlugin extends Plugin {
         long startMs = call.getData().optLong("startMs", 0);
         String next = call.getString("nextName");
         boolean auto = call.getData().optBoolean("autoNext", true);
+        List<Sub> subs = new ArrayList<>();
+        JSArray arr = call.getArray("subs");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String t = o.optString("data", "");
+                if (t.isEmpty()) continue;
+                subs.add(new Sub(t, o.optString("mime", "application/x-subrip"), o.optString("label", ""), o.optString("lang", "")));
+            }
+        }
         if (id == null || size <= 0) {
             call.reject("Data file tidak lengkap");
             return;
@@ -174,7 +205,7 @@ public class NativePlayerPlugin extends Plugin {
         }
         a.runOnUiThread(() -> {
             try {
-                show(id, name, size, startMs, next, auto);
+                show(id, name, size, startMs, next, auto, subs);
                 call.resolve();
             } catch (Throwable t) {
                 teardown(false);
@@ -200,7 +231,7 @@ public class NativePlayerPlugin extends Plugin {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getContext().getResources().getDisplayMetrics());
     }
 
-    private void show(String id, String name, long size, long startMs, String next, boolean auto) {
+    private void show(String id, String name, long size, long startMs, String next, boolean auto, List<Sub> subs) {
         teardown(true);
         Activity a = getActivity();
         curId = id;
@@ -361,13 +392,33 @@ public class NativePlayerPlugin extends Plugin {
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
         player.setHandleAudioBecomingNoisy(true);
 
-        ProgressiveMediaSource src = new ProgressiveMediaSource.Factory(
-                () -> new TgDataSource(this, id, size),
-                new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true))
-            .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(8))
-            .createMediaSource(new MediaItem.Builder()
-                .setUri(Uri.parse("awk://file/" + Uri.encode(id) + "/" + Uri.encode(name)))
-                .build());
+        DefaultExtractorsFactory ef = new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true);
+        MediaItem.Builder mb = new MediaItem.Builder()
+            .setUri(Uri.parse("awk://file/" + Uri.encode(id) + "/" + Uri.encode(name)));
+        MediaSource src;
+        if (subs == null || subs.isEmpty()) {
+            src = new ProgressiveMediaSource.Factory(() -> new TgDataSource(this, id, size), ef)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(8))
+                .createMediaSource(mb.build());
+        } else {
+            // Subtitel terpisah: dikirim sebagai data: URI (DefaultDataSource membacanya sendiri);
+            // video tetap lewat TgDataSource (skema awk:// diteruskan ke sumber dasar).
+            List<MediaItem.SubtitleConfiguration> sc = new ArrayList<>();
+            for (int i = 0; i < subs.size(); i++) {
+                Sub sb = subs.get(i);
+                String b64 = Base64.encodeToString(sb.text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                sc.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse("data:" + sb.mime + ";base64," + b64))
+                    .setMimeType(sb.mime)
+                    .setLanguage(sb.lang.isEmpty() ? null : sb.lang)
+                    .setLabel(sb.label.isEmpty() ? "Subtitel " + (i + 1) : sb.label)
+                    .setSelectionFlags(i == 0 ? C.SELECTION_FLAG_DEFAULT : 0)
+                    .build());
+            }
+            mb.setSubtitleConfigurations(sc);
+            src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, new TgDataSource(this, id, size)), ef)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(8))
+                .createMediaSource(mb.build());
+        }
         player.setMediaSource(src);
         if (startMs > 0) player.seekTo(startMs);
         player.addListener(new Player.Listener() {
