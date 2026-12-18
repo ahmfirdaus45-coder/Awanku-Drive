@@ -152,6 +152,7 @@ jobs:
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           AWK_TG_SESSION: ${{ secrets.AWK_TG_SESSION }}
           GDRIVE_API_KEY: ${{ secrets.GDRIVE_API_KEY }}
+          AWK_GOOGLE_AUTH: ${{ secrets.AWK_GOOGLE_AUTH }}
           GITHUB_TOKEN: ${{ github.token }}
           AWK_CHANNEL: ${{ inputs.channel }}
           AWK_NOTE: ${{ inputs.note }}
