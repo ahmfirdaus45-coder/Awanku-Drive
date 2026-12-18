@@ -404,3 +404,8 @@ button.srow:active{background:var(--zone)}
 .fcd i svg{width:18px;height:18px;stroke:currentColor}
 .fcd.on i{box-shadow:0 0 0 3px var(--card),0 0 0 5px var(--acc)}
 .fcd small{font-size:11.5px;color:var(--mut);text-align:center;line-height:1.2}
+
+/* Seret ke folder (desktop): folder tujuan disorot */
+.card.dropto, #crumbs button.dropto { outline: 2px solid var(--acc); outline-offset: -2px; background: color-mix(in srgb, var(--acc) 14%, var(--card)); }
+#crumbs button.dropto { border-radius: 10px; }
+.card[draggable="true"] { -webkit-user-drag: element; }
