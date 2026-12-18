@@ -37,6 +37,8 @@ public class BackgroundPlugin extends Plugin {
     private static final Set<Bridge> owners = new HashSet<>();
 
     private boolean running = false;
+    /** Kapan start terakhir diminta: layanan butuh sesaat sebelum benar-benar jadi layanan latar depan. */
+    private long startedAt = 0;
 
     /** true kalau halaman ini sedang punya upload/unduhan berjalan. */
     static synchronized boolean isBusy(Bridge b) {
@@ -80,6 +82,7 @@ public class BackgroundPlugin extends Plugin {
         try {
             ContextCompat.startForegroundService(ctx, i);
             running = true;
+            startedAt = System.currentTimeMillis();
             own(getBridge(), true);
             refreshWebView();
             call.resolve();
@@ -90,17 +93,29 @@ public class BackgroundPlugin extends Plugin {
 
     @PluginMethod
     public void update(PluginCall call) {
+        JSObject r = new JSObject();
         if (!running) {
-            call.resolve();
+            r.put("fg", false);
+            call.resolve(r);
             return;
         }
+        if (!TransferService.foreground) {
+            // Layanan sudah berhenti (gagal mulai atau batas waktu Android): jangan pasang notifikasi
+            // "sedang mengunggah" tanpa pemilik yang tidak bisa hilang. JS akan memulai ulang layanan.
+            boolean pending = System.currentTimeMillis() - startedAt < 5000;
+            if (!pending) running = false;
+            r.put("fg", pending);
+            call.resolve(r);
+            return;
+        }
+        r.put("fg", true);
         Context ctx = getContext();
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         nm.notify(
             TransferService.NOTIF_ID,
             TransferService.build(ctx, call.getString("title", "Awanku Drive"), call.getString("text", ""), call.getInt("progress", -1))
         );
-        call.resolve();
+        call.resolve(r);
     }
 
     @PluginMethod
@@ -108,7 +123,12 @@ public class BackgroundPlugin extends Plugin {
         running = false;
         Bridge b = getBridge();
         own(b, false);
-        if (!anyOwner()) getContext().stopService(new Intent(getContext(), TransferService.class));
+        if (!anyOwner()) {
+            getContext().stopService(new Intent(getContext(), TransferService.class));
+            // Notifikasi progres tidak boleh tertinggal setelah semua transfer selesai
+            NotificationManager nm = (NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(TransferService.NOTIF_ID);
+        }
         refreshWebView();
         call.resolve();
         // Halaman tanpa layar yang transfernya sudah selesai: lepaskan supaya tidak memakan memori

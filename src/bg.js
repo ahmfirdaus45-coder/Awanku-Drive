@@ -6,6 +6,7 @@ const BG = Capacitor.isNativePlatform() ? registerPlugin('Background') : null;
 let running = false;
 let asked = false;
 let last = '';
+let restartAt = 0;
 
 async function apply({ active, title = 'Awanku Drive', text = '', progress = -1 }) {
   if (active && !running) {
@@ -19,7 +20,15 @@ async function apply({ active, title = 'Awanku Drive', text = '', progress = -1 
     checkSoon();
   } else if (active) {
     const key = `${title}|${text}|${progress}`;
-    if (key !== last) { last = key; await BG.update({ title, text, progress }); }
+    if (key !== last) {
+      last = key;
+      const r = await BG.update({ title, text, progress });
+      // Layanan latar dihentikan Android (mis. batas waktu 6 jam): mulai lagi, paling sering tiap 30 detik
+      if (r?.fg === false && Date.now() - restartAt > 30000) {
+        restartAt = Date.now();
+        await BG.start({ title, text, progress });
+      }
+    }
   } else if (running) {
     running = false;
     last = '';
