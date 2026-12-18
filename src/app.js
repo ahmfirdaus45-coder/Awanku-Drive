@@ -294,6 +294,12 @@ export function startDrive(root, { onLogout }) {
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}" ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
       <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? star : ''}${more}</div>`;
   }
+  /** Kerangka kartu berkilau selama daftar Drive pertama kali dimuat (gaya Drive/Dropbox). */
+  function skeleton(view) {
+    const n = view === 'grid' ? 8 : 7;
+    const one = '<div class="card sk" aria-hidden="true"><div class="thumb"></div><div class="meta"><b></b><small></small></div></div>';
+    return `<div class="skwrap" role="status" aria-label="Memuat Drive"><div class="sec sk-t"></div><div class="${view === 'grid' ? 'grid' : 'list'}">${one.repeat(n)}</div></div>`;
+  }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
   const EMPTY = {
@@ -334,7 +340,7 @@ export function startDrive(root, { onLogout }) {
     const out = $('#out');
     // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
     thObs.disconnect();
-    if (st.loading && !items.size) { out.innerHTML = '<div class="empty"><span class="spin" style="width:28px;height:28px"></span><h3>Memuat Drive…</h3></div>'; return; }
+    if (st.loading && !items.size) { out.innerHTML = skeleton(st.view); return; }
     renderChips();
     const L = rows();
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
@@ -346,7 +352,8 @@ export function startDrive(root, { onLogout }) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
         ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`
-        : `<div class="empty">${ic(st.q ? 'search' : st.tab === 'trash' ? 'trash' : 'cloud')}<h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div></div>`);
+        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock' }[st.tab] || 'cloud')}</span><h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div>${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
+      $('#emNew')?.addEventListener('click', () => $('#fab').click());
       $('#clrT')?.addEventListener('click', () => { st.type = ''; render(); });
       $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
       return;
