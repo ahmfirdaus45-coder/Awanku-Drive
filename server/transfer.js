@@ -14,6 +14,7 @@ import { Drive } from './drive.js';
 import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
 import { shortLink } from './links.js';
 import { clipName } from './meta.js';
+import { slotAfter, retryShown, stillWaiting, EARLY } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 
 const { TelegramClient } = tg;
@@ -352,7 +353,8 @@ async function processJob(drive, d) {
   const held = failures.filter((f) => f.q).length;
   if (held && (d.qr || 0) < QUOTA_ROUNDS) {
     d.qr = (d.qr || 0) + 1;
-    d.ra = Date.now() + QUOTA_WAIT;
+    d.rr = Date.now() + QUOTA_WAIT;
+    d.ra = retryShown(d.rr);
     d.st = 'jalan';
     const jam = new Date(d.ra).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
     d.nq = held; d.nx = failures.length - held;
@@ -363,6 +365,7 @@ async function processJob(drive, d) {
     return 'tunda';
   }
   d.ra = null;
+  d.rr = null;
   d.cur = null;
   d.er = failures.slice(0, 15).map((f) => ({ n: String(f.n).slice(0, 80), e: String(f.e).slice(0, 120) }));
   d.nf = failures.length;
@@ -430,7 +433,7 @@ async function main() {
     const want = Number(env.AWK_NOTE || 0);
     const all = await drive.jobs(want);
     const queue = all
-      .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid) && !(j.ra > Date.now()))
+      .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid) && !stillWaiting(j))
       .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
     const d = queue[0];
     if (!d) { log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`); break; }
@@ -451,7 +454,14 @@ async function main() {
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
     const left = await drive.jobs(0).then((l) => l.filter((j) => j.st === 'antre' || j.st === 'jalan'), () => []);
-    if (left.length) { output('pending', '1'); log(`${left.length} pemindahan belum selesai, dilanjutkan otomatis oleh jadwal berkala`); }
+    if (left.length) {
+      output('pending', '1');
+      // Kapan jadwal berkala boleh mencoba lagi (detik epoch): yang paling cepat di antara catatan yang tersisa
+      const end = Date.now();
+      const due = Math.min(...left.map((j) => j.rr ?? (j.ra ? j.ra - 10 * MIN : end + QUOTA_WAIT)));
+      output('retry', String(Math.round(due / 1000)));
+      log(`${left.length} pemindahan belum selesai, dilanjutkan otomatis oleh jadwal berkala mulai ${new Date(slotAfter(due - EARLY)).toISOString()}`);
+    }
   }
   await Promise.all(extra.map((c) => c.disconnect().catch(() => {})));
   await client.disconnect().catch(() => {});

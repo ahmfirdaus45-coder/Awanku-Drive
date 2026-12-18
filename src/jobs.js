@@ -90,6 +90,16 @@ export function jobView(j, now = Date.now(), runStart = 0) {
   return { pct, files, line, stale, speed, cur, eta, boot, parts };
 }
 
+/**
+ * Semua pemindahan yang belum selesai sedang menunggu batas unduhan, waktunya sudah lewat, dan server tidak
+ * memberi kabar lagi (jadwal berkala GitHub kadang telat atau terlewat). Saat aplikasi dibuka, server bisa
+ * dijalankan langsung tanpa menunggu jadwal berikutnya.
+ */
+export function overdueWait(jobs, now = Date.now()) {
+  const act = (jobs || []).filter((j) => j.st === 'antre' || j.st === 'jalan');
+  return act.length > 0 && act.every((j) => j.st === 'jalan' && j.ra > 0 && now > j.ra + 15 * 60 * 1000 && (!j.upd || now - j.upd > 15 * 60 * 1000));
+}
+
 /** Sisa waktu yang mudah dibaca: "sekitar 3 jam 20 menit". */
 export function etaText(sec) {
   if (!(sec > 0)) return '';
