@@ -303,7 +303,22 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
-      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? star : ''}${more}</div>`;
+      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? cols(it) + star : ''}${more}</div>`;
+  }
+  // Tampilan daftar di layar lebar: kolom Diubah dan Ukuran dengan judul yang bisa diklik untuk mengurutkan
+  // (seperti Google Drive, OneDrive, dan Dropbox di komputer). Di HP kolom disembunyikan lewat CSS.
+  const colsOn = () => st.tab !== 'trash' && st.tab !== 'star';
+  const cols = (it) => colsOn()
+    ? `<span class="col cd">${esc(day(it.e))}</span><span class="col cs">${it.k === 'folder' ? '—' : it.broken ? '' : esc(fmt(it.s))}</span>`
+    : '';
+  function listHead() {
+    if (!colsOn() || st.tab === 'recent') return '';
+    const b = (k, label, cls = '') => {
+      const on = st.sort === k;
+      const dir = on ? (st.rev ? ' ↑' : ' ↓') : '';
+      return `<button class="lhb${cls}${on ? ' on' : ''}" data-srt="${k}" aria-label="Urutkan menurut ${label}${on ? (st.rev ? ', terbalik' : '') : ''}">${label}${k === 'name' ? (on ? (st.rev ? ' ↓' : ' ↑') : '') : dir}</button>`;
+    };
+    return `<div class="lh" role="group" aria-label="Urutkan">${b('name', 'Nama', ' n')}${b('date', 'Diubah', ' col cd')}${b('size', 'Ukuran', ' col cs')}<span class="lhm"></span></div>`;
   }
   /** Kerangka kartu berkilau selama daftar Drive pertama kali dimuat (gaya Drive/Dropbox). */
   function skeleton(view) {
@@ -376,11 +391,12 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     const F = L.filter((x) => x.k === 'folder'), Fi = L.filter((x) => x.k !== 'folder');
-    const block = (xs) => (st.view === 'grid' ? `<div class="grid">${xs.map(card).join('')}</div>` : `<div class="list">${xs.map(card).join('')}</div>`);
+    const lc = colsOn() ? ' cols' : '';
+    const block = (xs) => (st.view === 'grid' ? `<div class="grid">${xs.map(card).join('')}</div>` : `<div class="list${lc}">${xs.map(card).join('')}</div>`);
     if (st.tab === 'recent' && !st.q) out.innerHTML = top + groupByWhen(L, (x) => x.e).map((g) => `<div class="sec">${esc(g.label)}</div>${block(g.items)}`).join('');
     else out.innerHTML = top + (st.view === 'grid'
       ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
-      : `<div class="list">${L.map(card).join('')}</div>`);
+      : `<div class="list${lc}">${listHead()}${L.map(card).join('')}</div>`);
     if (st.tab === 'home' && !st.q) out.insertAdjacentHTML('beforeend', footHTML(F.length, Fi.length));
     // Akses cepat: file terbaru di atas Drive Saya (hanya di akar, tanpa filter, di luar mode pilih)
     quickL = [];
@@ -2074,6 +2090,15 @@ export function startDrive(root, { onLogout }) {
     if (it) (e.pointerType === 'touch' || sel.size ? toggleSel(it) : menu(it));
   });
   $('#out').addEventListener('click', (e) => {
+    const sb = e.target.closest('[data-srt]');
+    if (sb) {
+      // Klik judul kolom: urutkan menurut kolom itu; klik lagi untuk membalik urutan
+      const k = sb.dataset.srt;
+      if (st.sort === k) st.rev = !st.rev; else { st.sort = k; st.rev = false; }
+      $('#sort').value = st.sort;
+      savePref(); render();
+      return;
+    }
     if (lpFired) { lpFired = false; return; } // klik sesudah tekan lama
     const qk = e.target.closest('[data-q]');
     if (qk) { const it = items.get(qk.dataset.q); if (it) { pvList = quickL.filter((x) => items.has(x.id)); preview(it); } return; }

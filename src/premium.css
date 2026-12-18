@@ -420,3 +420,22 @@ button.srow:active{background:var(--zone)}
 .qhq svg.i{color:var(--mut);flex:none}
 .qhq:hover,.qhq:focus-visible{background:var(--zone)}
 .qhx{flex:none;color:var(--mut)}
+
+/* Kolom tampilan daftar di layar lebar (Nama · Diubah · Ukuran), seperti Drive/OneDrive/Dropbox di komputer */
+.list .col,.lh{display:none}
+@media (min-width:860px){
+  .list.cols .card .col{display:block;flex:none;color:var(--mut);font-size:13.5px;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+  .list.cols .col.cd{width:150px}
+  .list.cols .col.cs{width:96px;text-align:right}
+  .list.cols .card .meta small:not(.snip){display:none}
+  .list.cols .card .meta{justify-content:center}
+  .list.cols .lh{display:flex;align-items:center;min-height:44px;padding:0 0 0 4px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--zone) 55%,var(--card))}
+  .lh .lhb{background:none;border:0;color:var(--mut);font:600 12.5px/1 inherit;letter-spacing:.02em;text-transform:uppercase;padding:10px;cursor:pointer;border-radius:8px;text-align:start}
+  .lh .lhb:hover{color:var(--ink);background:var(--zone)}
+  .lh .lhb.on{color:var(--acc)}
+  .lh .lhb.n{flex:1;padding-left:56px}
+  .lh .lhb.col{display:block;flex:none}
+  .lh .lhb.cd{width:150px}
+  .lh .lhb.cs{width:96px;text-align:right}
+  .lh .lhm{width:72px;flex:none}
+}
