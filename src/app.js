@@ -1852,6 +1852,30 @@ export function startDrive(root, { onLogout }) {
     });
     if (L.length && vid.textTracks[0]) vid.textTracks[0].mode = 'showing';
   }
+  /**
+   * Audio: selesai satu lagu, lagu berikutnya di folder yang sama diputar (seperti daftar putar di
+   * Google Drive / OneDrive), ikut pengaturan putar berikutnya otomatis. Tombol media (headset, layar kunci
+   * di browser) bisa pindah lagu.
+   */
+  function audioNext(aud, it) {
+    const step = (d) => {
+      const i = pvList.findIndex((x) => x.id === it.id);
+      if (i < 0) return null;
+      for (let j = i + d; j >= 0 && j < pvList.length; j += d) if (kind(pvList[j]) === 'audio') return pvList[j];
+      return null;
+    };
+    aud.addEventListener('ended', () => {
+      const nx = cur === it && readPrefs().autoNext && step(1);
+      if (nx) preview(nx);
+    });
+    const ms = navigator.mediaSession;
+    if (!ms) return;
+    try {
+      if (typeof MediaMetadata === 'function') ms.metadata = new MediaMetadata({ title: it.n.replace(/\.[^.]+$/, ''), artist: 'Awanku Drive' });
+      ms.setActionHandler('nexttrack', step(1) ? () => { const nx = step(1); if (nx && cur === it) preview(nx); } : null);
+      ms.setActionHandler('previoustrack', step(-1) ? () => { const pv = step(-1); if (pv && cur === it) preview(pv); } : null);
+    } catch (e) { console.warn('media session', e); }
+  }
   /** Video sesudah `it` di daftar yang sedang dibuka (episode berikutnya). */
   function nextVideo(it) {
     const i = pvList.findIndex((x) => x.id === it.id);
@@ -1928,6 +1952,8 @@ export function startDrive(root, { onLogout }) {
           if (nx) { toast('Memutar berikutnya: ' + nx.n); preview(nx); }
         });
       }
+      const aud = b.querySelector('audio');
+      if (aud) audioNext(aud, it);
       b.querySelector('video,audio').addEventListener('error', () => {
         if (cur === it) fallback(native
           ? 'Format ini belum bisa diputar di pemutar bawaan. Buka pakai aplikasi lain seperti VLC atau MX Player (file diunduh dulu ke perangkat).'
@@ -2010,6 +2036,8 @@ export function startDrive(root, { onLogout }) {
           if (nx) { toast('Memutar berikutnya: ' + nx.n); preview(nx); }
         });
       }
+      const aud = b.querySelector('audio');
+      if (aud) audioNext(aud, it);
       b.querySelector('video,audio').addEventListener('error', () => { if (cur === it) other('Format ini belum bisa diputar di sini tanpa internet.'); });
       return;
     }
