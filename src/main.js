@@ -8,6 +8,7 @@ import { needLogin } from './authstate.js';
 import { readPrefs, applyTheme } from './prefs.js';
 import { initLock, clearLock } from './lock.js';
 import { offlineSupported, offlineList, openOfflineList } from './offline.js';
+import './theme.css';
 
 applyTheme(readPrefs().theme);
 
