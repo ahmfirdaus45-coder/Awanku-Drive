@@ -1,3 +1,4 @@
+import { quickPicks, quickWorth } from './quick.js';
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative } from './nplayer.js';
@@ -302,6 +303,11 @@ export function startDrive(root, { onLogout }) {
     const one = '<div class="card sk" aria-hidden="true"><div class="thumb"></div><div class="meta"><b></b><small></small></div></div>';
     return `<div class="skwrap" role="status" aria-label="Memuat Drive"><div class="sec sk-t"></div><div class="${view === 'grid' ? 'grid' : 'list'}">${one.repeat(n)}</div></div>`;
   }
+  let quickL = [];
+  function qcard(it) {
+    const k = kind(it);
+    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(day(it.e))}"><div class="thumb" data-k="${k}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(k)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(day(it.e))}</small></button>`;
+  }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
   const EMPTY = {
@@ -368,6 +374,15 @@ export function startDrive(root, { onLogout }) {
       ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
       : `<div class="list">${L.map(card).join('')}</div>`);
     if (st.tab === 'home' && !st.q) out.insertAdjacentHTML('beforeend', footHTML(F.length, Fi.length));
+    // Akses cepat: file terbaru di atas Drive Saya (hanya di akar, tanpa filter, di luar mode pilih)
+    quickL = [];
+    if (st.tab === 'home' && !st.q && st.folder === 'root' && !st.type && !sel.size) {
+      const picks = quickPicks(items.values(), alive);
+      if (quickWorth(count, picks)) {
+        quickL = picks;
+        out.insertAdjacentHTML('afterbegin', `<section class="quickw" aria-label="Akses cepat"><div class="sec">Akses cepat</div><div class="quick">${picks.map(qcard).join('')}</div></section>`);
+      }
+    }
     $('#empt')?.addEventListener('click', emptyTrash);
     $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
     out.querySelectorAll('[data-th]').forEach((el) => thObs.observe(el));
@@ -1841,6 +1856,8 @@ export function startDrive(root, { onLogout }) {
   $('#out').addEventListener('pointermove', (e) => { if (lpT && lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) lpStop(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => $('#out').addEventListener(t, lpStop));
   $('#out').addEventListener('contextmenu', (e) => {
+    const qk = e.target.closest('[data-q]');
+    if (qk) { e.preventDefault(); const it = items.get(qk.dataset.q); if (it) menu(it); return; }
     const c = e.target.closest('[data-id]');
     if (!c) return;
     e.preventDefault();
@@ -1850,6 +1867,8 @@ export function startDrive(root, { onLogout }) {
   });
   $('#out').addEventListener('click', (e) => {
     if (lpFired) { lpFired = false; return; } // klik sesudah tekan lama
+    const qk = e.target.closest('[data-q]');
+    if (qk) { const it = items.get(qk.dataset.q); if (it) { pvList = quickL.filter((x) => items.has(x.id)); preview(it); } return; }
     const m = e.target.closest('[data-m]');
     if (m && !sel.size) { e.stopPropagation(); const it = items.get(m.dataset.m); if (it) menu(it); return; }
     const c = e.target.closest('[data-id]');
