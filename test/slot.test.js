@@ -37,3 +37,18 @@ test('aplikasi menjalankan server hanya kalau semua yang tertunda sudah lewat wa
   assert.equal(overdueWait([late, { st: 'antre' }], now), false); // antrean baru diurus jalur biasa
   assert.equal(overdueWait([], now), false);
 });
+
+test('pemutus batas unduhan: berhenti meminta ke sumber yang membatasi, tetap mencoba sesekali', async () => {
+  const { quotaBreaker } = await import('../server/slot.js');
+  const b = quotaBreaker({ after: 3, probe: 4 });
+  for (let i = 0; i < 3; i++) { assert.equal(b.skip(`g:${i}`), false); b.quota(`g:${i}`); }
+  assert.equal(b.open('g:x'), true);
+  // Sumber lain tidak ikut tertahan
+  assert.equal(b.skip('mega:1'), false);
+  const tried = [];
+  for (let i = 3; i < 15; i++) if (!b.skip(`g:${i}`)) tried.push(i);
+  assert.deepEqual(tried, [6, 10, 14]); // tiap file ke-4 dicoba
+  b.ok('g:14');
+  assert.equal(b.open('g:15'), false);
+  assert.equal(b.skip('g:15'), false);
+});

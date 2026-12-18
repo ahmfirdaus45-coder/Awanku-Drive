@@ -15,7 +15,7 @@ import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
 import { shortLink } from './links.js';
 import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
-import { slotAfter, retryShown, stillWaiting, EARLY } from './slot.js';
+import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 
 const { TelegramClient } = tg;
@@ -197,6 +197,8 @@ async function processJob(drive, d) {
   const links = d.links || [];
   const single = links.length === 1;
   let failures = [];
+  // Dipakai lintas putaran: sumber yang sedang membatasi tidak dihujani permintaan lagi
+  const breaker = quotaBreaker();
   for (let pass = 1; pass <= 3; pass++) {
     failures = [];
     const quota = [];
@@ -255,6 +257,11 @@ async function processJob(drive, d) {
         if (elapsed() > SOFT) return 'waktu';
         if (e.skip) { skipped++; done++; d.fd = done; d.sk = skipped; continue; }
         if (await knownDone(e)) { done++; doneB += e.size || 0; d.fd = done; d.bd = doneB; await job.save(); continue; }
+        // Sumber masih membatasi unduhan: tahan tanpa meminta (hemat menit GitHub Actions)
+        if (e.key && breaker.skip(e.key)) {
+          if (ahead?.idx === ei) { await ahead.p.catch(() => {}); await fs.rm(dlDir(k), { recursive: true, force: true }); ahead = null; }
+          quota.push(e); tally(); continue;
+        }
 
         d.cur = { k, n: e.name || shortLink(link), ph: 'unduh', b: 0, s: e.size || 0 };
         log(`Mengambil ${d.cur.n}${e.size ? ` (${fmtB(e.size)})` : ''}`);
@@ -276,17 +283,24 @@ async function processJob(drive, d) {
           ahead = null;
           // Mulai unduh file berikutnya kalau disk cukup
           const nx = src.entries[ei + 1];
-          if (nx && !nx.skip && !src.bulk && nx.size != null && nx.size + (e.size || 0) * 2 + 2 * 1024 ** 3 < free && !(await knownDone(nx))) {
+          if (nx && !nx.skip && !src.bulk && !(nx.key && breaker.open(nx.key)) && nx.size != null && nx.size + (e.size || 0) * 2 + 2 * 1024 ** 3 < free && !(await knownDone(nx))) {
             ahead = { idx: ei + 1, p: start(nx, `${li}-${ei + 1}`) };
           }
           files = await p;
           if (!files.length) throw new Error('Tidak ada file yang terunduh');
+          if (e.key) breaker.ok(e.key);
           if (src.bulk && files.length > 1) { total += files.length - 1; d.ft = Math.max(d.ft || 0, total); }
         } catch (err) {
           await fs.rm(dir, { recursive: true, force: true });
           if (hard.signal.aborted) return 'waktu';
-          if (err instanceof QuotaError || err.quota) quota.push(e);
-          else failures.push({ n: e.name || shortLink(link), e: err.message });
+          if (err instanceof QuotaError || err.quota) {
+            quota.push(e);
+            if (e.key) {
+              const was = breaker.open(e.key);
+              breaker.quota(e.key);
+              if (!was && breaker.open(e.key)) log('Sumber sedang membatasi unduhan: file berikutnya ditahan dulu, sesekali dicoba');
+            }
+          } else failures.push({ n: e.name || shortLink(link), e: err.message });
           tally();
           d.fd = done; d.sk = skipped;
           job.save();
@@ -344,9 +358,10 @@ async function processJob(drive, d) {
     d.ft = total; d.bt = Math.max(totalB, doneB); d.fd = done; d.bd = doneB; d.sk = skipped;
     // File yang kena batas unduhan: ditunggu lalu dicoba lagi di putaran berikutnya
     if (quota.length) failures.push(...quota.map((e) => ({ n: e.name || 'file', e: 'Batas unduhan sumber tercapai, coba lagi nanti', q: 1 })));
-    if (!failures.length) break;
+    // Batas unduhan tidak pulih dalam hitungan menit: putaran ulang di run ini hanya untuk file yang gagal karena hal lain
+    if (!failures.some((f) => !f.q)) break;
     if (pass < 3) {
-      const wait = quota.length ? 10 * MIN : MIN;
+      const wait = MIN;
       if (elapsed() + wait > SOFT) return 'waktu';
       d.cur = { n: `Menunggu ${Math.round(wait / MIN)} menit sebelum mencoba lagi ${failures.length} file`, ph: 'tunggu' };
       await job.save(true);
