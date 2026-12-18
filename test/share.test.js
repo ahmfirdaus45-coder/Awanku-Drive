@@ -64,3 +64,36 @@ test('link bot: hanya jenis tanpa skrip yang ditampilkan langsung', async () => 
   for (const t of ['image/jpeg', 'image/png', 'video/mp4', 'audio/mpeg', 'application/pdf', 'video/webm; codecs=vp9']) assert.equal(safeInline(t), true, t);
   for (const t of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', '', 'application/javascript']) assert.equal(safeInline(t), false, t);
 });
+
+test('putar video lewat link: seek berikutnya tidak meneruskan pesan lagi', async () => {
+  const { default: handler } = await import('../api/share.js');
+  const env = { ...process.env };
+  const realFetch = globalThis.fetch;
+  process.env.AWK_TRANSFER_KEY = KEY;
+  process.env.AWK_SHARE_BOT_TOKEN = '123:abc';
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push(url);
+    const json = (b) => ({ ok: true, status: 200, json: async () => b });
+    if (url.endsWith('/forwardMessage')) return json({ ok: true, result: { message_id: 99, video: { file_id: 'F', file_size: 5000, mime_type: 'video/mp4' } } });
+    if (url.endsWith('/deleteMessage')) return json({ ok: true });
+    if (url.endsWith('/getFile')) return json({ ok: true, result: { file_path: 'videos/a.mp4' } });
+    if (url.includes('/file/bot')) return { ok: true, status: 206, body: null, headers: new Headers({ 'content-range': `bytes ${init.headers.Range.slice(6)}/5000` }) };
+    return json({ ok: false });
+  };
+  try {
+    const v = { c: botChatId('1234567890'), m: 7, n: 'ep.mp4', s: 5000, t: 'video/mp4' };
+    const p = encodePayload(v);
+    const t = `${p}.${signPayload(p, KEY)}`;
+    for (const range of ['bytes=0-', 'bytes=4000-']) {
+      const r = { code: 0, h: {}, setHeader(k, x) { this.h[k] = x; }, status(c) { this.code = c; return this; }, send() { return this; }, end() { return this; }, destroy() {} };
+      await handler({ method: 'HEAD', query: { t, dl: 'lihat' }, headers: { range } }, r);
+      assert.equal(r.statusCode, 206, `kode ${r.code} ${calls.join(" ")}`);
+    }
+    assert.equal(calls.filter((u) => u.endsWith('/forwardMessage')).length, 1);
+    assert.equal(calls.filter((u) => u.includes('/file/bot')).length, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+    process.env = env;
+  }
+});

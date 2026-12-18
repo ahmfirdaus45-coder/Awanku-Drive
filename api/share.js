@@ -74,25 +74,57 @@ const gone = (res, text) => sendPage(res, 404, 'Link tidak berlaku', `<h1>Link t
 /** Jenis file yang aman ditampilkan langsung di browser (tidak bisa menjalankan skrip). */
 export const safeInline = (t) => /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/(mp4|webm|ogg|quicktime)|audio\/[\w.+-]+|application\/pdf)$/i.test(String(t || '').split(';')[0].trim());
 
-async function stream(req, res, info, tok, inline) {
+// Video/audio diputar lewat banyak permintaan Range (tiap seek satu permintaan). Tanpa simpanan, setiap
+// permintaan meneruskan + menghapus pesan dan memanggil getFile (3 panggilan Bot API), cepat kena batas laju
+// Telegram dan bikin pemutaran tersendat. Lokasi file disimpan sebentar di instance yang sama. Dibuat pendek
+// (3 menit) supaya "Berhenti membagikan" tetap cepat berlaku.
+export const FILE_TTL = 3 * 60 * 1000;
+const files = new Map();
+export function cachedFile(key, now = Date.now()) {
+  const v = files.get(key);
+  if (v && v.exp > now) return v;
+  if (v) files.delete(key);
+  return null;
+}
+export function rememberFile(key, v, now = Date.now()) {
+  if (files.size > 200) for (const [k, x] of files) if (x.exp <= now || files.size > 200) files.delete(k);
+  files.set(key, { ...v, exp: now + FILE_TTL });
+}
+export const forgetFile = (key) => files.delete(key);
+
+/** Lokasi file Telegram untuk link ini: { path, mime } atau { gone: teks } kalau tidak bisa. */
+async function locate(info) {
+  const key = `${info.c}:${info.m}`;
+  const hit = cachedFile(key);
+  if (hit) return hit;
   // Bot hanya bisa mengambil file dari pesan yang dia "lihat": teruskan pesan ke channel yang sama,
   // ambil file_id-nya, lalu hapus lagi terusannya.
   const f = await tg('forwardMessage', { chat_id: info.c, from_chat_id: info.c, message_id: info.m, disable_notification: true });
-  if (!f.ok) return gone(res);
+  if (!f.ok) return { gone: '' };
   const msg = f.result || {};
   await tg('deleteMessage', { chat_id: info.c, message_id: msg.message_id }).catch(() => {});
   const doc = msg.document || msg.video || msg.audio || msg.animation || msg.voice || (msg.photo || []).slice(-1)[0];
-  if (!doc?.file_id) return gone(res);
-  if ((doc.file_size || 0) > BOT_MAX) return gone(res, 'File ini lebih dari 20 MB, terlalu besar untuk link bot.');
+  if (!doc?.file_id) return { gone: '' };
+  if ((doc.file_size || 0) > BOT_MAX) return { gone: 'File ini lebih dari 20 MB, terlalu besar untuk link bot.' };
   const g = await tg('getFile', { file_id: doc.file_id });
-  if (!g.ok || !g.result?.file_path) return gone(res, /too big/i.test(g.description || '') ? 'File ini lebih dari 20 MB, terlalu besar untuk link bot.' : 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  if (!g.ok || !g.result?.file_path) return { gone: /too big/i.test(g.description || '') ? 'File ini lebih dari 20 MB, terlalu besar untuk link bot.' : 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.' };
+  const v = { path: g.result.file_path, mime: doc.mime_type || '' };
+  rememberFile(key, v);
+  return v;
+}
+
+async function stream(req, res, info, tok, inline) {
+  const loc = await locate(info);
+  if (loc.gone != null) return gone(res, loc.gone);
   const range = req.headers.range;
-  const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${g.result.file_path}`, { headers: range ? { Range: range } : {} });
+  const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: range ? { Range: range } : {} });
+  // Lokasi lama sudah tidak berlaku: buang dari simpanan supaya permintaan berikutnya mengambil ulang
+  if (!up.ok && up.status !== 206) forgetFile(`${info.c}:${info.m}`);
   if (!up.ok && up.status !== 206) return gone(res, 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
   res.statusCode = up.status;
   // Hanya gambar/video/audio/PDF yang ditampilkan langsung. Jenis lain (HTML, SVG, dll.) selalu diunduh:
   // halaman ini satu alamat dengan aplikasi web, jadi skrip di dalam file tidak boleh ikut jalan.
-  const type = info.t || doc.mime_type || '';
+  const type = info.t || loc.mime || '';
   const safe = safeInline(type);
   res.setHeader('Content-Type', safe ? type : 'application/octet-stream');
   res.setHeader('Content-Disposition', dispo(info.n, inline && safe));
