@@ -20,7 +20,7 @@ import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline,
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
 import { esc, ic, kind, look, typeName, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
-import { summarize, folderStats } from './stats.js';
+import { summarize, folderStats, findDupes } from './stats.js';
 import { uniqueName, copyName } from './names.js';
 import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
@@ -608,6 +608,10 @@ export function startDrive(root, { onLogout }) {
   // Fokus kembali ke tombol yang membuka dialog, dan Tab tidak keluar dari dialog (seperti aplikasi desktop)
   let ovRet = null;
   const FOC = 'button:not([disabled]),input:not([disabled]),select,textarea,[href],[tabindex]:not([tabindex="-1"])';
+  // Interaksi terakhir dari keyboard (Tab/panah/Enter) atau dari sentuhan/mouse
+  let kbdNav = false;
+  document.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey) kbdNav = true; }, true);
+  document.addEventListener('pointerdown', () => { kbdNav = false; }, true);
   const showOv = () => {
     if (ov.hidden) ovRet = document.activeElement;
     ov.hidden = false;
@@ -617,7 +621,15 @@ export function startDrive(root, { onLogout }) {
       d.setAttribute('aria-modal', 'true');
       const h = d.querySelector('h3');
       if (h && !d.hasAttribute('aria-label')) { h.id = 'ovt'; d.setAttribute('aria-labelledby', 'ovt'); }
-      if (!d.contains(document.activeElement)) ([...d.querySelectorAll(FOC)].find((x) => x.offsetParent !== null) || d).focus?.();
+      if (!d.contains(document.activeElement)) {
+        // Kolom isian di urutan pertama langsung difokus (ganti nama, folder baru). Selain itu, saat dibuka dengan sentuhan
+        // atau mouse, fokus ke dialognya saja supaya tombol pertama tidak bercincin fokus; dengan keyboard,
+        // fokus tetap ke tombol pertama seperti biasa.
+        const first = [...d.querySelectorAll(FOC)].find((x) => x.offsetParent !== null);
+        const field = first && (first.tagName === 'TEXTAREA' || (first.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(first.type)));
+        if (first && (field || kbdNav)) first.focus();
+        else { if (!d.hasAttribute('tabindex')) d.tabIndex = -1; d.focus?.({ preventScroll: true }); }
+      }
     }
   };
   const close = () => {
@@ -809,6 +821,12 @@ export function startDrive(root, { onLogout }) {
       + r.groups.map(([g, b, n]) => `<div class="sg" data-g="${esc(g)}"><i></i><span>${esc(names[g] || g)}</span><small>${n} file</small><b>${fmt(b)}</b></div>`).join('');
     const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
     const acts = r.biggest.map((it) => ({ i: look(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
+    const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
+    const dup = findDupes(all, alive);
+    if (dup.length) {
+      const waste = dup.reduce((a, g) => a + g.size * g.extra.length, 0);
+      acts.unshift({ i: 'copy', t: `File duplikat · ${dup.reduce((a, g) => a + g.extra.length, 0)} salinan, ${fmt(waste)}`, f: () => dupesDlg() });
+    }
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
     if (offlineSupported) acts.push({ i: 'offline', t: `File offline${offlineList().length ? ` (${offlineList().length})` : ''}`, f: () => offlineDlg() });
@@ -817,6 +835,47 @@ export function startDrive(root, { onLogout }) {
     if (updateSupported) acts.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
     sheet('Penyimpanan', acts, extra);
     if (updateSupported) versionName().then((v) => { const p = ov.querySelector('.stor'); if (v && p && !p.querySelector('.ver')) p.insertAdjacentHTML('beforeend', `<p class="ver">Awanku Drive v${esc(v)}</p>`); });
+  }
+  /**
+   * File duplikat (nama dasar & ukuran sama), seperti "Bersihkan ruang" di Google One. Yang disarankan
+   * disimpan ditandai; salinan lain bisa dibuang ke sampah satu per satu atau sekaligus (bisa diurungkan).
+   */
+  function dupesDlg() {
+    const G = findDupes([...items.values()], alive);
+    if (!G.length) { close(); return toast('Tidak ada file duplikat'); }
+    const extra = G.flatMap((g) => g.extra);
+    const waste = extra.reduce((a, x) => a + (x.s || 0), 0);
+    const when = (x) => new Date(x.c || x.e || 0).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+    const row = (x, keep) => `<div class="dpr${keep ? ' keep' : ''}"><button class="dpo" type="button" data-o="${esc(x.id)}">${ic(look(x))}<span><b>${esc(x.n)}</b><small>${esc(where(x))} · ${esc(when(x))}</small></span></button>${keep ? '<em>Disimpan</em>' : `<button class="ib" type="button" data-t="${esc(x.id)}" aria-label="Buang ${esc(x.n)} ke sampah">${ic('trash')}</button>`}</div>`;
+    const MAX = 60;
+    const body = G.slice(0, MAX).map((g) => `<div class="dpg"><div class="dph"><span>${g.items.length} file sama · ${esc(fmt(g.size))}</span></div>${row(g.keep, true)}${g.extra.map((x) => row(x, false)).join('')}</div>`).join('')
+      + (G.length > MAX ? `<p class="dpm">Dan ${G.length - MAX} grup lainnya. Bersihkan yang di atas dulu, lalu buka lagi.</p>` : '');
+    ov.className = 'ov';
+    ov.innerHTML = `<div class="sheet dupes" role="dialog" aria-label="File duplikat"><div class="grab"></div><h3>File duplikat</h3>
+      <p class="dpn">${extra.length} salinan memakai ${esc(fmt(waste))}. Dicocokkan dari nama dan ukuran yang sama. File yang ditandai "Disimpan" tidak disentuh.</p>
+      <button class="btn p dpall" type="button">${ic('trash')}Buang semua salinan ke sampah</button>
+      <div class="dpl">${body}</div></div>`;
+    showOv();
+    ov.querySelectorAll('[data-o]').forEach((b) => (b.onclick = () => { const it = items.get(b.dataset.o); if (it) { close(); openItem(it); } }));
+    ov.querySelectorAll('[data-t]').forEach((b) => (b.onclick = async () => {
+      const it = items.get(b.dataset.t);
+      if (!it) return;
+      b.disabled = true;
+      try {
+        await tg.editMeta(it, trashPatch());
+        render();
+        toast(`"${it.n}" dipindahkan ke sampah`, 'Urungkan', () => act(() => tg.editMeta(it, untrashPatch())));
+        dupesDlg();
+      } catch (e) { b.disabled = false; toast('Gagal: ' + tg.errText(e)); }
+    }));
+    ov.querySelector('.dpall').onclick = () => confirmD('Buang semua salinan?', `${extra.length} file (${fmt(waste)}) dipindahkan ke sampah. Satu file dari tiap grup tetap disimpan. Masih bisa dipulihkan dari Sampah selama 30 hari.`, 'Buang', async () => {
+      const now = Date.now();
+      const { okL, fail } = await bulk(extra, (it) => tg.editMeta(it, trashPatch(now)));
+      toast(`${okL.length} salinan dipindahkan ke sampah${failNote(fail)}`, 'Urungkan', async () => {
+        const r2 = await bulk(okL, (it) => tg.editMeta(it, untrashPatch()));
+        toast(`${r2.okL.length} item dikembalikan${failNote(r2.fail)}`);
+      });
+    });
   }
   /** Salin file ke folder yang sama (tanpa unggah ulang: Telegram memakai dokumen yang sama). */
   async function copyItems(list) {
