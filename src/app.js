@@ -628,6 +628,7 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
+    if (free && e.key === '?' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); keysHelp(); return; }
     if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
@@ -636,6 +637,25 @@ export function startDrive(root, { onLogout }) {
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !zoomer?.zoomed() && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
     else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && !(st.tab === 'trash' && !st.q) && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
   });
+  /** Daftar pintasan keyboard (tekan ? seperti di Google Drive). */
+  function keysHelp() {
+    const mod = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
+    const K = [
+      [['/'], 'Cari di Drive'],
+      [['Enter'], 'Buka file atau folder yang dipilih'],
+      [['Spasi'], 'Pilih atau batal pilih'],
+      [[mod, 'A'], 'Pilih semua'],
+      [['Shift', 'klik'], 'Pilih beberapa sekaligus'],
+      [['F2'], 'Ganti nama'],
+      [['Delete'], 'Pindahkan ke sampah'],
+      [['Esc'], 'Tutup atau batal pilih'],
+      [['←', '→'], 'File sebelumnya / berikutnya di pratinjau'],
+      [['+', '−', '0'], 'Perbesar, perkecil, ukuran asli foto'],
+      [['?'], 'Tampilkan daftar ini'],
+    ];
+    const row = ([keys, t]) => `<div class="kh"><span>${esc(t)}</span><span class="kk">${keys.map((k) => `<kbd>${esc(k)}</kbd>`).join('')}</span></div>`;
+    sheet('Pintasan keyboard', [], `<div class="khs">${K.map(row).join('')}</div>`, { head: '<h3>Pintasan keyboard</h3>' });
+  }
   function sheet(title, acts, extra = '', o = {}) {
     ov.className = 'ov';
     const head = o.head || `<h3>${esc(title)}</h3>`;
@@ -2404,6 +2424,7 @@ export function startDrive(root, { onLogout }) {
       { i: 'gear', t: 'Pengaturan', f: openSet },
       { i: 'cloud', t: 'Penyimpanan', f: storage },
     ];
+    if (matchMedia('(pointer:fine)').matches) A.push({ i: 'kbd', t: 'Pintasan keyboard', f: keysHelp });
     if (updateSupported) A.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
     A.push({ i: 'logout', t: 'Keluar', bad: 1, f: askLogout });
     sheet('Akun', A, `<div class="accs">${avatar(prof, 'big')}<div><b>${esc(meName(prof))}</b><small>${esc(meSub(prof) || 'Masuk lewat Telegram')}</small></div></div>`);

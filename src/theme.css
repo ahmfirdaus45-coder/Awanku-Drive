@@ -358,3 +358,10 @@ dl.info dd{font-weight:600;color:var(--ink)}
 .dloc svg.i{width:16px;height:16px;flex:none}
 .card.flash{animation:cflash 1.6s ease}
 @keyframes cflash{0%,60%{box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 55%,transparent)}100%{box-shadow:none}}
+
+/* Pintasan keyboard */
+.khs{padding:4px 16px 14px;display:grid;gap:2px}
+.kh{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:9px 2px;border-bottom:1px solid var(--line);font-size:14px;color:var(--ink)}
+.kh:last-child{border-bottom:0}
+.kk{display:inline-flex;gap:5px;flex:none}
+.kk kbd{min-width:26px;height:26px;padding:0 8px;display:inline-grid;place-items:center;border-radius:8px;background:var(--card2,var(--zone));border:1px solid var(--line);box-shadow:0 1px 0 var(--line);font-family:inherit;font-size:12.5px;font-weight:700;line-height:1;color:var(--ink2,var(--ink))}
