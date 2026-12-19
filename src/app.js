@@ -615,7 +615,7 @@ export function startDrive(root, { onLogout }) {
       d.setAttribute('aria-modal', 'true');
       const h = d.querySelector('h3');
       if (h && !d.hasAttribute('aria-label')) { h.id = 'ovt'; d.setAttribute('aria-labelledby', 'ovt'); }
-      if (!d.contains(document.activeElement)) (d.querySelector(FOC) || d).focus?.();
+      if (!d.contains(document.activeElement)) ([...d.querySelectorAll(FOC)].find((x) => x.offsetParent !== null) || d).focus?.();
     }
   };
   const close = () => {
@@ -691,7 +691,7 @@ export function startDrive(root, { onLogout }) {
     sheet('Pintasan keyboard', [], `<div class="khs">${K.map(row).join('')}</div>`, { head: '<h3>Pintasan keyboard</h3>' });
   }
   function sheet(title, acts, extra = '', o = {}) {
-    ov.className = 'ov';
+    ov.className = o.cls ? `ov ${o.cls}` : 'ov';
     const head = o.head || `<h3>${esc(title)}</h3>`;
     const body = o.tiles
       ? `<div class="tiles">${acts.map((a, i) => `<button class="act tile" data-i="${i}"><span class="tic" data-c="${esc(a.c || '')}">${ic(a.i)}</span><span>${esc(a.t)}</span></button>`).join('')}</div>`
@@ -854,7 +854,9 @@ export function startDrive(root, { onLogout }) {
     const big = it.k === 'file' && it.hasThumb && !it.broken ? `<div class="dprev" data-k="${kind(it)}"><span class="dsp"></span></div>` : '';
     const goLoc = !it.t && st.tab !== 'trash';
     const dd = (a, b) => (a === 'Lokasi' && goLoc ? `<dd><button class="dloc" type="button">${esc(b)}${ic('chevr')}</button></dd>` : `<dd>${esc(b)}</dd>`);
-    sheet(it.n, [], `${big}<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt>${dd(a, b)}`).join('')}</dl>`, { head: sheetHead(it) });
+    // Desktop lebar: panel di sisi kanan seperti panel Detail Google Drive; HP tetap lembar dari bawah
+    sheet(it.n, [], `<button class="detx" type="button" aria-label="Tutup detail">${ic('close')}</button>${big}<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt>${dd(a, b)}`).join('')}</dl>`, { head: sheetHead(it), cls: 'det' });
+    ov.querySelector('.detx').onclick = close;
     if (big) {
       tg.thumbUrl(it).then((u) => {
         const box = ov.querySelector('.dprev');
