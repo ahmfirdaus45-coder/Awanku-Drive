@@ -26,7 +26,7 @@ import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
 import { initMusic } from './music.js';
 import { coverScore } from './cover.js';
-import { groupByWhen } from './when.js';
+import { groupByWhen, DATE_FILTERS, inDateFilter } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah, resumeOverdue } from './pindah.js';
 import { jobView, etaText } from './jobs.js';
@@ -57,7 +57,7 @@ export function startDrive(root, { onLogout }) {
   const sel = new Set(); // item yang sedang dipilih
   const scrollMem = new Map(); // posisi gulir folder induk, dipulihkan saat kembali
   const pref = LS.get('awk_pref') || {};
-  const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', rev: !!pref.rev, q: '', type: '', loading: true };
+  const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', rev: !!pref.rev, q: '', type: '', when: '', loading: true };
   const savePref = () => { LS.set('awk_pref', { view: st.view, sort: st.sort, rev: st.rev }); cfgChanged(); };
 
   root.innerHTML = `
@@ -282,9 +282,10 @@ export function startDrive(root, { onLogout }) {
     }
     else if (st.tab === 'home') L = L.filter((it) => alive(it) && pid(it) === st.folder);
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
-    else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type)).sort((a, b) => b.e - a.e).slice(0, 60);
+    else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type) && inDateFilter(it.e, st.when)).sort((a, b) => b.e - a.e).slice(0, 60);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
     if (st.type) L = L.filter((it) => group(it) === st.type);
+    if (st.when && st.q) L = L.filter((it) => inDateFilter(it.e, st.when));
     const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0), type: (a, b) => extKey(a).localeCompare(extKey(b)) }[st.sort] || ((a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }));
     const d = st.rev ? -1 : 1;
     return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || a.n.localeCompare(b.n, 'id', { numeric: true }));
@@ -465,9 +466,12 @@ export function startDrive(root, { onLogout }) {
     if (!any) return;
     const types = typesFor(st.tab);
     c.innerHTML = types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
-      + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '');
+      + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '')
+      // Saringan waktu diubah (pencarian dan Terbaru)
+      + (dateChips() ? `<span class="chsep" aria-hidden="true"></span>${DATE_FILTERS.map(([k, t]) => `<button data-wh="${k}" aria-pressed="${st.when === k}">${st.when === k ? ic('check') : ''}${t}</button>`).join('')}` : '');
     chipEdges();
   }
+  const dateChips = () => !!st.q || st.tab === 'recent';
   /** Ringkasan isi folder di bawah daftar. Menambah file cukup lewat tombol Baru (di desktop juga bisa seret file ke sini). */
   function footHTML(nF, nFi) {
     const parts = [];
@@ -2355,6 +2359,7 @@ export function startDrive(root, { onLogout }) {
     st.tab = b.dataset.t;
     if (st.tab === 'home') st.folder = 'root';
     st.type = typeFor(st.type, st.tab);
+    st.when = '';
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
     render(); scrollTo(0, 0);
   });
@@ -2362,6 +2367,8 @@ export function startDrive(root, { onLogout }) {
   addEventListener('resize', () => { chipEdges(); crumbEdge(); });
   $('#crumbs').addEventListener('scroll', crumbEdge, { passive: true });
   $('#chips').addEventListener('click', (e) => {
+    const w = e.target.closest('[data-wh]');
+    if (w) { st.when = st.when === w.dataset.wh ? '' : w.dataset.wh; sel.clear(); render(); return; }
     const b = e.target.closest('[data-ty]');
     if (!b) return;
     st.type = st.type === b.dataset.ty ? '' : b.dataset.ty;
@@ -2371,7 +2378,7 @@ export function startDrive(root, { onLogout }) {
   $('#vw').onclick = () => { st.view = st.view === 'grid' ? 'list' : 'grid'; savePref(); render(); };
   $('#sort').onchange = (e) => { st.sort = e.target.value; st.rev = false; savePref(); render(); };
   $('#dir').onclick = () => { st.rev = !st.rev; savePref(); render(); };
-  $('#q').oninput = (e) => { st.q = e.target.value; $('#qx').hidden = !st.q; showQh(); render(); };
+  $('#q').oninput = (e) => { st.q = e.target.value; if (!st.q) st.when = ''; $('#qx').hidden = !st.q; showQh(); render(); };
   // ---------- riwayat pencarian (kotak cari kosong diketuk: kata kunci terakhir) ----------
   function rememberQ(q) { writeQ(addQuery(readQ(), q)); }
   function showQh() {
@@ -2412,7 +2419,7 @@ export function startDrive(root, { onLogout }) {
       render();
     }
   });
-  $('#qx').onclick = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
+  $('#qx').onclick = () => { st.q = ''; st.when = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
   // Tarik ke bawah dari puncak daftar untuk menyinkronkan ulang (seperti Drive/Dropbox di HP)
   initPull(() => load(), (t) => isLocked() || !$('#ov').hidden || !$('#pv').hidden || sel.size > 0
@@ -2528,7 +2535,7 @@ export function startDrive(root, { onLogout }) {
     openPindah({ ov, showOv, close, toast, folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load(), onClose: srvWatch });
   }
   // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.
-  const clearQ = () => { st.q = ''; $('#q').value = ''; $('#qx').hidden = true; };
+  const clearQ = () => { st.q = ''; st.when = ''; $('#q').value = ''; $('#qx').hidden = true; };
   const gate = exitGate(2000);
   function goBack() {
     const step = backStep({
