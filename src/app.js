@@ -822,20 +822,22 @@ export function startDrive(root, { onLogout }) {
     const tot = r.groups.reduce((a, x) => a + x[1], 0) || 1;
     const bars = (r.groups.length ? `<div class="sbar" role="img" aria-label="Pemakaian per jenis file">${r.groups.map(([g, b]) => `<u data-g="${esc(g)}" style="flex:${Math.max(0.012, b / tot).toFixed(4)}"></u>`).join('')}</div>` : '')
       + r.groups.map(([g, b, n]) => `<div class="sg" data-g="${esc(g)}"><i></i><span>${esc(names[g] || g)}</span><small>${n} file</small><b>${fmt(b)}</b></div>`).join('');
-    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
-    const acts = r.biggest.map((it) => ({ i: look(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
+    // Kartu "Bersihkan duplikat" (seperti saran hemat ruang di Google One), di atas daftar File terbesar
     const dup = findDupes(all, alive);
-    if (dup.length) {
-      const waste = dup.reduce((a, g) => a + g.size * g.extra.length, 0);
-      acts.unshift({ i: 'copy', t: `File duplikat · ${dup.reduce((a, g) => a + g.extra.length, 0)} salinan, ${fmt(waste)}`, f: () => dupesDlg() });
-    }
+    const dupN = dup.reduce((a, g) => a + g.extra.length, 0), waste = dup.reduce((a, g) => a + g.size * g.extra.length, 0);
+    const dupC = dupN ? `<button class="dupc" type="button"><span class="dci">${ic('copy')}</span><span class="dct"><b>Bersihkan file duplikat</b><small>${dupN} salinan · ${esc(fmt(waste))} bisa dihemat</small></span>${ic('chevr')}</button>` : '';
+    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${dupC}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
+    const acts = r.biggest.map((it) => ({ i: look(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
     if (offlineSupported) acts.push({ i: 'offline', t: `File offline${offlineList().length ? ` (${offlineList().length})` : ''}`, f: () => offlineDlg() });
     if (gallerySupported) acts.push({ i: 'image', t: 'Cadangan galeri', f: () => gal?.open() });
     acts.push({ i: 'lock', t: 'Kunci aplikasi', f: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
     if (updateSupported) acts.push({ i: 'refresh', t: 'Periksa pembaruan aplikasi', f: () => { toast('Memeriksa pembaruan…'); checkUpdate({ manual: true, notify: toast }); } });
+    // Garis pemisah antara daftar File terbesar dan menu lainnya
+    if (r.biggest.length && acts[r.biggest.length]) acts[r.biggest.length].sep = 1;
     sheet('Penyimpanan', acts, extra);
+    ov.querySelector('.dupc')?.addEventListener('click', () => dupesDlg());
     if (updateSupported) versionName().then((v) => { const p = ov.querySelector('.stor'); if (v && p && !p.querySelector('.ver')) p.insertAdjacentHTML('beforeend', `<p class="ver">Awanku Drive v${esc(v)}</p>`); });
   }
   /**
