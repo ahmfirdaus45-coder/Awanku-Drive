@@ -72,7 +72,7 @@ export function startDrive(root, { onLogout }) {
 </div></header>
 <main class="wrap" id="main">
   <div class="bar2"><nav class="crumbs" id="crumbs" aria-label="Lokasi folder"></nav>
-    <div class="tools"><select id="sort" aria-label="Urutkan"><option value="name">Nama</option><option value="date">Terbaru</option><option value="size">Ukuran</option></select>
+    <div class="tools"><select id="sort" aria-label="Urutkan"><option value="name">Nama</option><option value="date">Terbaru</option><option value="size">Ukuran</option><option value="type">Jenis</option></select>
     <button class="ib" id="dir"></button><button class="ib" id="vw"></button></div></div>
   <div class="chips" id="chips" role="group" aria-label="Saring menurut jenis"></div>
   <div id="msg"></div><div id="srv"></div><div id="out"></div>
@@ -285,10 +285,12 @@ export function startDrive(root, { onLogout }) {
     else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type)).sort((a, b) => b.e - a.e).slice(0, 60);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
     if (st.type) L = L.filter((it) => group(it) === st.type);
-    const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0) }[st.sort];
+    const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0), type: (a, b) => extKey(a).localeCompare(extKey(b)) }[st.sort] || ((a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }));
     const d = st.rev ? -1 : 1;
     return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || a.n.localeCompare(b.n, 'id', { numeric: true }));
   }
+  /** Kunci urutan menurut jenis: kelompok (dokumen, gambar, ...) lalu ekstensi, seperti "Jenis" di OneDrive/Dropbox. */
+  const extKey = (it) => `${group(it)}.${(/\.([a-z0-9]{1,6})$/i.exec(it.n || '') || [])[1]?.toLowerCase() || ''}`;
   function card(it) {
     const k = kind(it);
     let sub = it.t && st.tab === 'trash' ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
@@ -358,9 +360,9 @@ export function startDrive(root, { onLogout }) {
     // Di dalam subfolder, header di HP diringkas (pil pemakaian disembunyikan)
     root.classList.toggle('deep', !!st.q || st.tab !== 'home' || st.folder !== 'root');
     // Arah urutan bawaan: nama A-Z, terbaru dulu, terbesar dulu. Tombol panah membaliknya.
-    const asc = (st.sort === 'name') !== st.rev;
+    const asc = (st.sort === 'name' || st.sort === 'type') !== st.rev;
     $('#dir').innerHTML = ic(asc ? 'up' : 'down');
-    const dirTxt = { name: asc ? 'A ke Z' : 'Z ke A', date: asc ? 'terlama dulu' : 'terbaru dulu', size: asc ? 'terkecil dulu' : 'terbesar dulu' }[st.sort];
+    const dirTxt = { name: asc ? 'A ke Z' : 'Z ke A', date: asc ? 'terlama dulu' : 'terbaru dulu', size: asc ? 'terkecil dulu' : 'terbesar dulu', type: asc ? 'jenis A ke Z' : 'jenis Z ke A' }[st.sort];
     $('#dir').setAttribute('aria-label', `Urutan: ${dirTxt}. Ketuk untuk membalik`);
     $('#dir').title = `Urutan: ${dirTxt}`;
     $('#dir').hidden = st.tab === 'recent' && !st.q;

@@ -77,7 +77,7 @@ export function mountSettings(el, h) {
   ${group('Tampilan',
     rowWide('sun', 'Tema', 'Ikuti tema HP, atau pilih terang atau gelap.', seg('theme', 'Tema', [['system', 'Sistem'], ['light', 'Terang'], ['dark', 'Gelap']], P.theme))
     + rowWide('grid', 'Tampilan file', '', seg('view', 'Tampilan file', [['grid', 'Kisi'], ['list', 'Daftar']], h.view()))
-    + rowWide('list', 'Urutkan file', '', seg('sort', 'Urutkan file', [['name', 'Nama'], ['date', 'Terbaru'], ['size', 'Ukuran']], h.sort())))}
+    + rowWide('list', 'Urutkan file', '', seg('sort', 'Urutkan file', [['name', 'Nama'], ['date', 'Terbaru'], ['size', 'Ukuran'], ['type', 'Jenis']], h.sort())))}
   ${group('Upload dan transfer', up)}
   ${group('Cadangan dan keamanan', (h.extras?.() || []).map((x) => link('x:' + x.key, x.i, x.t, x.d, x.right || '')).join(''))}
   ${group('Pemutar video',
