@@ -37,3 +37,18 @@ test('episode berikutnya: video pertama sesudah yang sedang diputar', () => {
   assert.equal(nextOf(L, 2, vid).n, 'Episode 3.mkv');
   assert.equal(nextOf(L, 3, vid), null);
 });
+
+test('jenis ikon kartu: Word, Excel, PowerPoint, kode, APK', async () => {
+  const { look } = await import('../src/ui.js');
+  const f = (n, m = '') => look({ k: 'file', n, m });
+  assert.equal(f('Laporan.docx'), 'doc');
+  assert.equal(f('Anggaran.XLSX'), 'sheet');
+  assert.equal(f('data.csv', 'text/csv'), 'sheet');
+  assert.equal(f('Slide.pptx'), 'slide');
+  assert.equal(f('app.apk'), 'apk');
+  assert.equal(f('main.py'), 'code');
+  assert.equal(f('catatan.txt', 'text/plain'), 'text');
+  assert.equal(f('foto.jpg', 'image/jpeg'), 'image');
+  assert.equal(f('buku.pdf', 'application/pdf'), 'pdf');
+  assert.equal(look({ k: 'folder', n: 'a.docx' }), 'folder');
+});

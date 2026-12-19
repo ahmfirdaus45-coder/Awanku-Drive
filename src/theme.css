@@ -95,6 +95,7 @@ main.wrap{padding-top:4px}
 .thumb{--tc:var(--mut)}
 .thumb[data-k=image]{--tc:#e0457b}.thumb[data-k=video]{--tc:#e5484d}.thumb[data-k=audio]{--tc:#8e4ec6}
 .thumb[data-k=pdf]{--tc:#d93025}.thumb[data-k=text]{--tc:#3e63dd}.thumb[data-k=archive]{--tc:#d97706}.thumb[data-k=file]{--tc:#64748b}
+.thumb[data-k=doc]{--tc:#2b6de8}.thumb[data-k=sheet]{--tc:#188038}.thumb[data-k=slide]{--tc:#e8710a}.thumb[data-k=code]{--tc:#0f8b8d}.thumb[data-k=apk]{--tc:#3ddc84}
 .thumb[data-k=folder]{--tc:var(--fc,#5b72f2)}
 /* Kartu tanpa thumbnail: latar berwarna lembut + ikon dalam ubin + label ekstensi */
 .thumb{background:color-mix(in srgb,var(--tc) 9%,var(--card))!important;color:var(--tc)!important;display:grid;place-items:center;align-content:center;gap:6px}
