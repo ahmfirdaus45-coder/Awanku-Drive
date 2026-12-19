@@ -14,3 +14,9 @@ test('warna sampul pengganti tetap sama untuk nama yang sama', () => {
   const [a, b] = hues('x');
   assert.ok(a >= 0 && a < 360 && b >= 0 && b < 360);
 });
+
+test('gaya pemutar mini tidak bertabrakan dengan kelas .mini milik tombol Baru dan kepala menu', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../src/music.css', import.meta.url), 'utf8');
+  assert.equal(/\.mini(?![-\w])/.test(css), false);
+});
