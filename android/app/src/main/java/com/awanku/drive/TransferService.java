@@ -85,7 +85,8 @@ public class TransferService extends Service {
 
     @SuppressWarnings("deprecation")
     private void acquireLocks() {
-        if (wakeLock == null) {
+        // Batas 6 jam sudah lewat (transfer sangat lama): ambil lagi, jangan cuma cek null
+        if (wakeLock == null || !wakeLock.isHeld()) {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AwankuDrive:transfer");
             wakeLock.setReferenceCounted(false);
