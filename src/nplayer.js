@@ -29,6 +29,8 @@ function wire() {
           NP.feed({ rid, err: errText(e) }).catch(() => {});
         }
       }),
+      // Aplikasi masuk latar: posisi disimpan sekarang (Android bisa mematikan aplikasi tanpa event closed)
+      NP.addListener('pos', ({ id, pos, dur }) => { save(rememberPos(load(), id, pos, dur)); }),
       NP.addListener('closed', ({ id, pos, dur, next }) => {
         save(rememberPos(load(), id, pos, dur));
         const f = onClosed;
