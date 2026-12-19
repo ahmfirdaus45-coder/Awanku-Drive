@@ -94,6 +94,18 @@ export function look(it) {
   return k;
 }
 
+/** Nama jenis yang mudah dibaca untuk panel Detail ("Spreadsheet Excel", "Video MP4"), bukan tipe MIME mentah. */
+export function typeName(it) {
+  if (it.k === 'folder') return 'Folder';
+  const ext = ((/\.([a-z0-9]{1,6})$/i.exec(it.n || '') || [])[1] || '').toUpperCase();
+  const named = { doc: 'Dokumen Word', sheet: 'Spreadsheet', slide: 'Presentasi', apk: 'Aplikasi Android', code: 'Kode' };
+  const map = { DOCX: 'Dokumen Word', DOC: 'Dokumen Word', ODT: 'Dokumen OpenDocument', RTF: 'Dokumen RTF', XLSX: 'Spreadsheet Excel', XLS: 'Spreadsheet Excel', CSV: 'Tabel CSV', ODS: 'Spreadsheet OpenDocument', PPTX: 'Presentasi PowerPoint', PPT: 'Presentasi PowerPoint', ODP: 'Presentasi OpenDocument', EPUB: 'Buku EPUB' };
+  if (map[ext]) return map[ext];
+  const base = { image: 'Gambar', video: 'Video', audio: 'Audio', pdf: 'Dokumen PDF', text: 'File teks', archive: 'Arsip' }[kind(it)] || named[look(it)] || 'File';
+  if (base === 'Dokumen PDF') return base;
+  return ext ? `${base} ${ext}` : base;
+}
+
 /** Kelompok untuk filter jenis: folder, image, video, audio, doc, archive, other. */
 export function group(it) {
   const k = kind(it);

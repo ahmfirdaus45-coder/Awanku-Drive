@@ -18,7 +18,7 @@ import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js
 import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
-import { esc, ic, kind, look, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
+import { esc, ic, kind, look, typeName, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
@@ -783,18 +783,45 @@ export function startDrive(root, { onLogout }) {
   }
   function details(it) {
     const loc = it.p && it.p !== 'root' ? path(it.p).map((x) => x.n).join(' / ') : '';
+    const when = (t) => (t ? new Date(t).toLocaleString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-');
     const rowsD = [
-      ['Jenis', it.k === 'folder' ? 'Folder' : it.m || 'File'],
+      ['Jenis', typeName(it)],
       ...(it.k === 'folder'
         ? (() => { const f = folderStats(desc(it.id).filter((x) => !x.vh)); return [['Isi', [f.folders && `${f.folders} folder`, `${f.files} file`].filter(Boolean).join(', ')], ['Ukuran', fmt(f.bytes)]]; })()
         : [['Ukuran', fmt(it.s)]]),
       ...(it.k === 'file' && it.count > 1 ? [['Disimpan', `${it.count} bagian di Telegram`]] : []),
       ...(it.k === 'file' && versionsOf(items, it).length ? [['Versi lama', `${versionsOf(items, it).length} versi`]] : []),
       ['Lokasi', 'Drive Saya' + (loc ? ' / ' + loc : '')],
-      ['Dibuat', new Date(it.c || 0).toLocaleString('id-ID')],
-      ['Diubah', new Date(it.e || 0).toLocaleString('id-ID')],
+      ...(it.k === 'file' && !it.t && offlineSupported && isOffline(it.id) ? [['Offline', 'Tersimpan di perangkat ini']] : []),
+      ['Dibuat', when(it.c)],
+      ['Diubah', when(it.e)],
     ];
-    sheet(it.n, [], `<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`, { head: sheetHead(it) });
+    // Pratinjau besar di atas (foto/video yang punya thumbnail), seperti panel Detail Google Drive
+    const big = it.k === 'file' && it.hasThumb && !it.broken ? `<div class="dprev" data-k="${kind(it)}"><span class="dsp"></span></div>` : '';
+    const goLoc = !it.t && st.tab !== 'trash';
+    const dd = (a, b) => (a === 'Lokasi' && goLoc ? `<dd><button class="dloc" type="button">${esc(b)}${ic('chevr')}</button></dd>` : `<dd>${esc(b)}</dd>`);
+    sheet(it.n, [], `${big}<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt>${dd(a, b)}`).join('')}</dl>`, { head: sheetHead(it) });
+    if (big) {
+      tg.thumbUrl(it).then((u) => {
+        const box = ov.querySelector('.dprev');
+        if (!u || !box) { box?.remove(); return; }
+        const img = new Image(); img.alt = ''; img.src = u;
+        box.replaceChildren(img);
+        if (kind(it) === 'video') box.insertAdjacentHTML('beforeend', `<span class="play">${ic('play')}</span>`);
+      }).catch(() => ov.querySelector('.dprev')?.remove());
+      ov.querySelector('.dprev').onclick = () => { close(); openItem(it); };
+    }
+    const lb = ov.querySelector('.dloc');
+    // Lokasi bisa diketuk: buka folder tempat item ini (seperti "Tampilkan lokasi file" di Drive)
+    if (lb) lb.onclick = () => {
+      close();
+      const p = pid(it);
+      sel.clear();
+      Object.assign(st, { tab: 'home', folder: p, q: '' });
+      $('#q').value = ''; $('#qx').hidden = true;
+      render(); scrollTo(0, 0);
+      requestAnimationFrame(() => { const el = $('#out').querySelector(`[data-id="${CSS.escape(it.id)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } });
+    };
   }
   // ---------- versi file ----------
   function versionsDlg(it) {

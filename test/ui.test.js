@@ -52,3 +52,14 @@ test('jenis ikon kartu: Word, Excel, PowerPoint, kode, APK', async () => {
   assert.equal(f('buku.pdf', 'application/pdf'), 'pdf');
   assert.equal(look({ k: 'folder', n: 'a.docx' }), 'folder');
 });
+
+test('nama jenis yang mudah dibaca untuk Detail', async () => {
+  const { typeName } = await import('../src/ui.js');
+  assert.equal(typeName({ k: 'folder', n: 'A' }), 'Folder');
+  assert.equal(typeName({ k: 'file', n: 'Anggaran.xlsx', m: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Spreadsheet Excel');
+  assert.equal(typeName({ k: 'file', n: 'foto.jpg', m: 'image/jpeg' }), 'Gambar JPG');
+  assert.equal(typeName({ k: 'file', n: 'film.mkv', m: '' }), 'Video MKV');
+  assert.equal(typeName({ k: 'file', n: 'buku.pdf', m: 'application/pdf' }), 'Dokumen PDF');
+  assert.equal(typeName({ k: 'file', n: 'tanpa-ekstensi', m: '' }), 'File');
+  assert.equal(typeName({ k: 'file', n: 'app.apk', m: '' }), 'Aplikasi Android APK');
+});
