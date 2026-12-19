@@ -293,8 +293,8 @@ export function startDrive(root, { onLogout }) {
     const k = kind(it);
     let sub = it.t && st.tab === 'trash' ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
       : it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
-    // Berbintang: tunjukkan foldernya, karena isinya datang dari mana saja
-    if (st.tab === 'star' && !st.q) sub += ` · ${where(it)}`;
+    // Berbintang & hasil pencarian: tunjukkan foldernya, karena isinya datang dari mana saja (seperti Google Drive)
+    if ((st.tab === 'star' || st.q) && !(st.tab === 'trash' && it.t)) sub += ` · ${where(it)}`;
     const offB = it.k === 'file' && !it.t && offlineSupported && isOffline(it.id) ? `<span class="offi" title="Tersedia offline" aria-label="Tersedia offline">${ic('offline')}</span>` : '';
     const stI = it.st ? ic('star', 'stari') : '';
     const star = stI + offB;
