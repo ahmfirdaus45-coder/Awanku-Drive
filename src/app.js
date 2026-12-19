@@ -337,6 +337,26 @@ export function startDrive(root, { onLogout }) {
   // File yang dibuka di perangkat ini (untuk akses cepat), disimpan lokal saja
   let opened = LS.get('awk_opened') || {};
   const markOpened = (it) => { if (it?.k === 'file') { opened = noteOpened(opened, it.id); LS.set('awk_opened', opened); } };
+  // Tombol geser kiri/kanan di baris Akses cepat (desktop/mouse), seperti saran file di Google Drive
+  function quickNav(w) {
+    if (!w) return;
+    const q = w.querySelector('.quick'), L = w.querySelector('.qnav.l'), R = w.querySelector('.qnav.r');
+    const upd = () => {
+      const max = q.scrollWidth - q.clientWidth - 2;
+      L.hidden = q.scrollLeft <= 2;
+      R.hidden = q.scrollLeft >= max;
+      w.classList.toggle('fl', !L.hidden);
+      w.classList.toggle('fr', !R.hidden);
+    };
+    q.addEventListener('scroll', upd, { passive: true });
+    w.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-qn]');
+      if (!b) return;
+      e.stopPropagation();
+      q.scrollBy({ left: +b.dataset.qn * Math.max(200, q.clientWidth * 0.8), behavior: 'smooth' });
+    });
+    requestAnimationFrame(upd);
+  }
   function qcard(it) {
     const k = kind(it);
     const when = quickWhen(it, opened, day);
@@ -415,7 +435,8 @@ export function startDrive(root, { onLogout }) {
       const picks = quickPicks(items.values(), alive, 8, opened);
       if (quickWorth(count, picks)) {
         quickL = picks;
-        out.insertAdjacentHTML('afterbegin', `<section class="quickw" aria-label="Akses cepat"><div class="sec">Akses cepat</div><div class="quick">${picks.map(qcard).join('')}</div></section>`);
+        out.insertAdjacentHTML('afterbegin', `<section class="quickw" aria-label="Akses cepat"><div class="sec">Akses cepat</div><div class="qwrap"><div class="quick">${picks.map(qcard).join('')}</div><button class="qnav l" data-qn="-1" aria-label="Geser akses cepat ke kiri" tabindex="-1" hidden>${ic('back')}</button><button class="qnav r" data-qn="1" aria-label="Geser akses cepat ke kanan" tabindex="-1" hidden>${ic('fwd')}</button></div></section>`);
+        quickNav(out.querySelector('.qwrap'));
       }
     }
     $('#empt')?.addEventListener('click', emptyTrash);
