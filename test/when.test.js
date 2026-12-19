@@ -20,3 +20,18 @@ test('kelompok berurutan', () => {
   const g = groupByWhen(L, (x) => x.e, now);
   assert.deepEqual(g.map((x) => [x.label, x.items.length]), [['Hari ini', 1], ['Minggu ini', 2], ['Lebih lama', 1]]);
 });
+
+test('saringan Diubah: hari ini, 7 hari, 30 hari, tahun ini', async () => {
+  const { inDateFilter } = await import('../src/when.js');
+  const now = new Date(2026, 11, 19, 12).getTime(), D = 86400000;
+  assert.equal(inDateFilter(now - 3600e3, 'd1', now), true);
+  assert.equal(inDateFilter(now - D, 'd1', now), false);
+  assert.equal(inDateFilter(now - 6 * D, 'd7', now), true);
+  assert.equal(inDateFilter(now - 8 * D, 'd7', now), false);
+  assert.equal(inDateFilter(now - 29 * D, 'd30', now), true);
+  assert.equal(inDateFilter(now - 40 * D, 'd30', now), false);
+  assert.equal(inDateFilter(new Date(2026, 0, 2).getTime(), 'y', now), true);
+  assert.equal(inDateFilter(new Date(2025, 11, 30).getTime(), 'y', now), false);
+  assert.equal(inDateFilter(0, '', now), true);
+  assert.equal(inDateFilter(0, 'd7', now), false);
+});

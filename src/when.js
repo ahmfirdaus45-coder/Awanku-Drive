@@ -30,3 +30,18 @@ export function groupByWhen(list, at, now = Date.now()) {
   }
   return out;
 }
+
+/** Saringan "Diubah" di pencarian dan tab Terbaru, seperti Google Drive. */
+export const DATE_FILTERS = [['d1', 'Hari ini'], ['d7', '7 hari terakhir'], ['d30', '30 hari terakhir'], ['y', 'Tahun ini']];
+
+/** true kalau waktu `t` masuk saringan `key` (kosong = semua). */
+export function inDateFilter(t, key, now = Date.now()) {
+  if (!key) return true;
+  if (!t) return false;
+  const today = startOfDay(now);
+  if (key === 'd1') return t >= today;
+  if (key === 'd7') return t >= today - 6 * DAY;
+  if (key === 'd30') return t >= today - 29 * DAY;
+  if (key === 'y') return new Date(t).getFullYear() === new Date(now).getFullYear();
+  return true;
+}

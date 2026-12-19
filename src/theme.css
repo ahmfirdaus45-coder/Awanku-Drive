@@ -383,3 +383,5 @@ dl.info dd{font-weight:600;color:var(--ink)}
 @media (hover:none){
   .pvnav{top:auto!important;bottom:calc(22px + env(safe-area-inset-bottom))!important;transform:none!important;width:44px!important;height:44px!important}
 }
+/* Pemisah antara saringan jenis dan saringan waktu */
+.chips .chsep{flex:none;align-self:center;width:1px;height:20px;margin:0 4px;background:var(--line)}
