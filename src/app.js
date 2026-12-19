@@ -608,6 +608,10 @@ export function startDrive(root, { onLogout }) {
   // Fokus kembali ke tombol yang membuka dialog, dan Tab tidak keluar dari dialog (seperti aplikasi desktop)
   let ovRet = null;
   const FOC = 'button:not([disabled]),input:not([disabled]),select,textarea,[href],[tabindex]:not([tabindex="-1"])';
+  // Interaksi terakhir dari keyboard (Tab/panah/Enter) atau dari sentuhan/mouse
+  let kbdNav = false;
+  document.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey) kbdNav = true; }, true);
+  document.addEventListener('pointerdown', () => { kbdNav = false; }, true);
   const showOv = () => {
     if (ov.hidden) ovRet = document.activeElement;
     ov.hidden = false;
@@ -617,7 +621,15 @@ export function startDrive(root, { onLogout }) {
       d.setAttribute('aria-modal', 'true');
       const h = d.querySelector('h3');
       if (h && !d.hasAttribute('aria-label')) { h.id = 'ovt'; d.setAttribute('aria-labelledby', 'ovt'); }
-      if (!d.contains(document.activeElement)) ([...d.querySelectorAll(FOC)].find((x) => x.offsetParent !== null) || d).focus?.();
+      if (!d.contains(document.activeElement)) {
+        // Kolom isian di urutan pertama langsung difokus (ganti nama, folder baru). Selain itu, saat dibuka dengan sentuhan
+        // atau mouse, fokus ke dialognya saja supaya tombol pertama tidak bercincin fokus; dengan keyboard,
+        // fokus tetap ke tombol pertama seperti biasa.
+        const first = [...d.querySelectorAll(FOC)].find((x) => x.offsetParent !== null);
+        const field = first && (first.tagName === 'TEXTAREA' || (first.tagName === 'INPUT' && !/^(checkbox|radio|button|submit)$/.test(first.type)));
+        if (first && (field || kbdNav)) first.focus();
+        else { if (!d.hasAttribute('tabindex')) d.tabIndex = -1; d.focus?.({ preventScroll: true }); }
+      }
     }
   };
   const close = () => {
