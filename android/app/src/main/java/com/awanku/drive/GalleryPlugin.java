@@ -245,7 +245,8 @@ public class GalleryPlugin extends Plugin {
             call.reject("Izin galeri belum diberikan");
             return;
         }
-        final long since = call.getLong("since", 0L) == null ? 0 : call.getLong("since", 0L);
+        // optLong, bukan getLong: detik (misal 1734567890) sampai sebagai Integer dan getLong mengabaikannya
+        final long since = Math.max(0, call.getData().optLong("since", 0));
         final int limit = Math.max(1, Math.min(5000, call.getInt("limit", 500)));
         final Set<String> buckets = new HashSet<>();
         JSArray b = call.getArray("buckets");

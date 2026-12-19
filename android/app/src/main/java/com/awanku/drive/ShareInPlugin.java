@@ -517,10 +517,11 @@ public class ShareInPlugin extends Plugin {
     @PluginMethod
     public void read(PluginCall call) {
         String id = call.getString("id");
-        Long offL = call.getLong("offset", 0L);
-        Long lenL = call.getLong("length", 0L);
-        long off = offL == null ? 0 : offL;
-        int len = (int) Math.min(MAX_READ, Math.max(0, lenL == null ? 0 : lenL));
+        // Jangan pakai call.getLong: di Capacitor itu cuma menerima Long, padahal angka kecil dari
+        // JavaScript (misal 524288) sampai sebagai Integer, jadi panjang terbaca 0 dan semua upload
+        // dari HP gagal "File sumber terputus". optLong menerima Integer, Long, maupun Double.
+        long off = Math.max(0, call.getData().optLong("offset", 0));
+        int len = (int) Math.min(MAX_READ, Math.max(0, call.getData().optLong("length", 0)));
         Item it;
         synchronized (this) {
             it = items.get(id);

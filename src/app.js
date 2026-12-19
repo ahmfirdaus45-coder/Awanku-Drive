@@ -17,7 +17,7 @@ import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js';
 import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
-import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
+import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut, upRec, fromUpRec } from './live.js';
 import { esc, ic, kind, look, typeName, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats, findDupes } from './stats.js';
@@ -1180,7 +1180,7 @@ export function startDrive(root, { onLogout }) {
   function saveRecs() {
     const recs = jobs.filter((j) => j.type === 'up' && j.st !== 'ok' && j.st !== 'cancel')
       .filter((j) => !j.remote)
-      .map((j) => ({ jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null, uri: j.f?.uri || j.uri || null, ver: j.ver || null }));
+      .map(upRec);
     if (recs.length) LS.set(JKEY, recs);
     else LS.del(JKEY);
   }
@@ -1236,7 +1236,7 @@ export function startDrive(root, { onLogout }) {
   function adopt(id) {
     for (const r of LS.get(id ? K.jobs + id : LEGACY) || []) {
       if (!r?.jobId || jobs.some((j) => j.jobId === r.jobId && !j.remote)) continue;
-      jobs.push({ type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, ver: r.ver || null, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 });
+      jobs.push(fromUpRec(r));
     }
     keysOf(id).forEach(LS.del);
     autoResume();

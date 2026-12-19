@@ -104,3 +104,21 @@ export function srcPut(map, id, v, max = 40) {
   const used = new Set(Object.values(m).map((x) => x.uri));
   return { map: m, dropped: [...new Set(dropped)].filter((u) => !used.has(u)) };
 }
+
+/**
+ * Catatan upload yang disimpan supaya bisa dilanjutkan setelah aplikasi ditutup atau diperbarui.
+ * Tanda cadangan galeri ikut disimpan: tanpa itu, upload galeri yang diambil alih tampak seperti
+ * upload biasa dan galeri mengantrekan foto yang sama lagi (jadi dobel di Drive).
+ */
+export function upRec(j) {
+  const r = { jobId: j.jobId, name: j.name, size: j.size, dest: j.dest, resume: j.resume || null, uri: j.f?.uri || j.uri || null, ver: j.ver || null };
+  if (j.bk) Object.assign(r, { bk: true, gk: j.gk || null, gname: j.gname || null, album: j.album || null });
+  return r;
+}
+
+/** Job "Terputus" dari catatan upRec. */
+export function fromUpRec(r) {
+  const j = { type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, ver: r.ver || null, f: null, st: 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 };
+  if (r.bk) Object.assign(j, { bk: true, gk: r.gk || null, gname: r.gname || null, album: r.album || null, quiet: true });
+  return j;
+}
