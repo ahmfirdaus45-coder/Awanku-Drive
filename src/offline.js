@@ -44,10 +44,34 @@ export async function makeOffline(item, onProg, signal) {
       throw e;
     }
   } else {
-    const parts = [];
-    for await (const b of iterFile(item, signal)) { parts.push(b); done += b.length; onProg?.(Math.min(1, done / (item.s || 1))); }
+    // Cek ruang browser dulu: lebih jelas daripada gagal di tengah
+    try {
+      const est = await navigator.storage?.estimate?.();
+      if (est?.quota && item.s && est.quota - (est.usage || 0) < item.s) throw new Error('Ruang penyimpanan browser tidak cukup untuk file ini');
+    } catch (e) { if (/Ruang/.test(e.message)) throw e; }
+    // Dialirkan langsung ke penyimpanan browser per potongan. Dulu seluruh isi file ditampung
+    // di memori dulu, jadi video beberapa GB bisa membuat tab macet atau tertutup.
+    const it = iterFile(item, signal);
+    const body = new ReadableStream({
+      async pull(ctl) {
+        try {
+          const { value, done: end } = await it.next();
+          if (end) return ctl.close();
+          done += value.length;
+          onProg?.(Math.min(1, done / (item.s || 1)));
+          ctl.enqueue(value);
+        } catch (e) { ctl.error(e); }
+      },
+      cancel() { it.return?.(); },
+    });
     const c = await caches.open(CACHE);
-    await c.put(webUrl(item.id), new Response(new Blob(parts, { type: item.m || 'application/octet-stream' })));
+    const res = new Response(body, { headers: { 'Content-Type': item.m || 'application/octet-stream', 'Content-Length': String(item.s || 0) } });
+    try {
+      await c.put(webUrl(item.id), res);
+    } catch (e) {
+      await c.delete(webUrl(item.id)).catch(() => {});
+      throw e;
+    }
   }
   const m = read();
   m[item.id] = { n: item.n, s: item.s || 0, m: item.m || '', at: Date.now() };
