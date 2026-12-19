@@ -22,7 +22,11 @@ export function quickWhen(it, opened = {}, day, now = Date.now()) {
     if (o >= d0.getTime() - 86400000) return 'Kamu buka kemarin';
     return `Kamu buka ${day(o)}`;
   }
-  return day(it.e);
+  // Belum dibuka: kapan terakhir diubah, dengan kata-kata seperti Google Drive ("Diubah hari ini")
+  const e = it.e || 0, d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+  if (e && e >= d0.getTime() && e <= now + 60000) return 'Diubah hari ini';
+  if (e && e >= d0.getTime() - 86400000 && e < d0.getTime()) return 'Diubah kemarin';
+  return day(e);
 }
 
 /** Catatan file yang dibuka: { id: waktu }, paling banyak `max` yang terbaru. */
