@@ -365,3 +365,21 @@ dl.info dd{font-weight:600;color:var(--ink)}
 .kh:last-child{border-bottom:0}
 .kk{display:inline-flex;gap:5px;flex:none}
 .kk kbd{min-width:26px;height:26px;padding:0 8px;display:inline-grid;place-items:center;border-radius:8px;background:var(--card2,var(--zone));border:1px solid var(--line);box-shadow:0 1px 0 var(--line);font-family:inherit;font-size:12.5px;font-weight:700;line-height:1;color:var(--ink2,var(--ink))}
+
+/* Akses cepat: tombol geser kiri/kanan untuk mouse, tepi memudar kalau masih ada kartu di baliknya */
+.qwrap{position:relative}
+.qnav{display:none}
+@media (hover:hover) and (pointer:fine){
+  .qnav{display:grid;place-items:center;position:absolute;top:calc(50% - 26px);width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);box-shadow:var(--sh2,0 6px 18px rgba(20,24,60,.16));cursor:pointer;z-index:2;transition:transform .2s var(--ease),box-shadow .2s var(--ease)}
+  .qnav[hidden]{display:none}
+  .qnav:hover{transform:scale(1.06)}
+  .qnav.l{left:-8px}.qnav.r{right:-8px}
+  .qnav svg{width:20px;height:20px}
+  .qwrap.fr .quick{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent)}
+  .qwrap.fl .quick{-webkit-mask-image:linear-gradient(90deg,transparent,#000 56px);mask-image:linear-gradient(90deg,transparent,#000 56px)}
+  .qwrap.fl.fr .quick{-webkit-mask-image:linear-gradient(90deg,transparent,#000 56px,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,transparent,#000 56px,#000 calc(100% - 56px),transparent)}
+}
+/* Pratinjau di layar sentuh: panah sebelumnya/berikutnya pindah ke bawah supaya tidak menutupi video */
+@media (hover:none){
+  .pvnav{top:auto!important;bottom:calc(22px + env(safe-area-inset-bottom))!important;transform:none!important;width:44px!important;height:44px!important}
+}
