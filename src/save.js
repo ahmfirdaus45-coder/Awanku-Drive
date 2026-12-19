@@ -10,46 +10,69 @@ const Opener = native ? registerPlugin('Opener') : null;
 
 const safeName = (n) => n.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_') || 'file';
 
+// Nama yang sedang dipakai unduhan lain yang belum selesai menulis (belum ada di disk saat dicek)
+const busy = new Set();
+
 /** Nama yang belum dipakai di folder AwankuDrive: "foto.jpg", lalu "foto (1).jpg", dst. */
 async function freePath(name) {
   const dot = name.lastIndexOf('.');
   const [base, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
   for (let i = 0; i < 1000; i++) {
     const path = `AwankuDrive/${i ? `${base} (${i})${ext}` : name}`;
-    try { await Filesystem.stat({ path, directory: Directory.Documents }); } catch { return path; }
+    if (busy.has(path)) continue;
+    try { await Filesystem.stat({ path, directory: Directory.Documents }); } catch {
+      if (busy.has(path)) continue; // diambil unduhan lain selama stat
+      busy.add(path);
+      return path;
+    }
   }
-  return `AwankuDrive/${base} (${Date.now()})${ext}`;
+  const path = `AwankuDrive/${base} (${Date.now()})${ext}`;
+  busy.add(path);
+  return path;
 }
 
 /** Simpan item ke perangkat. onProg(0..1). Mengembalikan { where: teks lokasi, uri: lokasi file di Android }. */
 export async function saveItem(item, onProg, signal) {
-  let done = 0;
   if (native) {
     try { await Filesystem.requestPermissions(); } catch {}
     const path = await freePath(safeName(item.n));
-    let first = true;
     try {
-      for await (const data of iterFile(item, signal, true)) {
-        if (first) {
-          await Filesystem.writeFile({ path, data, directory: Directory.Documents, recursive: true });
-          first = false;
-        } else {
-          await Filesystem.appendFile({ path, data, directory: Directory.Documents });
-        }
-        done += Math.floor((data.length * 3) / 4);
-        onProg?.(Math.min(1, done / item.s));
-      }
-      // File kosong: tetap buat filenya
-      if (first) await Filesystem.writeFile({ path, data: '', directory: Directory.Documents, recursive: true });
-    } catch (e) {
-      // Jangan tinggalkan file setengah jadi
-      if (!first) await Filesystem.deleteFile({ path, directory: Directory.Documents }).catch(() => {});
-      throw e;
+      return await writeNative(item, path, onProg, signal);
+    } finally {
+      busy.delete(path);
     }
-    let uri = '';
-    try { uri = (await Filesystem.getUri({ path, directory: Directory.Documents })).uri; } catch {}
-    return { where: `Documents/${path}`, uri };
   }
+  return saveWeb(item, onProg, signal);
+}
+
+async function writeNative(item, path, onProg, signal) {
+  let done = 0;
+  let first = true;
+  try {
+    for await (const data of iterFile(item, signal, true)) {
+      if (first) {
+        await Filesystem.writeFile({ path, data, directory: Directory.Documents, recursive: true });
+        first = false;
+      } else {
+        await Filesystem.appendFile({ path, data, directory: Directory.Documents });
+      }
+      done += Math.floor((data.length * 3) / 4);
+      onProg?.(Math.min(1, done / item.s));
+    }
+    // File kosong: tetap buat filenya
+    if (first) await Filesystem.writeFile({ path, data: '', directory: Directory.Documents, recursive: true });
+  } catch (e) {
+    // Jangan tinggalkan file setengah jadi
+    if (!first) await Filesystem.deleteFile({ path, directory: Directory.Documents }).catch(() => {});
+    throw e;
+  }
+  let uri = '';
+  try { uri = (await Filesystem.getUri({ path, directory: Directory.Documents })).uri; } catch {}
+  return { where: `Documents/${path}`, uri };
+}
+
+async function saveWeb(item, onProg, signal) {
+  let done = 0;
   // Web / desktop: pakai File System Access kalau ada (bisa file besar), kalau tidak pakai Blob.
   if (window.showSaveFilePicker) {
     let handle;
