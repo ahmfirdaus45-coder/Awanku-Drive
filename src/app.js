@@ -1953,6 +1953,7 @@ export function startDrive(root, { onLogout }) {
   }
   // Pemutar musik (layar Sedang diputar + pemutar mini), dibuat saat lagu pertama diputar
   let music = null;
+  const coverUrls = new Map(); // id gambar sampul -> Promise alamat gambar
   /** Baca potongan file berapa pun panjangnya (per 512 KB). */
   async function readRange(id, off, len) {
     const out = new Uint8Array(len);
@@ -1994,12 +1995,20 @@ export function startDrive(root, { onLogout }) {
         }
         return best;
       },
-      imageUrl: async (img) => {
-        if (img.s && img.s <= 8 * 1024 * 1024) {
-          const b = await Promise.race([blobOf(img), new Promise((_, no) => setTimeout(() => no(new Error('lama')), 15000))]);
-          return URL.createObjectURL(b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/jpeg' }));
-        }
-        return tg.thumbUrl(img);
+      // Sampul folder (cover.jpg) dipakai banyak lagu: satu alamat per gambar, bukan satu per lagu
+      imageUrl: (img) => {
+        const had = coverUrls.get(img.id);
+        if (had) return had;
+        const p = (async () => {
+          if (img.s && img.s <= 8 * 1024 * 1024) {
+            const b = await Promise.race([blobOf(img), new Promise((_, no) => setTimeout(() => no(new Error('lama')), 15000))]);
+            return URL.createObjectURL(b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/jpeg' }));
+          }
+          return tg.thumbUrl(img);
+        })();
+        coverUrls.set(img.id, p);
+        p.catch(() => coverUrls.delete(img.id));
+        return p;
       },
       download: (x) => download(x),
       toast: (t) => toast(t),

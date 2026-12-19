@@ -342,7 +342,10 @@ export function initMusic(d) {
   });
   audio.addEventListener('error', () => {
     if (!it || !audio.getAttribute('src')) return;
-    err = 'Format lagu ini belum bisa diputar di sini. Unduh lalu buka pakai aplikasi musik lain.';
+    // Kode 2 = jaringan putus di tengah lagu: bukan soal format
+    err = audio.error?.code === 2
+      ? 'Lagu ini berhenti karena koneksi terputus. Cek internet lalu coba lagi.'
+      : 'Format lagu ini belum bisa diputar di sini. Unduh lalu buka pakai aplikasi musik lain.';
     paintState();
   });
 
