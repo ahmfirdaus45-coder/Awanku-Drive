@@ -306,7 +306,7 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : look(it)}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : look(it))}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
-      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? cols(it) + star : ''}${more}</div>`;
+      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? star + cols(it) : ''}${more}</div>`;
   }
   // Tampilan daftar di layar lebar: kolom Diubah dan Ukuran dengan judul yang bisa diklik untuk mengurutkan
   // (seperti Google Drive, OneDrive, dan Dropbox di komputer). Di HP kolom disembunyikan lewat CSS.

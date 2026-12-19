@@ -437,5 +437,5 @@ button.srow:active{background:var(--zone)}
   .lh .lhb.col{display:block;flex:none}
   .lh .lhb.cd{width:150px}
   .lh .lhb.cs{width:96px;text-align:right}
-  .lh .lhm{width:72px;flex:none}
+  .lh .lhm{width:42px;flex:none}
 }

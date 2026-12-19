@@ -345,3 +345,6 @@ dl.info dd{font-weight:600;color:var(--ink)}
 /* Pemutar & pratinjau: tombol bulat lembut */
 .pv .ib{border-radius:999px}
 .pv .ib:hover{background:rgba(255,255,255,.1)}
+
+/* Komputer: tombol Baru di bilah samping tidak mengecil saat daftar digulir */
+@media (min-width:900px){.fab.mini{padding:0 22px 0 18px!important;gap:8px!important}.fab.mini span{max-width:80px;opacity:1}}
