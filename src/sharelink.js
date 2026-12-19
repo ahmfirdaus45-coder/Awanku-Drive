@@ -60,8 +60,16 @@ async function sendOut(text, title, toast) {
   copy(text, toast);
 }
 
+// Channel bagikan sudah dihapus atau ditinggalkan: tidak ada lagi yang bisa dibagikan dari sana
+const GONE = /CHANNEL_PRIVATE|CHANNEL_INVALID|CHAT_ID_INVALID|PEER_ID_INVALID|CHANNEL_NOT_FOUND|MESSAGE_ID_INVALID/;
+
 async function stopShare(rec) {
-  await tg.unshare(rec.key, rec.ids);
+  try {
+    await tg.unshare(rec.key, rec.ids);
+  } catch (e) {
+    // Dulu link seperti ini tidak pernah hilang dari "Link aktif" dan Berhenti bagikan selalu gagal
+    if (!GONE.test(String(e?.errorMessage || e?.message || e))) throw e;
+  }
   keep(shareList().filter((r) => !(r.id === rec.id && r.kind === rec.kind && r.at === rec.at)));
 }
 
@@ -108,7 +116,7 @@ export function openShare(it, h) {
     const tooBig = (it.s || 0) > BOT_MAX || (it.pieces || 1) > 1;
     const show = done || null;
     ov.className = 'ov c';
-    ov.innerHTML = `<div class="dlg shr" aria-label="Bagikan link">
+    ov.innerHTML = `<div class="dlg shr" role="dialog" aria-modal="true" aria-label="Bagikan link">
       <div class="ph"><h3>Bagikan link</h3><button class="x" data-a="x" aria-label="Tutup">✕</button></div>
       <p class="sn"><b>${esc(it.n)}</b> · ${esc(fmt(it.s || 0))}</p>
       ${busy ? `<div class="sbusy"><span class="spin"></span>${esc(busy)}</div>` : show ? `
