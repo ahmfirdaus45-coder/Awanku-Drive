@@ -14,3 +14,18 @@ test('quickWorth: butuh cukup file', () => {
   assert.equal(quickWorth(10, [1, 2]), false);
   assert.equal(quickWorth(10, [1, 2, 3]), true);
 });
+
+test('akses cepat: file yang baru dibuka ikut naik', async () => {
+  const { quickWhen, noteOpened } = await import('../src/quick.js');
+  const items = [f('a', 100), f('b', 200), f('c', 300)];
+  assert.deepEqual(quickPicks(items, () => true, 8, { a: 500 }).map((x) => x.id), ['a', 'c', 'b']);
+  const now = new Date(2026, 11, 19, 12).getTime();
+  const day = (t) => 'tgl' + t;
+  assert.equal(quickWhen(f('a', 1), { a: now - 3600e3 }, day, now), 'Kamu buka hari ini');
+  assert.equal(quickWhen(f('a', 1), { a: now - 24 * 3600e3 }, day, now), 'Kamu buka kemarin');
+  assert.equal(quickWhen(f('a', now), { a: 5 }, day, now), 'tgl' + now);
+  let log = {};
+  for (let i = 0; i < 70; i++) log = noteOpened(log, 'x' + i, i);
+  assert.equal(Object.keys(log).length, 60);
+  assert.ok(!('x0' in log) && 'x69' in log);
+});

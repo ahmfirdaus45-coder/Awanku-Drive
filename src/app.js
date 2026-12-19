@@ -1,4 +1,4 @@
-import { quickPicks, quickWorth } from './quick.js';
+import { quickPicks, quickWorth, quickWhen, noteOpened } from './quick.js';
 import { initPull } from './pull.js';
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
@@ -334,9 +334,13 @@ export function startDrive(root, { onLogout }) {
   /** Label ekstensi (MKV, PDF, ...) di bawah ikon file yang tidak punya thumbnail. */
   const extTag = (it) => { const m = /\.([a-z0-9]{1,5})$/i.exec(it.n || ''); return m ? `<span class="ext">${esc(m[1].toUpperCase())}</span>` : ''; };
   let quickL = [];
+  // File yang dibuka di perangkat ini (untuk akses cepat), disimpan lokal saja
+  let opened = LS.get('awk_opened') || {};
+  const markOpened = (it) => { if (it?.k === 'file') { opened = noteOpened(opened, it.id); LS.set('awk_opened', opened); } };
   function qcard(it) {
     const k = kind(it);
-    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(day(it.e))}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(look(it))}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(day(it.e))}</small></button>`;
+    const when = quickWhen(it, opened, day);
+    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(when)}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(look(it))}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(when)}</small></button>`;
   }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
@@ -408,7 +412,7 @@ export function startDrive(root, { onLogout }) {
     // Akses cepat: file terbaru di atas Drive Saya (hanya di akar, tanpa filter, di luar mode pilih)
     quickL = [];
     if (st.tab === 'home' && !st.q && st.folder === 'root' && !st.type && !sel.size) {
-      const picks = quickPicks(items.values(), alive);
+      const picks = quickPicks(items.values(), alive, 8, opened);
       if (quickWorth(count, picks)) {
         quickL = picks;
         out.insertAdjacentHTML('afterbegin', `<section class="quickw" aria-label="Akses cepat"><div class="sec">Akses cepat</div><div class="quick">${picks.map(qcard).join('')}</div></section>`);
@@ -2019,6 +2023,7 @@ export function startDrive(root, { onLogout }) {
     return music;
   }
   async function preview(it) {
+    markOpened(it);
     // Lagu: buka pemutar musik (tetap jalan di pemutar mini walau pindah folder)
     if (kind(it) === 'audio' && it.k === 'file' && !it.broken) {
       if (!$('#pv').hidden) closePv();

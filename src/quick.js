@@ -5,10 +5,32 @@
  * @param {(it: object) => boolean} alive true kalau item (dan foldernya) tidak di sampah
  * @param {number} n jumlah maksimal
  */
-export function quickPicks(items, alive, n = 8) {
+export function quickPicks(items, alive, n = 8, opened = {}) {
   const L = [];
   for (const it of items) if (it.k === 'file' && !it.vh && !it.broken && !it.t && alive(it)) L.push(it);
-  return L.sort((a, b) => (b.e || 0) - (a.e || 0)).slice(0, n);
+  // File yang baru kamu buka ikut naik, seperti saran di Google Drive dan "Terbaru" di OneDrive
+  const at = (it) => Math.max(it.e || 0, opened[it.id] || 0);
+  return L.sort((a, b) => at(b) - at(a)).slice(0, n);
+}
+
+/** Teks kecil di kartu akses cepat: kapan dibuka (kalau itu yang terbaru) atau kapan diubah. */
+export function quickWhen(it, opened = {}, day, now = Date.now()) {
+  const o = opened[it.id] || 0;
+  if (o && o >= (it.e || 0)) {
+    const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+    if (o >= d0.getTime()) return 'Kamu buka hari ini';
+    if (o >= d0.getTime() - 86400000) return 'Kamu buka kemarin';
+    return `Kamu buka ${day(o)}`;
+  }
+  return day(it.e);
+}
+
+/** Catatan file yang dibuka: { id: waktu }, paling banyak `max` yang terbaru. */
+export function noteOpened(log, id, now = Date.now(), max = 60) {
+  const next = { ...log, [id]: now };
+  const ids = Object.keys(next);
+  if (ids.length > max) ids.sort((a, b) => next[a] - next[b]).slice(0, ids.length - max).forEach((k) => delete next[k]);
+  return next;
 }
 /** Baris akses cepat hanya berguna kalau file cukup banyak untuk dicari-cari. */
 export const quickWorth = (fileCount, picks) => fileCount >= 6 && picks.length >= 3;
