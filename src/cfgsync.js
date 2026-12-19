@@ -42,6 +42,9 @@ export const savedKey = () => saved?.tkey || '';
 /** Simpan sebagian pengaturan ke Drive sekarang. */
 export async function saveCfg(patch) {
   const next = { ...(saved || {}), ...local(), ...patch };
+  // Kunci pemindahan hanya ditimpa kalau diminta langsung (sudah terbukti cocok dengan server).
+  // Ganti tema/urutan di HP yang kuncinya lama dulu ikut menimpa kunci yang benar di Drive.
+  if (!('tkey' in patch) && saved?.tkey) next.tkey = saved.tkey;
   delete next.k; delete next.v; delete next.t; delete next.msgId;
   await remote('saveConfig', next);
   saved = next;
