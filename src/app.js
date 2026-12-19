@@ -572,6 +572,8 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- overlays ----------
   const ov = $('#ov');
+  let shareReady = false; // Drive sudah dimuat, file dari menu Bagikan bisa langsung diproses
+  const pendingShare = [];
   // Fokus kembali ke tombol yang membuka dialog, dan Tab tidak keluar dari dialog (seperti aplikasi desktop)
   let ovRet = null;
   const FOC = 'button:not([disabled]),input:not([disabled]),select,textarea,[href],[tabindex]:not([tabindex="-1"])';
@@ -588,11 +590,14 @@ export function startDrive(root, { onLogout }) {
     }
   };
   const close = () => {
+    const guarded = !!ov._guard;
     ov._guard = null;
     ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov';
     if (ovRet?.isConnected && ovRet.offsetParent !== null) ovRet.focus?.();
     else if (!$('#pv').hidden) $('#pvx').focus();
     ovRet = null;
+    // File dari menu Bagikan yang masuk saat catatan terbuka
+    if (guarded && shareReady && pendingShare.length) setTimeout(() => shareDlg(pendingShare.splice(0)), 0);
   };
   const trap = (box, e) => {
     const f = [...box.querySelectorAll(FOC)].filter((x) => x.offsetParent !== null);
@@ -2535,9 +2540,8 @@ export function startDrive(root, { onLogout }) {
     });
   }
 
-  let shareReady = false;
-  const pendingShare = [];
-  onShared((files) => { if (shareReady) shareDlg(files); else pendingShare.push(...files); });
+  // Catatan yang sedang ditulis (ov._guard) tidak ditimpa dialog file masuk: ditunda sampai ditutup
+  onShared((files) => { if (shareReady && !ov._guard) shareDlg(files); else pendingShare.push(...files); });
   if (jobs.length) showJobs();
   scanOthers();
   load().then(() => { shareReady = true; if (pendingShare.length) shareDlg(pendingShare.splice(0)); });
