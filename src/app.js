@@ -35,7 +35,7 @@ import { readPrefs, wifiHold, applyTheme } from './prefs.js';
 import { syncCfg, cfgChanged } from './cfgsync.js';
 import { posMap, savePos } from './nplayer.js';
 import { resumeAt } from './resume.js';
-import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches } from './versions.js';
+import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches, purgeSet } from './versions.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 import { docType, renderPdf, renderDocx } from './docview.js';
 import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold } from './docindex.js';
@@ -903,19 +903,7 @@ export function startDrive(root, { onLogout }) {
     act(async () => { await tg.editMeta(it, restorePatch(it)); toast(`"${it.n}" dipulihkan`); });
   }
   /** Item beserta seluruh isi foldernya (tanpa dobel). */
-  function withDesc(list) {
-    const seen = new Map();
-    for (const it of list) { seen.set(it.id, it); if (it.k === 'folder') for (const d of desc(it.id)) seen.set(d.id, d); }
-    // File yang dihapus permanen: versi lamanya ikut dihapus (tidak ada lagi yang bisa memulihkannya)
-    for (const x of [...seen.values()]) if (x.k === 'file' && !x.vh) for (const v of versionsOf(items, x)) seen.set(v.id, v);
-    // Versi lama yang tertinggal di folder ini tapi filenya masih hidup di tempat lain: jangan ikut dihapus
-    for (const x of [...seen.values()]) {
-      if (!x.vh) continue;
-      const cur = currentOf(items, x);
-      if (cur && !seen.has(cur.id)) seen.delete(x.id);
-    }
-    return [...seen.values()];
-  }
+  function withDesc(list) { return purgeSet(items, list, desc); }
   async function purge(list) {
     const all = withDesc(list);
     await act(async () => {
