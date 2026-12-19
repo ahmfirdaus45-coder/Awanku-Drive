@@ -146,6 +146,11 @@ export function clipName(n) {
   const ext = dot > 0 && n.length - dot <= 12 ? n.slice(dot) : '';
   return n.slice(0, 200 - ext.length - 1) + '…' + ext;
 }
+/** Deskripsi file/folder: maks. 300 karakter, spasi berlebih dirapikan (baris baru tetap). */
+export function clipDesc(d) {
+  d = String(d || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return d.length > 300 ? d.slice(0, 300).trimEnd() : d;
+}
 function parseMeta(text) {
   // Tanda asli selalu sesudah baris kosong; nama file yang memuat "#awkdrive " tidak boleh mengecoh
   const t = text || '';
@@ -156,11 +161,11 @@ function parseMeta(text) {
 }
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function pick(m) {
-  return { n: m.n || 'Tanpa nama', p: m.p || 'root', m: m.m || '', s: m.s || 0, st: !!m.st, t: !!m.t, td: m.td || 0, vg: m.vg || '', vh: !!m.vh, fc: m.fc || '', c: m.cr || 0, e: m.e || m.cr || 0 };
+  return { n: m.n || 'Tanpa nama', p: m.p || 'root', m: m.m || '', s: m.s || 0, st: !!m.st, t: !!m.t, td: m.td || 0, vg: m.vg || '', vh: !!m.vh, fc: m.fc || '', ds: m.ds || '', c: m.cr || 0, e: m.e || m.cr || 0 };
 }
 /** Versi ringan item untuk UI (bisa dikirim antar thread). */
 function summary(it) {
-  const o = { id: it.id, k: it.k, n: it.n, p: it.p, m: it.m, s: it.s, st: it.st, t: it.t, td: it.td, vg: it.vg, vh: it.vh, fc: it.fc || '', c: it.c, e: it.e };
+  const o = { id: it.id, k: it.k, n: it.n, p: it.p, m: it.m, s: it.s, st: it.st, t: it.t, td: it.td, vg: it.vg, vh: it.vh, fc: it.fc || '', ds: it.ds || '', c: it.c, e: it.e };
   if (it.k === 'file') {
     o.broken = !!it.broken;
     o.pieces = it.parts.length;
@@ -237,7 +242,12 @@ async function loadAllInner() {
 export async function editMeta(id, patch) {
   const item = get(id);
   if (patch.n != null) patch = { ...patch, n: clipName(patch.n) };
+  if (patch.ds != null) patch = { ...patch, ds: clipDesc(patch.ds) };
   const meta = { ...item.meta, ...patch, e: Date.now() };
+  if (!meta.ds) delete meta.ds;
+  // Keterangan Telegram maks. 1024 karakter: deskripsi dipendekkan kalau perlu supaya tetap muat
+  while (meta.ds && caption(meta).length > 1024) meta.ds = meta.ds.slice(0, Math.max(0, meta.ds.length - Math.max(8, caption(meta).length - 1024))).trimEnd();
+  if (meta.ds === '') delete meta.ds;
   try {
     // Dicoba ulang saat koneksi putus sebentar, seperti upload
     await retry(() => client.invoke(new Api.messages.EditMessage({ peer, id: item.msgId, message: caption(meta) })));
