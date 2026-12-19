@@ -23,7 +23,9 @@ test('akses cepat: file yang baru dibuka ikut naik', async () => {
   const day = (t) => 'tgl' + t;
   assert.equal(quickWhen(f('a', 1), { a: now - 3600e3 }, day, now), 'Kamu buka hari ini');
   assert.equal(quickWhen(f('a', 1), { a: now - 24 * 3600e3 }, day, now), 'Kamu buka kemarin');
-  assert.equal(quickWhen(f('a', now), { a: 5 }, day, now), 'tgl' + now);
+  assert.equal(quickWhen(f('a', now), { a: 5 }, day, now), 'Diubah hari ini');
+  assert.equal(quickWhen(f('a', now - 20 * 3600e3), {}, day, now), 'Diubah kemarin');
+  assert.equal(quickWhen(f('a', now - 3 * 86400e3), {}, day, now), 'tgl' + (now - 3 * 86400e3));
   let log = {};
   for (let i = 0; i < 70; i++) log = noteOpened(log, 'x' + i, i);
   assert.equal(Object.keys(log).length, 60);

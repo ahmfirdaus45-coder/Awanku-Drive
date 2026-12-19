@@ -808,7 +808,7 @@ export function startDrive(root, { onLogout }) {
     const bars = (r.groups.length ? `<div class="sbar" role="img" aria-label="Pemakaian per jenis file">${r.groups.map(([g, b]) => `<u data-g="${esc(g)}" style="flex:${Math.max(0.012, b / tot).toFixed(4)}"></u>`).join('')}</div>` : '')
       + r.groups.map(([g, b, n]) => `<div class="sg" data-g="${esc(g)}"><i></i><span>${esc(names[g] || g)}</span><small>${n} file</small><b>${fmt(b)}</b></div>`).join('');
     const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
-    const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
+    const acts = r.biggest.map((it) => ({ i: look(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
     if (offlineSupported) acts.push({ i: 'offline', t: `File offline${offlineList().length ? ` (${offlineList().length})` : ''}`, f: () => offlineDlg() });
