@@ -43,3 +43,18 @@ test('cari nama sama di folder tujuan, abaikan versi lama dan upload rusak', () 
   assert.deepEqual([...m.keys()], ['foto.jpg']);
   assert.equal(m.get('foto.jpg').id, '1');
 });
+
+test('hapus permanen: "Hapus versi ini" benar-benar menghapus versi itu', async () => {
+  const { purgeSet } = await import('../src/versions.js');
+  const old = { id: 'a', k: 'file', vg: 'a', vh: 1, p: 'f' };
+  const cur = { id: 'c', k: 'file', vg: 'a', p: 'f' };
+  const m = map(old, cur);
+  assert.deepEqual(purgeSet(m, [old], () => []).map((x) => x.id), ['a']);
+  // Hapus file: versi lamanya ikut
+  assert.deepEqual(purgeSet(m, [cur], () => []).map((x) => x.id).sort(), ['a', 'c']);
+  // Hapus folder lama berisi versi yang filenya kini di folder lain: versi dibiarkan
+  const fold = { id: 'g', k: 'folder' };
+  const left = { id: 'v', k: 'file', vg: 'a', vh: 1, p: 'g' };
+  const m2 = map(old, cur, fold, left);
+  assert.deepEqual(purgeSet(m2, [fold], () => [left]).map((x) => x.id), ['g']);
+});

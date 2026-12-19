@@ -40,3 +40,22 @@ export function restorePatches(cur, ver) {
   const vg = groupOf(cur);
   return { ver: { vh: 0, vg, p: cur.p, n: cur.n, t: false, ...(cur.st ? { st: true } : {}) }, cur: { vh: 1, vg, st: false } };
 }
+
+/**
+ * Semua item yang ikut terhapus saat `list` dihapus permanen.
+ * descOf(id) memberi isi folder. Versi lama ikut terhapus bersama filenya, tapi versi lama yang
+ * tertinggal di folder yang dihapus sementara filenya masih hidup di tempat lain dibiarkan.
+ * Item yang dipilih langsung (misalnya "Hapus versi ini") selalu ikut terhapus.
+ */
+export function purgeSet(items, list, descOf) {
+  const seen = new Map();
+  const picked = new Set(list.map((it) => it.id));
+  for (const it of list) { seen.set(it.id, it); if (it.k === 'folder') for (const d of descOf(it.id)) seen.set(d.id, d); }
+  for (const x of [...seen.values()]) if (x.k === 'file' && !x.vh) for (const v of versionsOf(items, x)) seen.set(v.id, v);
+  for (const x of [...seen.values()]) {
+    if (!x.vh || picked.has(x.id)) continue;
+    const cur = currentOf(items, x);
+    if (cur && !seen.has(cur.id)) seen.delete(x.id);
+  }
+  return [...seen.values()];
+}
