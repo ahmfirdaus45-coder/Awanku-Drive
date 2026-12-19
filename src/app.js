@@ -2006,7 +2006,7 @@ export function startDrive(root, { onLogout }) {
       readAt: readRange,
       src: async (x) => {
         if (offlineSupported && isOffline(x.id)) {
-          const s = await offlineSrc(x.id);
+          const s = await offlineSrc(x.id).catch(() => null);
           if (s) return { url: s.url, revoke: s.blob ? () => URL.revokeObjectURL(s.url) : null };
         }
         const url = await streamUrl(x);
@@ -2081,7 +2081,7 @@ export function startDrive(root, { onLogout }) {
     // Ada salinan offline: tampilkan dari perangkat (video APK tetap lewat pemutar bawaan kalau ada internet,
     // karena pemutar itu bisa MKV/AC3 yang tidak bisa diputar WebView)
     if (it.k === 'file' && offlineSupported && isOffline(it.id) && (k !== 'video' || !hasNativePlayer() || navigator.onLine === false)) {
-      const s = await offlineSrc(it.id);
+      const s = await offlineSrc(it.id).catch(() => null);
       if (cur !== it) { if (s?.blob) URL.revokeObjectURL(s.url); return; }
       if (s) return showLocal(it, k, s, b, fallback);
     }
