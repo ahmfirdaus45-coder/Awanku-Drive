@@ -46,6 +46,7 @@ export function initMusic(d) {
   let repeat = 'off';
   let sleepAt = null; // waktu berhenti (ms) atau 'end'
   let sleepT = 0;
+  let fadeT = 0; // timer tidur sedang mengecilkan suara
   let loadId = 0;
   let saveAt = 0;
   let seeking = false;
@@ -172,6 +173,7 @@ export function initMusic(d) {
     if (meta.has(x.id)) return;
     const m = {};
     meta.set(x.id, m);
+    trimMeta();
     const done = () => { if (it?.id === x.id) paintArt(); };
     try {
       const head = new Uint8Array(await d.readAt(x.id, 0, Math.min(x.s, 512 * 1024)));
@@ -183,7 +185,7 @@ export function initMusic(d) {
       if (tags.title) m.title = tags.title;
       if (tags.artist) m.artist = tags.artist;
       if (tags.album) m.album = tags.album;
-      if (tags.pic?.data?.length > 100) m.cover = URL.createObjectURL(new Blob([tags.pic.data], { type: tags.pic.mime }));
+      if (tags.pic?.data?.length > 100) { m.cover = URL.createObjectURL(new Blob([tags.pic.data], { type: tags.pic.mime })); m.own = true; }
     } catch (e) {
       console.warn('info lagu', e);
     }
@@ -196,11 +198,22 @@ export function initMusic(d) {
     done();
   }
 
+  /** Sampul dari tag lagu disimpan sebagai blob; yang lama dilepas supaya memori tidak menumpuk saat memutar ratusan lagu. */
+  function trimMeta() {
+    for (const [id, m] of meta) {
+      if (meta.size <= 120) break;
+      if (id === it?.id) continue;
+      if (m.own && m.cover) URL.revokeObjectURL(m.cover);
+      meta.delete(id);
+    }
+  }
+
   // ---------- pemutaran ----------
   async function load(autoplay = true) {
     const x = list[order[pos]];
     if (!x) return;
     const my = ++loadId;
+    stopFade();
     savePos();
     it = x;
     err = '';
@@ -255,6 +268,7 @@ export function initMusic(d) {
 
   function toggle() {
     if (!it) return;
+    stopFade();
     if (err) { load(true); return; }
     if (audio.paused || audio.ended) audio.play().catch(() => {});
     else audio.pause();
@@ -283,8 +297,12 @@ export function initMusic(d) {
     show(false);
   }
 
+  function stopFade() {
+    if (fadeT) { clearInterval(fadeT); fadeT = 0; audio.volume = 1; }
+  }
   function setSleep(min) {
     clearTimeout(sleepT);
+    stopFade();
     audio.volume = 1;
     if (min === -1) sleepAt = 'end';
     else if (min > 0) {
@@ -296,13 +314,13 @@ export function initMusic(d) {
   /** Timer tidur habis: kecilkan suara pelan-pelan lalu jeda. */
   function sleepNow() {
     sleepAt = null;
+    stopFade();
     let v = 1;
-    const t = setInterval(() => {
+    fadeT = setInterval(() => {
       v -= 0.1;
       if (v <= 0) {
-        clearInterval(t);
+        stopFade();
         audio.pause();
-        audio.volume = 1;
         paintState();
       } else audio.volume = v;
     }, 400);
@@ -353,7 +371,7 @@ export function initMusic(d) {
     const ms = navigator.mediaSession;
     if (!ms) return;
     const h = {
-      play: () => audio.play().catch(() => {}),
+      play: () => { stopFade(); audio.play().catch(() => {}); },
       pause: () => audio.pause(),
       previoustrack: () => go(-1),
       nexttrack: () => go(1),
@@ -448,6 +466,9 @@ export function initMusic(d) {
   });
   sheet.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.key !== ' ') return;
+    // Spasi di tombol yang sedang fokus: biarkan tombol itu yang bekerja (bukan ikut putar/jeda)
+    if (e.key === ' ' && e.target.closest('button')) return;
+    if (!menu.hidden) return;
     if (e.key === ' ') { e.preventDefault(); toggle(); } else if (e.key === 'ArrowLeft') seekBy(-5); else if (e.key === 'ArrowRight') seekBy(5);
   });
 
