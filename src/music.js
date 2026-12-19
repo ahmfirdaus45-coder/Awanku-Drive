@@ -70,7 +70,7 @@ export function initMusic(d) {
 <p class="mus-err" hidden></p>
 <div class="mus-menu" hidden><div class="mus-card" role="menu"><b class="mus-mt"></b><div class="mus-ml"></div></div></div>`;
   const mini = document.createElement('div');
-  mini.className = 'mini';
+  mini.className = 'mplay';
   mini.id = 'mini';
   mini.hidden = true;
   mini.innerHTML = `<button class="mini-open" aria-label="Buka pemutar musik"><span class="mini-art"><span class="mus-ph">${I.note}</span><img alt="" hidden></span><span class="mini-tt"><b></b><small></small></span></button><button class="mb" data-a="play" aria-label="Putar">${I.play}</button><button class="mb" data-a="next" aria-label="Berikutnya">${I.next}</button><button class="mb" data-a="close" aria-label="Hentikan">${I.close}</button><i class="mini-bar"><u></u></i>`;

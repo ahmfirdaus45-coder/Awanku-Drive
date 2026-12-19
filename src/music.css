@@ -3,20 +3,20 @@
   padding:calc(var(--st,0px) + 6px) 22px calc(var(--sb,0px) + 22px);
   background:linear-gradient(180deg,hsl(var(--h1,230) 45% 30%) 0%,hsl(var(--h2,270) 40% 14%) 58%,#0b0b10 100%);
   animation:musin .32s cubic-bezier(.2,.8,.2,1) both;transition:transform .18s;overscroll-behavior:contain;color-scheme:dark}
-.mus[hidden],.mini[hidden]{display:none}
+.mus[hidden],.mplay[hidden]{display:none}
 @keyframes musin{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
 .mus-bg{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
 .mus-bg img{position:absolute;inset:-20%;width:140%;height:140%;object-fit:cover;filter:blur(60px) saturate(1.5) brightness(.55);opacity:.85}
 .mus-bg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.1),rgba(0,0,0,.35) 50%,rgba(6,6,10,.92))}
 .mus>*{width:100%;max-width:440px}
 .mus .mi{width:24px;height:24px;fill:currentColor;flex:none}
-.mus .mi.s,.mini .mi.s{fill:none}
+.mus .mi.s,.mplay .mi.s{fill:none}
 .mus:focus{outline:none}
-.mus .mb,.mini .mb{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:999px;background:transparent;color:inherit;cursor:pointer;flex:none;-webkit-tap-highlight-color:transparent;transition:background .2s,opacity .2s,transform .12s}
-.mus .mb:active,.mini .mb:active{transform:scale(.9)}
+.mus .mb,.mplay .mb{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:999px;background:transparent;color:inherit;cursor:pointer;flex:none;-webkit-tap-highlight-color:transparent;transition:background .2s,opacity .2s,transform .12s}
+.mus .mb:active,.mplay .mb:active{transform:scale(.9)}
 .mus .mb:hover{background:rgba(255,255,255,.1)}
-.mus .mb:disabled,.mini .mb:disabled{opacity:.35;pointer-events:none}
-.mus button:focus-visible,.mini button:focus-visible,.mus input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.mus .mb:disabled,.mplay .mb:disabled{opacity:.35;pointer-events:none}
+.mus button:focus-visible,.mplay button:focus-visible,.mus input:focus-visible{outline:2px solid #fff;outline-offset:2px}
 
 .mus-h{display:flex;align-items:center;gap:6px;min-height:56px}
 .mus-h .mb .mi{width:28px;height:28px}
@@ -100,10 +100,10 @@
 @media (prefers-reduced-motion:reduce){.mus,.mus-card,.mus-menu{animation:none}.mus.wait .mus-spin{animation:none}}
 
 /* ---------- pemutar mini ---------- */
-.mini{position:fixed;z-index:9;left:8px;right:8px;bottom:calc(72px + var(--sb,0px));height:60px;display:flex;align-items:center;gap:2px;padding:0 6px 0 8px;border-radius:14px;overflow:hidden;color:#fff;
+.mplay{position:fixed;z-index:9;left:8px;right:8px;bottom:calc(72px + var(--sb,0px));height:60px;display:flex;align-items:center;gap:2px;padding:0 6px 0 8px;border-radius:14px;overflow:hidden;color:#fff;
   background:linear-gradient(90deg,hsl(var(--h1,230) 42% 26%),hsl(var(--h2,270) 38% 18%));box-shadow:0 10px 30px rgba(0,0,0,.28),0 2px 8px rgba(0,0,0,.18);animation:minin .3s cubic-bezier(.2,.8,.2,1) both;color-scheme:dark}
 @keyframes minin{from{transform:translateY(16px);opacity:0}}
-.mini .mi{width:24px;height:24px;fill:currentColor}
+.mplay .mi{width:24px;height:24px;fill:currentColor}
 .mini-open{flex:1;min-width:0;display:flex;align-items:center;gap:11px;height:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .mini-art{position:relative;width:42px;height:42px;border-radius:8px;overflow:hidden;flex:none;background:linear-gradient(135deg,hsl(var(--h1,230) 70% 56%),hsl(var(--h2,270) 66% 34%));box-shadow:0 2px 8px rgba(0,0,0,.25)}
 .mini-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -111,10 +111,10 @@
 .mini-tt{min-width:0;line-height:1.25}
 .mini-tt b{display:block;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mini-tt small{display:block;font-size:12px;color:rgba(255,255,255,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mini [data-a=play] .mi{width:28px;height:28px}
-.mini [data-a=close] .mi{width:20px;height:20px}
-.mini [data-a=close]{color:rgba(255,255,255,.7)}
-.mini.wait [data-a=play]{animation:minipulse 1s ease-in-out infinite}
+.mplay [data-a=play] .mi{width:28px;height:28px}
+.mplay [data-a=close] .mi{width:20px;height:20px}
+.mplay [data-a=close]{color:rgba(255,255,255,.7)}
+.mplay.wait [data-a=play]{animation:minipulse 1s ease-in-out infinite}
 @keyframes minipulse{50%{opacity:.5}}
 .mini-bar{position:absolute;left:10px;right:10px;bottom:0;height:2px;background:rgba(255,255,255,.2);border-radius:2px;overflow:hidden}
 .mini-bar u{display:block;height:100%;width:0;background:#fff;border-radius:2px;transition:width .25s linear}
@@ -128,7 +128,7 @@
   html.has-mini main.wrap{padding-bottom:calc(236px + var(--sb) + var(--upH,0px))!important}
 }
 @media (min-width:900px){
-  .mini{left:calc(var(--side,260px) + 24px);right:24px;bottom:20px;max-width:720px;margin:0 auto;height:66px;padding:0 10px}
+  .mplay{left:calc(var(--side,260px) + 24px);right:24px;bottom:20px;max-width:720px;margin:0 auto;height:66px;padding:0 10px}
   .mini-art{width:46px;height:46px}
   html.has-mini .up{bottom:104px!important}
   html.has-mini main{padding-bottom:110px!important}
