@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { otherIds, keysOf, alive, snapshot, mergeRemote, matchReopened, HB_LIMIT } from '../src/live.js';
+import { otherIds, keysOf, alive, snapshot, mergeRemote, matchReopened, HB_LIMIT, upRec, fromUpRec } from '../src/live.js';
 
 test('otherIds mengumpulkan halaman lain, termasuk catatan lama', () => {
   const ids = otherIds(['awk_list', 'awk_jobs', 'awk_jobs:a', 'awk_hb:a', 'awk_live:b', 'awk_hb:me', 'awk_jobs:me', 'awk_cmd:'], 'me');
@@ -67,4 +67,20 @@ test('srcPut menyimpan, mengganti, dan membuang catatan file sumber', async () =
   for (let i = 0; i < 5; i++) { m = srcPut(m, `k${i}`, { uri: `x${i}` }, 3).map; m[`k${i}`].at = i; }
   r = srcPut(m, 'k9', { uri: 'x9' }, 3);
   assert.deepEqual(Object.keys(r.map).sort(), ['k3', 'k4', 'k9']);
+});
+
+test('upRec/fromUpRec: tanda cadangan galeri ikut tersimpan supaya tidak diantrekan dobel', () => {
+  const f = { uri: 'content://media/external/images/media/7' };
+  const bk = upRec({ jobId: 'a', name: 'MVIMG_1.jpg', size: 10, dest: 'd', f, bk: true, gk: '7', gname: 'MVIMG_1.jpg', album: 'Camera' });
+  assert.equal(bk.uri, f.uri);
+  const j = fromUpRec(JSON.parse(JSON.stringify(bk)));
+  assert.equal(j.st, 'lost');
+  assert.equal(j.bk, true);
+  assert.equal(j.gk, '7');
+  assert.equal(j.album, 'Camera');
+  assert.equal(j.uri, f.uri);
+  const plain = fromUpRec(upRec({ jobId: 'b', name: 'x.pdf', size: 5, dest: 'd', uri: 'content://x' }));
+  assert.equal(plain.bk, undefined);
+  assert.equal(plain.uri, 'content://x');
+  assert.equal(plain.p, 0);
 });
