@@ -821,7 +821,6 @@ export function startDrive(root, { onLogout }) {
       + r.groups.map(([g, b, n]) => `<div class="sg" data-g="${esc(g)}"><i></i><span>${esc(names[g] || g)}</span><small>${n} file</small><b>${fmt(b)}</b></div>`).join('');
     const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
     const acts = r.biggest.map((it) => ({ i: look(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
-    const acts = r.biggest.map((it) => ({ i: kind(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     const dup = findDupes(all, alive);
     if (dup.length) {
       const waste = dup.reduce((a, g) => a + g.size * g.extra.length, 0);
