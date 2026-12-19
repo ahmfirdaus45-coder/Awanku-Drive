@@ -2305,8 +2305,67 @@ export function startDrive(root, { onLogout }) {
     lpXY = [e.clientX, e.clientY];
     lpFired = false;
     lpStop();
-    lpT = setTimeout(() => { lpT = 0; lpAt = Date.now(); lpFired = true; const it = items.get(c.dataset.id); if (it) toggleSel(it); }, 480);
+    lpT = setTimeout(() => {
+      lpT = 0; lpAt = Date.now(); lpFired = true;
+      const it = items.get(c.dataset.id);
+      if (!it) return;
+      // Layar sentuh: geser tanpa mengangkat jari untuk memilih deretan item (seperti Google Foto/Files).
+      // Tampilan tidak digambar ulang dulu, karena kartu yang sedang disentuh harus tetap ada.
+      if (e.pointerType === 'touch' && !sel.has(it.id)) {
+        anchor = it.id;
+        sel.add(it.id);
+        if (sel.size === 1 && navigator.vibrate) try { navigator.vibrate(15); } catch {}
+        paintSel();
+        dragSel = { from: it.id, base: new Set(sel), last: it.id, y: e.clientY };
+      } else toggleSel(it);
+    }, 480);
   });
+  // ---------- tekan lama lalu geser: pilih rentang ----------
+  let dragSel = null;
+  let dragRaf = 0;
+  function paintSel() {
+    for (const el of $('#out').querySelectorAll('[data-id]')) {
+      const on = sel.has(el.dataset.id);
+      el.classList.toggle('sel', on);
+      el.setAttribute('aria-pressed', on);
+    }
+    renderSel();
+  }
+  function dragTo(id) {
+    if (!dragSel || id === dragSel.last) return;
+    dragSel.last = id;
+    const order = [...$('#out').querySelectorAll('[data-id]')].map((x) => x.dataset.id);
+    const a = order.indexOf(dragSel.from), b = order.indexOf(id);
+    if (a < 0 || b < 0) return;
+    sel.clear();
+    dragSel.base.forEach((x) => sel.add(x));
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) sel.add(order[i]);
+    paintSel();
+  }
+  // Jari di dekat tepi atas/bawah: gulir pelan supaya bisa memilih lebih dari satu layar
+  function dragScroll() {
+    dragRaf = 0;
+    if (!dragSel) return;
+    const y = dragSel.y, edge = 96, H = innerHeight;
+    const v = y < edge ? -Math.ceil((edge - y) / 8) : y > H - edge - 64 ? Math.ceil((y - (H - edge - 64)) / 8) : 0;
+    if (!v) return;
+    scrollBy(0, v);
+    const el = document.elementFromPoint(dragSel.x || innerWidth / 2, y)?.closest?.('#out [data-id]');
+    if (el) dragTo(el.dataset.id);
+    dragRaf = requestAnimationFrame(dragScroll);
+  }
+  // Di document, bukan #out: kartu yang disentuh diganti saat tampilan digambar ulang
+  document.addEventListener('touchmove', (e) => {
+    if (!dragSel) return;
+    e.preventDefault(); // jangan menggulir halaman selama memilih dengan geser
+    const t = e.touches[0];
+    dragSel.y = t.clientY; dragSel.x = t.clientX;
+    const el = document.elementFromPoint(t.clientX, t.clientY)?.closest?.('#out [data-id]');
+    if (el) dragTo(el.dataset.id);
+    if (!dragRaf) dragRaf = requestAnimationFrame(dragScroll);
+  }, { passive: false });
+  const dragEnd = () => { if (dragSel) { dragSel = null; cancelAnimationFrame(dragRaf); dragRaf = 0; render(); } };
+  ['touchend', 'touchcancel'].forEach((t) => document.addEventListener(t, dragEnd));
   $('#out').addEventListener('pointermove', (e) => { if (lpT && lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) lpStop(); });
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => $('#out').addEventListener(t, lpStop));
   $('#out').addEventListener('contextmenu', (e) => {
