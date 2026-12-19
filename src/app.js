@@ -274,6 +274,8 @@ export function startDrive(root, { onLogout }) {
       L = L.filter((it) => {
         if (inTrash ? !(it.t && !par(it)?.t) : !alive(it)) return false;
         if (it.n.toLowerCase().includes(q) || fold(it.n).includes(fq)) return true;
+        // Deskripsi juga dicari (seperti Google Drive)
+        if (it.ds && fold(it.ds).includes(fq)) { qHits.set(it.id, it.ds.length > 90 ? it.ds.slice(0, 89) + '…' : it.ds); return true; }
         const h = it.k === 'file' ? contentHit(it, ws) : null;
         if (h === null) return false;
         qHits.set(it.id, h);
@@ -901,8 +903,12 @@ export function startDrive(root, { onLogout }) {
     const goLoc = !it.t && st.tab !== 'trash';
     const dd = (a, b) => (a === 'Lokasi' && goLoc ? `<dd><button class="dloc" type="button">${esc(b)}${ic('chevr')}</button></dd>` : `<dd>${esc(b)}</dd>`);
     // Desktop lebar: panel di sisi kanan seperti panel Detail Google Drive; HP tetap lembar dari bawah
-    sheet(it.n, [], `<button class="detx" type="button" aria-label="Tutup detail">${ic('close')}</button>${big}<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt>${dd(a, b)}`).join('')}</dl>`, { head: sheetHead(it), cls: 'det' });
+    // Deskripsi bisa ditulis langsung di panel Detail (seperti Google Drive / OneDrive)
+    const canDesc = !it.t && !it.vh;
+    const dbox = canDesc || it.ds ? `<div class="ddesc"><div class="ddh">Deskripsi</div><div class="ddv"></div></div>` : '';
+    sheet(it.n, [], `<button class="detx" type="button" aria-label="Tutup detail">${ic('close')}</button>${big}<dl class="info">${rowsD.map(([a, b]) => `<dt>${esc(a)}</dt>${dd(a, b)}`).join('')}</dl>${dbox}`, { head: sheetHead(it), cls: 'det' });
     ov.querySelector('.detx').onclick = close;
+    if (dbox) descBox(it, ov.querySelector('.ddv'), canDesc);
     if (big) {
       tg.thumbUrl(it).then((u) => {
         const box = ov.querySelector('.dprev');
@@ -924,6 +930,46 @@ export function startDrive(root, { onLogout }) {
       render(); scrollTo(0, 0);
       requestAnimationFrame(() => { const el = $('#out').querySelector(`[data-id="${CSS.escape(it.id)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } });
     };
+  }
+  /** Kotak deskripsi di panel Detail: teks biasa, atau formulir kecil saat diubah. */
+  function descBox(it, box, can) {
+    const show = () => {
+      box.innerHTML = it.ds
+        ? `<p class="ddt"></p>${can ? `<button class="dde" type="button">${ic('edit')}Ubah deskripsi</button>` : ''}`
+        : `<button class="dde add" type="button">${ic('edit')}Tambahkan deskripsi</button>`;
+      if (it.ds) box.querySelector('.ddt').textContent = it.ds;
+      const b = box.querySelector('.dde');
+      if (b) b.onclick = edit;
+    };
+    const edit = () => {
+      box.innerHTML = `<textarea class="ddi" maxlength="300" rows="3" placeholder="Tulis catatan singkat tentang ${esc(it.k === 'folder' ? 'folder' : 'file')} ini" aria-label="Deskripsi"></textarea>
+        <div class="ddf"><small class="ddn"></small><span><button class="btn" type="button" data-x>Batal</button><button class="btn p" type="button" data-s>Simpan</button></span></div>`;
+      const ta = box.querySelector('textarea'), n = box.querySelector('.ddn'), sv = box.querySelector('[data-s]');
+      ta.value = it.ds || '';
+      const cnt = () => { n.textContent = `${ta.value.length}/300`; };
+      ta.oninput = cnt; cnt();
+      ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+      box.querySelector('[data-x]').onclick = show;
+      ta.onkeydown = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); show(); }
+        else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sv.click(); }
+      };
+      sv.onclick = async () => {
+        const v = ta.value.trim();
+        if (v === (it.ds || '')) return show();
+        sv.disabled = true; sv.textContent = 'Menyimpan…';
+        try {
+          await tg.editMeta(it, { ds: v });
+          if (!box.isConnected) return;
+          toast(v ? 'Deskripsi disimpan' : 'Deskripsi dihapus');
+          show();
+        } catch (e) {
+          toast('Gagal menyimpan deskripsi: ' + tg.errText(e));
+          if (box.isConnected) { sv.disabled = false; sv.textContent = 'Simpan'; }
+        }
+      };
+    };
+    show();
   }
   // ---------- versi file ----------
   function versionsDlg(it) {
@@ -2052,7 +2098,7 @@ export function startDrive(root, { onLogout }) {
       readAt: readRange,
       src: async (x) => {
         if (offlineSupported && isOffline(x.id)) {
-          const s = await offlineSrc(x.id);
+          const s = await offlineSrc(x.id).catch(() => null);
           if (s) return { url: s.url, revoke: s.blob ? () => URL.revokeObjectURL(s.url) : null };
         }
         const url = await streamUrl(x);
@@ -2127,7 +2173,7 @@ export function startDrive(root, { onLogout }) {
     // Ada salinan offline: tampilkan dari perangkat (video APK tetap lewat pemutar bawaan kalau ada internet,
     // karena pemutar itu bisa MKV/AC3 yang tidak bisa diputar WebView)
     if (it.k === 'file' && offlineSupported && isOffline(it.id) && (k !== 'video' || !hasNativePlayer() || navigator.onLine === false)) {
-      const s = await offlineSrc(it.id);
+      const s = await offlineSrc(it.id).catch(() => null);
       if (cur !== it) { if (s?.blob) URL.revokeObjectURL(s.url); return; }
       if (s) return showLocal(it, k, s, b, fallback);
     }
