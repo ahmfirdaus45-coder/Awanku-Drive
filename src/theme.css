@@ -385,3 +385,17 @@ dl.info dd{font-weight:600;color:var(--ink)}
 }
 /* Pemisah antara saringan jenis dan saringan waktu */
 .chips .chsep{flex:none;align-self:center;width:1px;height:20px;margin:0 4px;background:var(--line)}
+
+/* Detail file: di layar lebar jadi panel kanan setinggi layar (seperti Google Drive), latar tidak digelapkan pekat */
+.detx{display:none}
+@media(min-width:1100px){
+  .ov.det{align-items:stretch!important;justify-content:flex-end!important;background:rgba(8,10,18,.16)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .ov.det .sheet{position:relative;width:400px!important;max-width:400px!important;max-height:none!important;margin:12px!important;border-radius:22px!important;padding:14px 10px 18px!important;box-shadow:var(--sh3)!important;animation:detin .28s var(--ease) both!important;overflow:auto}
+  .ov.det .detx{display:grid;place-items:center;position:absolute;top:14px;right:12px;width:36px;height:36px;border-radius:50%;border:0;background:var(--card2,var(--zone));color:var(--ink);cursor:pointer;z-index:1}
+  .ov.det .detx:hover{background:var(--zone)}
+  .ov.det .detx svg{width:18px;height:18px}
+  .ov.det .sheet>:nth-child(3){padding-right:44px}
+  .ov.det .dprev{aspect-ratio:4/3}
+}
+@keyframes detin{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.ov.det .sheet{animation:none!important}}
