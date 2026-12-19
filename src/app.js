@@ -305,13 +305,16 @@ export function startDrive(root, { onLogout }) {
     const star = stI + offB;
     const snip = st.q && qHits.has(it.id) ? `<small class="snip">${ic('search')}${qHits.get(it.id) ? esc(qHits.get(it.id)) : 'Kata ini ada di isi dokumen'}</small>` : '';
     const more = `<button class="more" data-m="${esc(it.id)}" aria-label="Opsi ${esc(it.n)}">${ic('more')}</button>`;
+    // Tampilan kisi menyembunyikan baris keterangan; di hasil pencarian & Berbintang foldernya tetap ditulis,
+    // supaya dua file bernama sama dari folder berbeda bisa dibedakan
+    const gloc = st.view === 'grid' && (st.tab === 'star' || st.q) && !(st.tab === 'trash' && it.t) ? `<small class="gloc">${ic('folder')}${esc(where(it))}</small>` : '';
     const on = sel.has(it.id);
     const chk = `<span class="chk">${ic('check')}</span>`;
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}${canDrag && !it.t && !it.broken ? ' draggable="true"' : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : look(it)}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : look(it))}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
-      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? star + cols(it) : ''}${more}</div>`;
+      <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}${gloc}</div>${st.view === 'list' ? star + cols(it) : ''}${more}</div>`;
   }
   // Tampilan daftar di layar lebar: kolom Diubah dan Ukuran dengan judul yang bisa diklik untuk mengurutkan
   // (seperti Google Drive, OneDrive, dan Dropbox di komputer). Di HP kolom disembunyikan lewat CSS.
