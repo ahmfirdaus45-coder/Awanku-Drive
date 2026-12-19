@@ -98,7 +98,9 @@ export function startAutoUpdate() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     // Kembali dari halaman izin "Pasang aplikasi tak dikenal": langsung lanjut pasang
-    if (state === 'perm') return install();
+    // Kembali tanpa menyalakan izin: jangan buka pengaturan lagi (dulu terus terlempar ke sana),
+    // biarkan dialog "Satu izin lagi" tetap tampil supaya bisa pilih Nanti atau Buka pengaturan.
+    if (state === 'perm') return afterPerm();
     if (readPrefs().autoUpd && dueAuto(LS.get('awk_upd_last'))) checkUpdate();
   });
 }
@@ -176,6 +178,14 @@ async function download(info) {
     f.querySelector('#updl').onclick = later;
     f.querySelector('#updy').onclick = () => download(info);
   }
+}
+
+async function afterPerm() {
+  try {
+    const i = await Updater.info();
+    if (i?.canInstall === false) return;
+  } catch {}
+  if (state === 'perm') install();
 }
 
 async function install() {
