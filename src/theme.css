@@ -430,3 +430,7 @@ dl.info dd{font-weight:600;color:var(--ink)}
 .ddf{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
 .ddf span{display:flex;gap:8px}
 .ddn{color:var(--mut);font-size:12px}
+/* Folder asal di kartu kisi (hasil pencarian & Berbintang) */
+.grid .meta{flex-wrap:wrap}
+.grid .meta small.gloc{display:flex!important;align-items:center;gap:4px;flex-basis:100%;order:3;min-width:0;margin-top:2px;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid .meta small.gloc svg{flex:none;width:13px;height:13px}
