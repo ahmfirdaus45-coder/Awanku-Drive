@@ -4,6 +4,7 @@ import { guessMime } from './mime.js';
 
 const native = Capacitor.isNativePlatform();
 const ShareIn = native ? registerPlugin('ShareIn') : null;
+const READ_STEP = 4 * 1024 * 1024;
 
 /** Dipanggil worker (lewat thread utama): baca potongan file sebagai base64. */
 export async function readSharedB64({ id, offset, length }) {
@@ -24,9 +25,15 @@ export class SharedFile {
     if (info.uri) this.uri = info.uri;
   }
   async arrayBuffer() {
-    const s = atob(await readSharedB64({ id: this.id, offset: 0, length: this.size }));
-    const u = new Uint8Array(s.length);
-    for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    // Plugin membaca paling banyak 24 MB sekali panggil: baca per 4 MB supaya file besar tidak terpotong
+    const u = new Uint8Array(this.size);
+    let off = 0;
+    while (off < this.size) {
+      const s = atob(await readSharedB64({ id: this.id, offset: off, length: Math.min(READ_STEP, this.size - off) }));
+      if (!s.length) throw new Error('Data file tidak lengkap');
+      for (let i = 0; i < s.length; i++) u[off + i] = s.charCodeAt(i);
+      off += s.length;
+    }
     return u.buffer;
   }
 }
