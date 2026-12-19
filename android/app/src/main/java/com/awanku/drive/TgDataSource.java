@@ -24,8 +24,8 @@ final class TgDataSource extends BaseDataSource {
 
     static final int WIN = 1024 * 1024;
     static final int MAX_AHEAD = 4;
-    private static final long TIMEOUT_MS = 45_000;
-    private static final int TRIES = 3;
+    private static final long TIMEOUT_MS = 25_000;
+    private static final int TRIES = 2;
 
     private final NativePlayerPlugin bridge;
     private final String id;

@@ -118,6 +118,14 @@ public class NativePlayerPlugin extends Plugin {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Runnable tick;
     private int prevOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    // Lanjut ke episode berikutnya: orientasi layar tidak dikembalikan dulu (supaya tidak berputar bolak-balik)
+    private boolean chaining;
+    private final Runnable restoreOrient = () -> {
+        Activity act = getActivity();
+        if (chaining && overlay == null && act != null) act.setRequestedOrientation(prevOrientation);
+        chaining = false;
+    };
+    private PlayerView pview;
 
     // ---------- jembatan data (dipanggil dari thread pemuat ExoPlayer) ----------
 
@@ -245,7 +253,9 @@ public class NativePlayerPlugin extends Plugin {
         overlay.setFocusable(true);
 
         PlayerView view = new PlayerView(a);
+        // Layar tetap menyala hanya selama video berjalan/memuat (dijeda lama: layar boleh mati)
         view.setKeepScreenOn(true);
+        pview = view;
         overlay.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Kontrol modern (gestur, kecepatan, subtitel, kunci layar, dll.) ada di PlayerUi
@@ -363,7 +373,7 @@ public class NativePlayerPlugin extends Plugin {
         MediaSource src;
         if (subs == null || subs.isEmpty()) {
             src = new ProgressiveMediaSource.Factory(() -> new TgDataSource(this, id, size), ef)
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(8))
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
                 .createMediaSource(mb.build());
         } else {
             // Subtitel terpisah: dikirim sebagai data: URI (DefaultDataSource membacanya sendiri);
@@ -381,7 +391,7 @@ public class NativePlayerPlugin extends Plugin {
             }
             mb.setSubtitleConfigurations(sc);
             src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, new TgDataSource(this, id, size)), ef)
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(8))
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
                 .createMediaSource(mb.build());
         }
         player.setMediaSource(src);
@@ -395,9 +405,15 @@ public class NativePlayerPlugin extends Plugin {
             }
 
             @Override
+            public void onIsPlayingChanged(boolean playing) {
+                keepOn();
+            }
+
+            @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY && errBox != null) errBox.setVisibility(View.GONE);
                 if (state == Player.STATE_ENDED) showNext();
+                keepOn();
             }
         });
         view.setPlayer(player);
@@ -405,7 +421,9 @@ public class NativePlayerPlugin extends Plugin {
         player.prepare();
         player.play();
 
-        prevOrientation = a.getRequestedOrientation();
+        ui.removeCallbacks(restoreOrient);
+        if (!chaining) prevOrientation = a.getRequestedOrientation();
+        chaining = false;
         WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
         ic.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         ic.hide(WindowInsetsCompat.Type.systemBars());
@@ -499,6 +517,7 @@ public class NativePlayerPlugin extends Plugin {
             pui.release();
             pui = null;
         }
+        pview = null;
         if (player != null) {
             pos = player.getCurrentPosition();
             dur = player.getDuration();
@@ -512,7 +531,11 @@ public class NativePlayerPlugin extends Plugin {
             errBox = null;
             errText = null;
             if (a != null) {
-                a.setRequestedOrientation(prevOrientation);
+                if (next) {
+                    // Episode berikutnya segera dibuka; kalau ternyata tidak, orientasi dikembalikan sebentar lagi
+                    chaining = true;
+                    ui.postDelayed(restoreOrient, 4000);
+                } else a.setRequestedOrientation(prevOrientation);
                 WindowInsetsControllerCompat ic = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
                 ic.show(WindowInsetsCompat.Type.navigationBars());
             }
@@ -537,10 +560,37 @@ public class NativePlayerPlugin extends Plugin {
         }
     }
 
+    /** Layar menyala selama video diputar atau sedang memuat; dijeda/selesai: ikut pengaturan layar HP. */
+    private void keepOn() {
+        if (pview == null || player == null) return;
+        int s = player.getPlaybackState();
+        pview.setKeepScreenOn(player.isPlaying() || (player.getPlayWhenReady() && s == Player.STATE_BUFFERING));
+    }
+
     @Override
     protected void handleOnPause() {
         super.handleOnPause();
-        if (player != null) player.pause();
+        if (player != null) {
+            player.pause();
+            // Simpan posisi tontonan sekarang: kalau aplikasi dimatikan Android di latar, lanjut nonton tetap benar
+            if (curId != null) {
+                long dur = player.getDuration();
+                JSObject o = new JSObject();
+                o.put("id", curId);
+                o.put("pos", player.getCurrentPosition());
+                o.put("dur", dur == C.TIME_UNSET ? 0 : dur);
+                notifyListeners("pos", o);
+            }
+        }
+    }
+
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
+        // Aplikasi ditutup (diusap dari daftar aplikasi) saat ada transfer: onDestroy plugin bisa tidak terpanggil,
+        // jadi pemutar dilepas di sini supaya decoder & memori tidak tertahan.
+        Activity a = getActivity();
+        if (a != null && a.isFinishing() && player != null) teardown(true);
     }
 
     @Override
