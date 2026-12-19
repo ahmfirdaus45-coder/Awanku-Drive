@@ -1522,8 +1522,18 @@ export function startDrive(root, { onLogout }) {
       const prev = jobs.find((x) => x.type === 'dl' && x.st === 'ok' && x.uri && x.itemId === it.id);
       if (prev) return send ? sendLocal(prev) : openLocal(prev);
     }
+    // Masih diunduh: jangan mulai unduhan kedua (dulu dua unduhan menulis ke file yang sama).
+    // Buka/kirim dijalankan begitu unduhan yang sedang jalan selesai.
+    const running = jobs.find((x) => x.type === 'dl' && x.st === 'go' && x.itemId === it.id);
+    if (running) {
+      if (open) running.open = true;
+      if (send) running.send = true;
+      toast(open || send ? `"${it.n}" sedang diunduh, nanti langsung ${open ? 'dibuka' : 'dikirim'} begitu selesai` : `"${it.n}" sedang diunduh`);
+      showJobs();
+      return;
+    }
     upMin = false;
-    const j = { type: 'dl', itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController() };
+    const j = { type: 'dl', itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController(), open, send };
     jobs.push(j);
     showJobs();
     try {
@@ -1537,8 +1547,8 @@ export function startDrive(root, { onLogout }) {
       if (e.message !== 'CANCELLED') j.retry = () => download(items.get(it.id) || it, { open, send });
     }
     showJobs();
-    if (open && j.uri) openLocal(j);
-    if (send && j.uri) sendLocal(j);
+    if (j.open && j.uri) openLocal(j);
+    if (j.send && j.uri) sendLocal(j);
   }
   /** Susun isi ZIP dari item terpilih: folder beserta seluruh isinya (kecuali yang di sampah). */
   function zipEntries(list) {
