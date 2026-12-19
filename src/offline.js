@@ -109,26 +109,34 @@ export async function clearOffline() {
 export async function offlineSrc(id) {
   const r = read()[id];
   if (!r) return null;
-  try {
-    if (native) {
-      const path = fname(id);
-      await Filesystem.stat({ path, directory: Directory.Data });
-      const { uri } = await Filesystem.getUri({ path, directory: Directory.Data });
-      return { url: Capacitor.convertFileSrc(uri), uri, rec: r };
-    }
-    const res = await (await caches.open(CACHE)).match(webUrl(id));
-    if (!res) throw new Error('hilang');
-    const blob = await res.blob();
-    return { url: URL.createObjectURL(blob), blob, rec: r };
-  } catch {
-    // Salinannya hilang (mis. data aplikasi dibersihkan): lupakan catatannya
+  const forget = () => {
     const m = read();
     delete m[id];
     write(m);
     emit();
     return null;
+  };
+  if (native) {
+    const path = fname(id);
+    try {
+      await Filesystem.stat({ path, directory: Directory.Data });
+    } catch (e) {
+      // Hanya kalau filenya memang tidak ada (mis. data aplikasi dibersihkan) catatannya dilupakan.
+      // Gangguan sesaat lain tidak boleh menghapus tanda offline yang masih benar.
+      if (gone(e)) return forget();
+      throw e;
+    }
+    const { uri } = await Filesystem.getUri({ path, directory: Directory.Data });
+    return { url: Capacitor.convertFileSrc(uri), uri, rec: r };
   }
+  const res = await (await caches.open(CACHE)).match(webUrl(id));
+  if (!res) return forget();
+  const blob = await res.blob();
+  return { url: URL.createObjectURL(blob), blob, rec: r };
 }
+
+/** Galat Filesystem yang berarti file tidak ada (bukan gangguan sesaat). */
+export const gone = (e) => /not exist|no such|not found|ENOENT|does not exist/i.test(String(e?.message || e || ''));
 
 /** Jenis yang aman dibuka langsung di tab baru (tanpa skrip). */
 export const safeView = (m) => /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/[\w.+-]+|audio\/[\w.+-]+|text\/plain|application\/pdf)$/i.test(String(m || '').split(';')[0].trim());
