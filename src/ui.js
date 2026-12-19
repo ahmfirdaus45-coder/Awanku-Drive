@@ -5,6 +5,11 @@ const P = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m8.5 12 1.2 5 1.6-4 1.6 4 1.2-5"/>',
+  sheet: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><rect x="8" y="11.5" width="8" height="6" rx=".6"/><path d="M8 14.5h8M12 11.5v6"/>',
+  slide: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><rect x="8" y="11.5" width="8" height="5.5" rx=".6"/><path d="M10.5 13l2.5 1.25-2.5 1.25z"/>',
+  code: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m10 12-2 2.5 2 2.5M14 12l2 2.5-2 2.5"/>',
+  apk: '<rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M10.5 18h3"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0V12h-5z"/><path d="M9.8 7.4 9 6.4M14.2 7.4l.8-1"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
   video: '<rect x="3" y="5" width="13" height="14" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
   audio: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
@@ -70,6 +75,23 @@ export function kind(it) {
   if (m.startsWith('text/') || /json|csv|markdown/.test(m) || /\.(srt|ass|txt|md|log)$/.test(n)) return 'text';
   if (/zip|rar|7z|tar|gzip/.test(m)) return 'archive';
   return 'file';
+}
+
+/**
+ * Jenis untuk ikon & warna kartu saja (tidak mengubah cara file dibuka): Word biru, Excel hijau,
+ * PowerPoint oranye, kode, dan APK seperti di Google Drive / OneDrive. Selain itu sama dengan kind().
+ */
+export function look(it) {
+  const k = kind(it);
+  if (k !== 'file' && k !== 'text') return k;
+  const n = (it.n || '').toLowerCase();
+  const m = it.m || '';
+  if (/\.(docx?|odt|rtf|pages)$/.test(n) || /wordprocessing|msword|opendocument\.text/.test(m)) return 'doc';
+  if (/\.(xlsx?|xlsm|ods|csv|tsv|numbers)$/.test(n) || /spreadsheet|ms-excel|text\/csv/.test(m)) return 'sheet';
+  if (/\.(pptx?|odp|key)$/.test(n) || /presentation|ms-powerpoint/.test(m)) return 'slide';
+  if (/\.apk$/.test(n) || /android\.package/.test(m)) return 'apk';
+  if (/\.(js|mjs|ts|jsx|tsx|json|html?|css|py|java|kt|c|cpp|h|cs|go|rs|php|rb|sh|xml|ya?ml|sql|dart|swift)$/.test(n)) return 'code';
+  return k;
 }
 
 /** Kelompok untuk filter jenis: folder, image, video, audio, doc, archive, other. */

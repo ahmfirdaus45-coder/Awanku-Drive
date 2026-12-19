@@ -18,7 +18,7 @@ import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js
 import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut } from './live.js';
-import { esc, ic, kind, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
+import { esc, ic, kind, look, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats } from './stats.js';
 import { uniqueName, copyName } from './names.js';
@@ -305,7 +305,7 @@ export function startDrive(root, { onLogout }) {
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}${canDrag && !it.t && !it.broken ? ' draggable="true"' : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : k}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : k)}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : look(it)}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : look(it))}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
       <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}</div>${st.view === 'list' ? cols(it) + star : ''}${more}</div>`;
   }
   // Tampilan daftar di layar lebar: kolom Diubah dan Ukuran dengan judul yang bisa diklik untuk mengurutkan
@@ -334,7 +334,7 @@ export function startDrive(root, { onLogout }) {
   let quickL = [];
   function qcard(it) {
     const k = kind(it);
-    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(day(it.e))}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${k}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(k)}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(day(it.e))}</small></button>`;
+    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(day(it.e))}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(look(it))}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(day(it.e))}</small></button>`;
   }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
@@ -713,7 +713,7 @@ export function startDrive(root, { onLogout }) {
   }
   /** Kepala lembar menu: ikon/jenis file, nama, dan keterangan singkat (seperti Google Drive). */
   function sheetHead(it) {
-    const k = kind(it);
+    const k = look(it);
     const sub = it.k === 'folder' ? `Folder · ${where(it)}` : `${fmt(it.s)} · ${day(it.e)}`;
     return `<div class="shd"><span class="thumb mini" data-k="${k}"${it.k === 'folder' ? folderStyle(it.fc) : ''}>${ic(k)}</span><div><h3>${esc(it.n)}</h3><small>${esc(sub)}</small></div></div>`;
   }
