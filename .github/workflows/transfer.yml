@@ -98,7 +98,10 @@ jobs:
   pindah:
     needs: cek
     if: always() && (github.event_name != 'schedule' || needs.cek.outputs.lanjut == '1')
-    runs-on: ubuntu-latest
+    # Isi variable repo AWK_RUNNER (Settings > Secrets and variables > Actions > Variables) dengan label
+    # runner VPS ("awanku", lihat server/vps-setup.sh) supaya pemindahan jalan di VPS sendiri (bisa pilih negara, misalnya Singapura).
+    # Hapus variable itu untuk kembali ke mesin GitHub.
+    runs-on: ${{ vars.AWK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 355
     # Satu login server tidak boleh dipakai dua mesin sekaligus: satu run jalan, satu menunggu.
     concurrency:
@@ -117,14 +120,24 @@ jobs:
 
       - name: Pasang alat unduh
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq aria2 megatools ffmpeg > /dev/null
-          python3 -m pip install --quiet --break-system-packages gdown || python3 -m pip install --quiet gdown
+          # Di VPS sendiri alat yang sudah terpasang tidak dipasang ulang
+          if ! command -v aria2c >/dev/null || ! command -v megadl >/dev/null || ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq aria2 megatools ffmpeg > /dev/null
+          fi
+          python3 -m gdown --version >/dev/null 2>&1 || python3 -m pip install --quiet --break-system-packages gdown || python3 -m pip install --quiet gdown
           aria2c --version | head -1; megadl --version | head -1; python3 -m gdown --version
 
       - name: Siapkan ruang kerja
+        env:
+          HOSTED: ${{ runner.environment == 'github-hosted' }}
         run: |
           df -h / /mnt 2>/dev/null || true
+          if [ "$HOSTED" != "true" ]; then
+            # VPS sendiri: jangan buang apa pun dari sistem, cukup siapkan folder kerja
+            mkdir -p "$HOME/awk" && echo "AWK_WORK=$HOME/awk" >> "$GITHUB_ENV"
+            exit 0
+          fi
           # Alat bawaan runner yang tidak dipakai dibuang di latar belakang (butuh 2-4 menit) supaya pemindahan
           # langsung mulai dan aplikasi segera dapat kabar. Selama berjalan, file penanda ada dan server menunggu
           # sebelum mengambil file yang lebih besar dari ruang kosong.
