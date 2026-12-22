@@ -1579,10 +1579,13 @@ export function startDrive(root, { onLogout }) {
   let pickFor = null; // job yang menunggu dipilihkan file untuk dilanjutkan
   function askFile(j) {
     pickFor = j;
-    pickFiles('');
+    pickFiles('', true);
   }
   /** Pilih file untuk diunggah. Di Android lewat pemilih file sistem (bisa dibuka lagi nanti). */
-  async function pickFiles(accept) {
+  async function pickFiles(accept, resume = false) {
+    // Pemilih untuk "lanjutkan upload" yang ditutup tanpa memilih (web tidak memberi kabar) tidak boleh
+    // membuat upload biasa berikutnya dianggap sebagai pilihan file lanjutan
+    if (!resume) pickFor = null;
     skipLockOnce();
     if (!native) {
       $('#fi').accept = accept;
@@ -2032,6 +2035,7 @@ export function startDrive(root, { onLogout }) {
     askReplace(n, (how) => (how ? go(how) : clearShared(files.map((x) => x.file).filter((f) => f.shared))));
   }
 
+  $('#fi').addEventListener('cancel', () => { pickFor = null; });
   $('#fi').onchange = (e) => {
     const files = [...e.target.files];
     e.target.value = '';
