@@ -638,6 +638,7 @@ export function startDrive(root, { onLogout }) {
       }
     }
   };
+  let afterClose = null; // halaman Pengaturan yang terbuka di belakang dialog ikut diperbarui (diisi di bawah)
   const close = () => {
     const guarded = !!ov._guard;
     ov._guard = null;
@@ -647,6 +648,7 @@ export function startDrive(root, { onLogout }) {
     ovRet = null;
     // File dari menu Bagikan yang masuk saat catatan terbuka
     if (guarded && shareReady && pendingShare.length) setTimeout(() => shareDlg(pendingShare.splice(0)), 0);
+    afterClose?.();
   };
   const trap = (box, e) => {
     const f = [...box.querySelectorAll(FOC)].filter((x) => x.offsetParent !== null);
@@ -1176,7 +1178,7 @@ export function startDrive(root, { onLogout }) {
   // Fitur tambahan yang tampil di Pengaturan > Cadangan dan keamanan
   const extras = [];
   /** Tutup dialog; kalau Pengaturan terbuka di belakangnya, perbarui isinya. */
-  const closeDlg = () => { close(); if (!$('#set').hidden) setPage.paint(); };
+  const closeDlg = close; // Pengaturan diperbarui oleh close() sendiri (juga lewat Esc, tombol kembali, ketuk di luar)
   tg.on('netWait', (v) => { netWait = v; showSoon(); });
   onBgWarn(() => toast('Android tidak mengizinkan upload jalan di latar. Biarkan aplikasi terbuka sampai selesai, atau izinkan Awanku Drive berjalan di latar di pengaturan baterai HP.'));
 
@@ -2835,6 +2837,9 @@ export function startDrive(root, { onLogout }) {
     close: () => closeSet(),
     extras: () => extras.filter((x) => !x.show || x.show()).map((x) => ({ ...x, d: typeof x.d === 'function' ? x.d() : x.d })),
   });
+  // Ringkasan di Pengaturan (Kunci aplikasi, Bagikan link, File offline, Cadangan galeri) ikut berubah
+  // begitu dialognya ditutup dengan cara apa pun, bukan cuma tombol ✕.
+  afterClose = () => { if (!$('#set').hidden) setPage.paint(); };
   let setRet = null;
   function openSet() {
     if ($('#set').hidden) setRet = document.activeElement;
