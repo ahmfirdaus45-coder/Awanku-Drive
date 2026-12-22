@@ -90,6 +90,7 @@ const api = {
   shareChannels: core.shareChannels,
   shareTo: core.shareTo,
   unshare: core.unshare,
+  publishManifest: core.publishManifest,
   deleteItems: core.deleteItems,
   thumb: core.thumb,
   linkServer: remote.linkServer,
@@ -132,7 +133,7 @@ const api = {
 };
 
 // Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
-const NEED_STORE = new Set(['getConfig', 'saveConfig', 'listJobs', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+const NEED_STORE = new Set(['getConfig', 'saveConfig', 'listJobs', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'publishManifest', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
 
 self.onmessage = async (e) => {
   const m = e.data;

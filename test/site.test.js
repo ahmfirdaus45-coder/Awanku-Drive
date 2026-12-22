@@ -1,0 +1,164 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  encodeSite, decodeSite, cleanPath, parseManifest, resolve, listDir, typeOf, withBase, planPublish, pickFiles, SITE_SIG,
+} from '../server/site.js';
+import handler, { signSite, checkSite, collectIds } from '../api/site.js';
+import { signPayload } from '../api/share.js';
+import { encodePayload, sigEncode } from '../server/sharelink.js';
+
+const KEY = 'awk_site-key_1';
+const man = parseManifest({
+  v: 1, n: 'Portofolio', md: 'site', at: 1,
+  f: {
+    'index.html': ['F1', 120], 'css/app.css': ['F2', 40], 'blog/index.html': ['F3', 90], 'tentang.html': ['F4', 50],
+    '404.html': ['F5', 10], '../rahasia': ['X', 1], 'img/a b.png': ['F6', 2048],
+  },
+});
+
+async function webSign(payload, key) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return sigEncode(new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(SITE_SIG(payload)))));
+}
+
+test('token situs: bolak-balik, tanda tangan aplikasi = server, beda dengan link file', async () => {
+  const p = encodeSite({ c: '-1001234567890', m: 77 });
+  assert.deepEqual(decodeSite(p), { c: '-1001234567890', m: 77 });
+  const tok = `${p}.${await webSign(p, KEY)}`;
+  assert.equal(signSite(p, KEY), tok.split('.')[1]);
+  assert.deepEqual(checkSite(tok, KEY), { c: '-1001234567890', m: 77 });
+  assert.equal(checkSite(tok, 'lain'), null);
+  assert.equal(checkSite(`${encodeSite({ c: '-1001234567890', m: 78 })}.${tok.split('.')[1]}`, KEY), null);
+  // Tanda tangan link file tidak berlaku untuk situs
+  const fp = encodePayload({ c: '-1001234567890', m: 77, n: 'a', s: 1 });
+  assert.notEqual(signPayload(fp, KEY), signSite(fp, KEY));
+  assert.equal(decodeSite('bukan'), null);
+});
+
+test('jalur aman', () => {
+  assert.equal(cleanPath('/a//b/./c.html'), 'a/b/c.html');
+  assert.equal(cleanPath('a/../b'), null);
+  assert.equal(cleanPath('a\\b'), 'a/b');
+  assert.equal(cleanPath(''), '');
+});
+
+test('manifest buang jalur berbahaya', () => {
+  assert.equal(man.f['../rahasia'], undefined);
+  assert.equal(Object.keys(man.f).length, 6);
+  assert.equal(parseManifest('{rusak'), null);
+  assert.equal(parseManifest({ v: 2, f: {} }), null);
+});
+
+test('resolve mode situs', () => {
+  assert.deepEqual(resolve(man, ''), { file: 'index.html', index: true });
+  assert.deepEqual(resolve(man, 'blog'), { file: 'blog/index.html', index: true });
+  assert.deepEqual(resolve(man, 'blog/'), { file: 'blog/index.html', index: true });
+  assert.deepEqual(resolve(man, 'css/app.css'), { file: 'css/app.css' });
+  assert.deepEqual(resolve(man, 'tentang'), { file: 'tentang.html' });
+  assert.deepEqual(resolve(man, 'img/a b.png'), { file: 'img/a b.png' });
+  assert.deepEqual(resolve(man, 'tidak-ada'), { missing: true, page: '404.html' });
+  assert.deepEqual(resolve(man, '../x'), { missing: true });
+});
+
+test('resolve & daftar mode folder', () => {
+  const m = parseManifest({ v: 1, n: 'Kuliah', md: 'list', f: { 'a.pdf': ['A', 5], 'Bab 1/b.pdf': ['B', 6], 'Bab 1/c/d.txt': ['C', 1] } });
+  assert.deepEqual(resolve(m, ''), { list: '' });
+  assert.deepEqual(resolve(m, 'Bab 1'), { list: 'Bab 1' });
+  assert.deepEqual(resolve(m, 'a.pdf'), { file: 'a.pdf' });
+  assert.deepEqual(listDir(m, ''), { dirs: ['Bab 1'], files: [{ name: 'a.pdf', path: 'a.pdf', size: 5 }] });
+  assert.deepEqual(listDir(m, 'Bab 1'), { dirs: ['c'], files: [{ name: 'b.pdf', path: 'Bab 1/b.pdf', size: 6 }] });
+});
+
+test('jenis file & base', () => {
+  assert.match(typeOf('a/B.HTML'), /text\/html/);
+  assert.equal(typeOf('x.woff2'), 'font/woff2');
+  assert.equal(typeOf('tanpa'), 'application/octet-stream');
+  assert.equal(withBase('<html><head><title>x</title></head>', '/w/t/'), '<html><head><base href="/w/t/"><title>x</title></head>');
+  assert.equal(withBase('<p>hai</p>', '/w/t/'), '<base href="/w/t/"><p>hai</p>');
+  assert.equal(withBase('<head><base href="/x/"></head>', '/w/t/'), '<head><base href="/x/"></head>');
+});
+
+test('perbarui: file sama dipakai ulang, yang berubah/dihapus dibuang', () => {
+  const prev = { a: { msgId: 1, fid: 'A', s: 10, e: 5, path: 'a' }, b: { msgId: 2, fid: 'B', s: 3, e: 1, path: 'b' }, c: { msgId: 3, fid: 'C', s: 1, e: 1, path: 'c' } };
+  const r = planPublish([{ id: 'a', path: 'baru/a', s: 10, e: 5 }, { id: 'b', path: 'b', s: 4, e: 2 }, { id: 'd', path: 'd', s: 1, e: 1 }], prev);
+  assert.deepEqual(r.keep, { a: { msgId: 1, fid: 'A', s: 10, e: 5, path: 'baru/a' } });
+  assert.deepEqual(r.send.map((f) => f.id), ['b', 'd']);
+  assert.deepEqual(r.drop.sort(), [2, 3]);
+});
+
+test('nama kembar: yang terbaru dipakai', () => {
+  const L = pickFiles([{ id: 1, path: 'a.html', e: 1 }, { id: 2, path: '/a.html', e: 5 }, { id: 3, path: '../x', e: 9 }]);
+  assert.deepEqual(L, [{ id: 2, path: 'a.html', e: 5 }]);
+});
+
+// ---------- handler dengan Telegram tiruan ----------
+function fakeTg(files) {
+  const calls = [];
+  const manDoc = JSON.stringify({ v: 1, n: 'Situs', md: 'site', f: { 'index.html': ['FIDX', 30], 'app.js': ['FJS', 11], 'blog/index.html': ['FB', 20] } });
+  globalThis.fetch = async (url, opt = {}) => {
+    const u = String(url);
+    calls.push(u.replace(/bot[^/]+/, 'bot*'));
+    const body = opt.body ? JSON.parse(opt.body) : {};
+    const json = (o) => ({ ok: true, status: 200, json: async () => o, text: async () => JSON.stringify(o), headers: new Map() });
+    if (u.endsWith('/forwardMessage')) return json({ ok: true, result: { message_id: 999, document: { file_id: body.message_id === 77 ? 'FMAN' : `FW${body.message_id}`, file_size: 5 } } });
+    if (u.endsWith('/deleteMessage')) return json({ ok: true });
+    if (u.endsWith('/getFile')) return json({ ok: true, result: { file_path: `p/${body.file_id}` } });
+    if (u.endsWith('/getUpdates')) {
+      if (body.limit === 1) return json({ ok: true, result: [] });
+      if (body.offset) return json({ ok: true, result: [] });
+      return json({ ok: true, result: [
+        { update_id: 10, channel_post: { chat: { id: -1001234567890 }, message_id: 5, document: { file_id: 'U5', file_size: 9 } } },
+        { update_id: 11, channel_post: { chat: { id: -1009 }, message_id: 6, document: { file_id: 'LAIN', file_size: 9 } } },
+      ] });
+    }
+    const m = /\/file\/bot\*?[^/]*\/p\/(.+)$/.exec(u.replace(/bot[^/]+\//, 'bot*/'));
+    if (m) {
+      const text = m[1] === 'FMAN' ? manDoc : files[m[1]] ?? '';
+      return { ok: true, status: 200, text: async () => text, body: new Blob([text]).stream(), headers: new Map([['content-length', String(text.length)]]) };
+    }
+    return { ok: false, status: 404, json: async () => ({ ok: false }) };
+  };
+  return calls;
+}
+function fakeRes() {
+  const r = { statusCode: 200, headers: {}, body: '', headersSent: false };
+  r.setHeader = (k, v) => { r.headers[k.toLowerCase()] = v; };
+  r.status = (c) => { r.statusCode = c; return r; };
+  r.send = (b) => { r.body = b; r.headersSent = true; return r; };
+  r.json = (o) => { r.body = o; return r; };
+  r.end = (b) => { if (b) r.body = b; r.headersSent = true; return r; };
+  r.destroy = () => {};
+  return r;
+}
+
+test('handler menyajikan situs di sandbox dengan cache CDN', async () => {
+  process.env.AWK_TRANSFER_KEY = KEY;
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  fakeTg({ FIDX: '<html><head></head><body>Halo</body></html>', FB: '<head></head>blog' });
+  const p = encodeSite({ c: '-1001234567890', m: 77 });
+  const tok = `${p}.${signSite(p, KEY)}`;
+  const res = fakeRes();
+  await handler({ query: { t: tok, p: '' }, headers: {}, method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.headers['content-type'], /text\/html/);
+  assert.match(res.headers['content-security-policy'], /^sandbox /);
+  assert.match(res.headers['cdn-cache-control'], /s-maxage=60/);
+  assert.equal(res.body, `<html><head><base href="/w/${tok}/"></head><body>Halo</body></html>`);
+  const r2 = fakeRes();
+  await handler({ query: { t: tok, p: 'blog' }, headers: {}, method: 'GET' }, r2);
+  assert.equal(r2.body, `<head><base href="/w/${tok}/blog/"></head>blog`);
+  const bad = fakeRes();
+  await handler({ query: { t: tok.slice(0, -2) + 'AA', p: '' }, headers: {}, method: 'GET' }, bad);
+  assert.equal(bad.statusCode, 404);
+  const miss = fakeRes();
+  await handler({ query: { t: tok, p: 'nggak/ada' }, headers: {}, method: 'GET' }, miss);
+  assert.equal(miss.statusCode, 404);
+});
+
+test('collectIds: dari antrean kabar bot dulu, sisanya diteruskan', async () => {
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  const calls = fakeTg({});
+  const fid = await collectIds('-1001234567890', [5, 8], { forwardMax: 5 });
+  assert.deepEqual(fid, { 5: 'U5', 8: 'FW8' });
+  assert.equal(calls.filter((c) => c.endsWith('/forwardMessage')).length, 1);
+});

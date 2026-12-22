@@ -63,6 +63,21 @@ Project Vercel: **awanku-drive** → https://awanku-drive.vercel.app
    - `AWK_GITHUB_TOKEN`: fine-grained personal access token GitHub, hanya repo ini, izin **Contents: Read-only**. Dipakai untuk fitur update APK.
 2. Redeploy. Untuk desktop: buka situsnya di Chrome/Edge → ikon **Install** di address bar.
 
+## Situs & link folder (ala Cloudflare Pages)
+
+Menu titik tiga sebuah folder > **Publikasikan sebagai situs/link**:
+
+- **Situs web**: folder berisi `index.html` jadi situs di `awanku-drive.vercel.app/w/<token>/`. Subfolder,
+  CSS/JS/gambar, alamat rapi tanpa `.html`, dan `404.html` didukung.
+- **Halaman folder**: siapa pun yang punya link bisa menjelajah subfolder dan mengunduh isinya, tanpa akun.
+
+Isi folder disalin (tanpa unggah ulang) ke channel privat bot bagikan, daftar isinya disimpan sebagai dokumen
+`#awksite` di channel itu. **Perbarui isi** hanya menyalin file yang berubah dan menyunting daftar isi, jadi
+alamatnya tetap. Disajikan `api/site.js` lewat CDN Vercel (halaman di-cache 1 menit, aset 10 menit, diperbarui
+di latar). Halaman situs berjalan dengan CSP `sandbox` (asal terpisah), jadi skrip situs tidak bisa membaca data
+aplikasi di alamat yang sama. Batas: file maks 20 MB (batas unduh Bot API). Butuh pengaturan yang sama dengan
+link privat lewat bot (`AWK_SHARE_BOT_TOKEN`, `AWK_TRANSFER_KEY`, channel bot dipilih di aplikasi).
+
 ## Sambungan AniDrive
 AniDrive (aplikasi streaming pribadi) membaca folder **AniDrive** di Awanku Drive langsung dari Telegram dengan login Telegram miliknya sendiri,
 dan menyimpan riwayat tonton serta thumbnail di folder **AniDrive Data**. `api/anidrive.js` hanya memberi `api_id`/`api_hash`
