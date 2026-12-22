@@ -17,7 +17,7 @@ import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
-import { translateAll, makeTranslator } from './subs.js';
+import { translateAll, makeTranslator, makeGemini } from './subs.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -467,12 +467,16 @@ async function main() {
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
     ? translateAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
-      translate: makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
+      // Kunci Gemini gratis (secret GEMINI_API_KEY) dipakai langsung dari GitHub; kalau tidak ada, lewat Vercel AI Gateway
+      translate: env.GEMINI_API_KEY
+        ? makeGemini({ key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '' })
+        : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
     }).then((r) => {
       console.log(`AWK_SUBS ${JSON.stringify(r)}`);
       log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
-      if (r.left > 0 && !r.stopped) output('subpending', '1');
+      // Sisa (juga yang berhenti karena jatah/kartu) dicoba lagi otomatis oleh jadwal berkala tiap 6 jam
+      if (r.left > 0) output('subpending', '1');
     }, (e) => log('Terjemahan subtitle berhenti:', e.errorMessage || e.message))
     : Promise.resolve();
 
