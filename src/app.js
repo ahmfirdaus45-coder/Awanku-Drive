@@ -2403,13 +2403,23 @@ export function startDrive(root, { onLogout }) {
     const subsP = k === 'video' && it.k === 'file' ? subsFor(it, sig).catch(() => []) : null;
     if (k === 'video' && hasNativePlayer()) {
       // APK: pemutar bawaan (MKV, AVI, TS, audio AC3/DTS, subtitel bawaan & terpisah, file 4 GB+)
-      const play = async () => playNative(it, (id, next) => {
-        if (cur !== it || id !== it.id) return;
-        const nx = next && nextVideo(it);
-        if (nx) preview(nx); else closePv();
-      }, nextVideo(it), (await subsP) || []).then(() => {
-        subsP?.then((L) => autoSub(it, L, (sub) => addNativeSub(it.id, sub)));
-      });
+      let opening = false;
+      const play = async () => {
+        // Sudah sedang membuka (ketuk Putar saat masih menunggu subtitel) atau pengguna sudah kembali
+        // selagi subtitel dibaca: jangan buka pemutar layar penuh di atas daftar file
+        if (opening) return;
+        opening = true;
+        try {
+          const subs = (await subsP) || [];
+          if (cur !== it) return;
+          await playNative(it, (id, next) => {
+            if (cur !== it || id !== it.id) return;
+            const nx = next && nextVideo(it);
+            if (nx) preview(nx); else closePv();
+          }, nextVideo(it), subs);
+          subsP?.then((L) => autoSub(it, L, (sub) => addNativeSub(it.id, sub)));
+        } finally { opening = false; }
+      };
       b.innerHTML = `<div class="nopv">${ic('video')}<p>${esc(it.n)}</p><button class="btn p" id="pvplay">${ic('play')} Putar</button><button class="btn" id="pvd2">Unduh ke perangkat</button></div>`;
       $('#pvd2').onclick = () => download(it);
       $('#pvplay').onclick = () => play().catch((e) => toast('Pemutar gagal dibuka: ' + (e?.message || e)));
