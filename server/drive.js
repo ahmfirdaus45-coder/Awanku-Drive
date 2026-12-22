@@ -86,9 +86,19 @@ export class Drive {
     if (cap < this.upCap) { this.upCap = cap; this.log(`Telegram minta jeda: unggahan dikurangi jadi ${cap} bagian sekaligus`); }
   }
 
-  /** Setelah 2 menit tanpa jeda, tambah lagi pelan-pelan. */
+  /** Setelah 1 menit tanpa jeda, tambah lagi pelan-pelan. */
   upRelax(max, now = Date.now()) {
-    if (this.upCap < max && now - this.upCapAt > 120000) { this.upCap = Math.min(max, this.upCap + 2); this.upCapAt = now; }
+    if (this.upCap < max && now - this.upCapAt > 60000) {
+      this.upCap = Math.min(max, this.upCap + 2);
+      this.upCapAt = now;
+      if (this.upCap % 8 === 0 || this.upCap === max) this.log(`Unggahan lancar: dinaikkan jadi ${this.upCap} bagian sekaligus`);
+    }
+  }
+
+  /** Mulai dari `start` bagian sekaligus, lalu naik pelan-pelan selama Telegram tidak minta jeda. */
+  upRamp(start, now = Date.now()) {
+    this.upCap = start;
+    this.upCapAt = now;
   }
 
   /** Pakai sambungan Telegram tambahan untuk mengirim bagian file bersamaan. */
