@@ -30,7 +30,7 @@ const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FIL
  * Ulangi panggilan Telegram yang gagal sementara. Tiap percobaan dibatasi `timeout` ms: sambungan yang
  * diam (tidak ada jawaban sama sekali) dianggap gagal, dicatat, dan `heal` (sambung ulang) dipanggil.
  */
-export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 0, heal = null, what = '', maxFlood = Infinity } = {}) {
+export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 0, heal = null, what = '', maxFlood = Infinity, onFlood = null } = {}) {
   for (let a = 0; ; a++) {
     if (signal?.aborted) throw new Error('CANCELLED');
     let timer;
@@ -42,6 +42,7 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
     } catch (e) {
       if (signal?.aborted) throw new Error('CANCELLED');
       if (e.seconds) { // FLOOD_WAIT_X / SLOWMODE_WAIT_X
+        onFlood?.(e.seconds);
         if (e.seconds > maxFlood) throw e; // pemanggil memilih melewati, bukan menunggu lama
         log(`Telegram minta jeda ${e.seconds} detik${what ? ` (${what})` : ''}`);
         await sleep(e.seconds * 1000 + 1000);
@@ -70,6 +71,24 @@ export class Drive {
     this.files = new Map(); // id -> { id, n, p, s, t, c, parts: [{i, msgId, size}] }
     this.healing = null;
     this.ups = []; // sambungan tambahan khusus unggah bagian file (lebih cepat dari satu sambungan)
+    this.upCap = Infinity; // batas bagian yang dikirim bersamaan; turun kalau Telegram minta jeda
+    this.upCapAt = 0;
+  }
+
+  /**
+   * Telegram minta jeda saat mengunggah: kirim lebih sedikit bagian sekaligus. Jeda berulang justru jauh
+   * lebih lambat daripada mengirim sedikit tapi lancar (32 bagian kena jeda terus ~1 MB/dtk, 16 tanpa jeda ~17 MB/dtk).
+   */
+  upFlood(inFlight, now = Date.now()) {
+    if (now - this.upCapAt < 5000) return; // satu kali turun untuk satu gelombang jeda
+    const cap = Math.max(2, Math.floor(Math.min(inFlight, this.upCap) / 2));
+    this.upCapAt = now;
+    if (cap < this.upCap) { this.upCap = cap; this.log(`Telegram minta jeda: unggahan dikurangi jadi ${cap} bagian sekaligus`); }
+  }
+
+  /** Setelah 2 menit tanpa jeda, tambah lagi pelan-pelan. */
+  upRelax(max, now = Date.now()) {
+    if (this.upCap < max && now - this.upCapAt > 120000) { this.upCap = Math.min(max, this.upCap + 2); this.upCapAt = now; }
   }
 
   /** Pakai sambungan Telegram tambahan untuk mengirim bagian file bersamaan. */
@@ -386,7 +405,7 @@ export class Drive {
       if (!u.main) {
         // Sambungan tambahan: dicoba sebentar saja, kalau bermasalah bagian ini dikirim lewat sambungan utama
         try {
-          await retry(() => u.c.invoke(req()), { signal, tries: 0, timeout: 60000, maxFlood: 30 });
+          await retry(() => u.c.invoke(req()), { signal, tries: 0, timeout: 60000, maxFlood: 30, onFlood });
           u.bad = 0;
           return;
         } catch (e) {
@@ -394,14 +413,19 @@ export class Drive {
           if (++u.bad === 3) this.log(`Satu sambungan unggah tambahan bermasalah (${e.errorMessage || e.message}), tidak dipakai lagi`);
         }
       }
-      await retry(() => this.client.invoke(req()), { signal, ...this.rt(`bagian ${i + 1}/${total} ${name}`, 60000) });
+      await retry(() => this.client.invoke(req()), { signal, ...this.rt(`bagian ${i + 1}/${total} ${name}`, 60000), onFlood });
     };
-    let next = 0, sent = 0, lastT = 0;
+    let next = 0, sent = 0, lastT = 0, active = 0;
+    const onFlood = () => this.upFlood(active);
+    const want = Math.min(big ? workers : 1, total);
     const work = async (_, w) => {
       while (next < total) {
         if (signal?.aborted) throw new Error('CANCELLED');
+        this.upRelax(want);
+        if (active >= this.upCap) { await sleep(200); continue; }
         const i = next++;
-        await sendPart(i, w);
+        active++;
+        try { await sendPart(i, w); } finally { active--; }
         sent += partLen(i);
         const now = Date.now();
         if (now - lastT > 1000 || sent === len) { lastT = now; onProg?.(sent); }

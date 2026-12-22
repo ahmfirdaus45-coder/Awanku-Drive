@@ -353,3 +353,33 @@ test('sisa upload belum utuh dengan nama sama dihapus setelah versi utuh terkiri
   assert.deepEqual(removed, ['a', 'd']);
   assert.ok(drive.files.has('c'), 'folder lain tanpa versi utuh tidak disentuh');
 });
+
+test('Telegram minta jeda saat unggah: bagian sekaligus dikurangi, unggahan tetap utuh', async () => {
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const f = path.join(d, 'v.mkv');
+  const size = 12 * 1024 * 1024;
+  await fs.writeFile(f, Buffer.alloc(size, 2));
+  const c = fakeClient();
+  let inflight = 0, peak = 0, floods = 0;
+  const main = { ...c, invoke: async (req) => {
+    if (!/Part$/.test(req.className)) return c.invoke(req);
+    inflight++;
+    try {
+      await new Promise((r) => setTimeout(r, 5));
+      if (inflight > 3) { floods++; throw Object.assign(new Error('FLOOD_WAIT_X'), { errorMessage: 'FLOOD_WAIT_X', seconds: 0.01 }); }
+      peak = Math.max(peak, inflight);
+      return c.invoke(req);
+    } finally { inflight--; }
+  } };
+  const logs = [];
+  const drive = new Drive(main, { log: (m) => logs.push(m) });
+  drive.usePeer('1', '2');
+  const it = await drive.uploadFile(f, { name: 'v.mkv', parent: 'root', workers: 8 });
+  assert.equal(it.parts.length, 1);
+  const p = [...c.calls.parts.values()][0];
+  assert.equal(p.got.size, size / (512 * 1024), 'semua bagian sampai');
+  assert.ok(floods > 0);
+  assert.ok(drive.upCap <= 4, `batas turun (${drive.upCap})`);
+  assert.ok(logs.some((m) => /dikurangi jadi/.test(m)));
+  await fs.rm(d, { recursive: true, force: true });
+});
