@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { plan, translateAll, makeTranslator } from '../server/subs.js';
+import { githubOk, GH_AUD } from '../api/translate.js';
+
+const f = (id, n, p = 'A', extra = {}) => ({ id, n, p, s: 1000, t: false, broken: false, meta: {}, parts: [{ i: 0, size: 1000 }], ...extra });
+
+test('rencana: lewati yang sudah punya subtitle Indonesia atau sudah dicek', () => {
+  const files = [
+    f('1', 'Ep 01.mkv'), f('2', 'Ep 01.id.ass'), // sudah ada Indonesia
+    f('3', 'Ep 02.mkv'), // MKV tanpa subtitle terpisah -> subtitle bawaan
+    f('4', 'Ep 03.mp4'), f('5', 'Ep 03.en.srt'), // subtitle terpisah Inggris
+    f('6', 'Ep 04.mp4'), // MP4 tanpa subtitle: tidak ada yang bisa dilakukan
+    f('7', 'Ep 05.mkv', 'A', { meta: { sb: 1 } }), // sudah dicek tanpa subtitle teks
+    f('8', 'Ep 06.mkv', 'A', { t: true }), // di sampah
+    f('9', 'Ep 07.mkv', 'B'), f('10', 'Ep 07.srt', 'A'), // subtitle beda folder tidak dihitung
+  ];
+  const p = plan(files);
+  assert.deepEqual(p.map((x) => [x.f.id, x.subs.length]), [['3', 0], ['4', 1], ['9', 0]]);
+});
+
+test('terjemahkan semua: subtitle terpisah diterjemahkan & diunggah, berhenti kalau penerjemah menolak', async () => {
+  const srt = '1\n00:00:01,000 --> 00:00:02,000\nHello there\n\n2\n00:00:03,000 --> 00:00:04,000\nHow are you?\n\n3\n00:00:05,000 --> 00:00:06,000\nYou and me, it is the one we have.\n';
+  const bytes = new TextEncoder().encode(srt);
+  const doc = (size) => ({ id: 1, accessHash: 1, fileReference: Buffer.alloc(0), size, dcId: 2 });
+  const files = new Map([
+    ['v1', f('v1', 'Ep 01.mp4')],
+    ['s1', f('s1', 'Ep 01.en.srt', 'A', { s: bytes.length, parts: [{ i: 0, msgId: 5, size: bytes.length }], doc: doc(bytes.length) })],
+    ['v2', f('v2', 'Ep 02.mp4')],
+    ['s2', f('s2', 'Ep 02.en.srt', 'A', { s: bytes.length, parts: [{ i: 0, msgId: 6, size: bytes.length }], doc: doc(bytes.length) })],
+  ]);
+  const uploads = [];
+  const drive = {
+    files,
+    client: { iterDownload: async function* () { yield Buffer.from(bytes); } },
+    setMeta: async () => {},
+    uploadFile: async (file, o) => { uploads.push({ o, text: await (await import('node:fs/promises')).readFile(file, 'utf8') }); return {}; },
+  };
+  let calls = 0;
+  const translate = async ({ lines }) => {
+    if (++calls > 1) throw Object.assign(new Error('penerjemah menolak: ai_ditolak'), { stop: true });
+    return { t: lines.map((l) => 'ID ' + l) };
+  };
+  const r = await translateAll(drive, { budget: 60000, translate, log: () => {}, gap: 0, work: '/tmp/awk-test-subs' });
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].o.name, 'Ep 01.id.srt');
+  assert.equal(uploads[0].o.parent, 'A');
+  assert.match(uploads[0].text, /ID Hello there/);
+  assert.equal(r.done, 1);
+  assert.equal(r.left, 1);
+  assert.match(r.stopped, /ai_ditolak/);
+});
+
+test('penerjemah server: tanpa izin id-token langsung berhenti', async () => {
+  const t = makeTranslator({ base: 'https://x', env: {} });
+  await assert.rejects(t({ lines: ['a'] }), (e) => e.stop === true);
+});
+
+test('token OIDC GitHub: hanya repo ini, branch main, audience benar, belum kedaluwarsa', async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const sign = (claims, kid = 'k1') => {
+    const h = enc({ alg: 'RS256', kid }), p = enc(claims);
+    return `${h}.${p}.${crypto.sign('RSA-SHA256', Buffer.from(`${h}.${p}`), privateKey).toString('base64url')}`;
+  };
+  const now = Date.now();
+  const good = { iss: 'https://token.actions.githubusercontent.com', aud: GH_AUD, exp: Math.floor(now / 1000) + 300, repository: 'ahmfirdaus45-coder/Awanku-Drive', ref: 'refs/heads/main' };
+  const ok = (c, kid) => githubOk(sign(c, kid), { keys: [jwk], now });
+  assert.equal(await ok(good), true);
+  assert.equal(await ok({ ...good, repository: 'orang-lain/awanku-drive' }), false);
+  assert.equal(await ok({ ...good, ref: 'refs/heads/coba' }), false);
+  assert.equal(await ok({ ...good, aud: 'lain' }), false);
+  assert.equal(await ok({ ...good, exp: Math.floor(now / 1000) - 5 }), false);
+  assert.equal(await ok(good, 'k2'), false);
+  const t = sign(good).split('.');
+  assert.equal(await githubOk(`${t[0]}.${enc({ ...good, ref: 'refs/heads/main', repository: 'x/y' })}.${t[2]}`, { keys: [jwk], now }), false); // isi diubah
+  assert.equal(await githubOk('bukan.token', { keys: [jwk], now }), false);
+});

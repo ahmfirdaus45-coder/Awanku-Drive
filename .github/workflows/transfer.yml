@@ -44,6 +44,7 @@ on:
 permissions:
   contents: read
   actions: write # untuk menyambung ke run berikutnya
+  id-token: write # token OIDC untuk penerjemah subtitle di Vercel (/api/translate), tanpa secret tambahan
 
 jobs:
   # Jadwal berkala: cek murah (tanpa Telegram) apakah ada yang perlu dilanjutkan
@@ -82,6 +83,7 @@ jobs:
                 go=1; alasan="run terakhir gagal/terhenti"; continue
               fi
               if [ "$gagal" -gt 0 ]; then break; fi
+              if [ "$(step 'Masih ada subtitle yang belum diterjemahkan')" = "success" ]; then go=1; alasan="masih ada subtitle yang belum diterjemahkan"; fi
               if [ "$(step 'Masih ada yang tertunda')" = "success" ]; then
                 end=$(date -d "$(echo "$job" | jq -r '.completed_at')" +%s)
                 # Waktu boleh dicoba lagi dari server (langkah "Dicoba lagi <detik>"); kalau tidak ada, 5 jam 45 menit setelah run selesai
@@ -168,6 +170,9 @@ jobs:
       - name: Masih ada yang tertunda
         if: always() && steps.pindah.outputs.pending == '1'
         run: echo "Masih ada pemindahan yang belum selesai, dilanjutkan jadwal berkala"
+      - name: Masih ada subtitle yang belum diterjemahkan
+        if: always() && steps.pindah.outputs.subpending == '1'
+        run: echo "Subtitle video lain diterjemahkan di run berikutnya (jadwal berkala)"
       - name: "Dicoba lagi ${{ steps.pindah.outputs.retry }}"
         if: always() && steps.pindah.outputs.retry != ''
         env:
