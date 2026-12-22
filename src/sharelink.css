@@ -55,3 +55,8 @@
 .sstat span{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:14px;background:var(--zone);font-size:11px;color:var(--mut)}
 .sstat b{font-size:14px;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .shr .btn.bad{color:var(--bad,#ff6b6b)}
+.sexp{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mut);padding:2px 2px}
+.sexp svg{width:16px;height:16px;flex:none}
+.sexp span{flex:1}
+.sexp select{min-width:120px}
+.srow.exp{opacity:.6}

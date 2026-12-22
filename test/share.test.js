@@ -97,3 +97,20 @@ test('putar video lewat link: seek berikutnya tidak meneruskan pesan lagi', asyn
     process.env = env;
   }
 });
+
+test('masa berlaku link ikut ditandatangani dan diperiksa', async () => {
+  const { expired, expiryAt } = await import('../server/sharelink.js');
+  const x = expiryAt('7d', 1000);
+  assert.equal(x, 1000 + 7 * 864e5);
+  assert.equal(expiryAt('', 1000), 0);
+  const p = encodePayload({ ...info, x });
+  const got = decodePayload(p);
+  assert.equal(got.x, x);
+  assert.equal(expired(got, x - 1), false);
+  assert.equal(expired(got, x + 1), true);
+  assert.equal(expired(decodePayload(encodePayload(info))), false);
+  // Mengubah masa berlaku membatalkan tanda tangan
+  const tok = `${p}.${signPayload(p, KEY)}`;
+  assert.deepEqual(checkToken(tok, KEY), got);
+  assert.equal(checkToken(`${encodePayload({ ...info, x: x * 2 })}.${tok.split('.')[1]}`, KEY), null);
+});

@@ -7,7 +7,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import * as tg from './tg.js';
 import { transferKey, serverBase } from './pindah.js';
-import { encodePayload, sigText, sigEncode, botChatId, BOT_MAX } from '../server/sharelink.js';
+import { encodePayload, sigText, sigEncode, botChatId, BOT_MAX, EXPIRY, expiryAt, expired } from '../server/sharelink.js';
 import { esc, ic, fmt } from './ui.js';
 import './sharelink.css';
 
@@ -97,8 +97,9 @@ async function botStatus() {
   }
 }
 
-const recRow = (r) => `<div class="srow"><span class="sk ${r.kind}">${ic(r.kind === 'bot' ? 'lock' : 'link')}</span>
-  <span class="st"><b>${esc(r.n)}</b><small>${r.kind === 'bot' ? 'Link privat' : 'Channel publik'} · ${esc(fmt(r.s || 0))}</small></span>
+const untilText = (x) => new Date(x).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const recRow = (r) => `<div class="srow${expired(r) ? ' exp' : ''}"><span class="sk ${r.kind}">${ic(r.kind === 'bot' ? 'lock' : 'link')}</span>
+  <span class="st"><b>${esc(r.n)}</b><small>${r.kind === 'bot' ? 'Link privat' : 'Channel publik'} · ${esc(fmt(r.s || 0))}${r.x ? (expired(r) ? ' · sudah kedaluwarsa' : ` · berlaku sampai ${esc(untilText(r.x))}`) : ''}</small></span>
   <button class="ib" data-cp="${esc(r.at)}" aria-label="Salin link ${esc(r.n)}">${ic('copy')}</button>
   <button class="ib" data-stop="${esc(r.at)}" aria-label="Berhenti bagikan ${esc(r.n)}">${ic('close')}</button></div>`;
 
@@ -110,6 +111,7 @@ export function openShare(it, h) {
   const { ov, showOv, toast } = h;
   let busy = '';
   let done = null; // rekaman yang baru dibuat
+  let exp = ''; // masa berlaku link privat (kosong = selamanya)
   const paint = () => {
     const cfg = shareCfg();
     const cur = sharesOf(it.id);
@@ -121,11 +123,13 @@ export function openShare(it, h) {
       <p class="sn"><b>${esc(it.n)}</b> · ${esc(fmt(it.s || 0))}</p>
       ${busy ? `<div class="sbusy"><span class="spin"></span>${esc(busy)}</div>` : show ? `
         <div class="sdone"><p>${show.kind === 'bot' ? 'Link privat siap. Siapa pun yang punya link ini bisa membuka filenya.' : 'File sudah ada di channel publik. Siapa pun bisa melihatnya.'}</p>
+          ${show.x ? `<p class="sm">Link ini berhenti bekerja ${esc(untilText(show.x))}.</p>` : ''}
           ${show.url.map((u, i) => `<div class="slink"><input readonly value="${esc(u)}" aria-label="Link ${i + 1}"><button class="btn" data-cpu="${i}">Salin</button></div>`).join('')}
           <div class="srowb"><button class="btn p" data-a="send">${ic('link')}Kirim link</button><button class="btn" data-a="openl">Buka</button></div>
         </div>` : `
         ${cur.length ? `<div class="ssec">Sudah dibagikan</div>${cur.map(recRow).join('')}` : ''}
         <div class="ssec">Pilih cara membagikan</div>
+        <label class="sexp">${ic('clock')}<span>Link privat berlaku</span><select data-a="exp" aria-label="Masa berlaku link privat">${EXPIRY.map(([k, t]) => `<option value="${k}"${k === exp ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
         <button class="sopt" data-a="bot" ${tooBig || !cfg.bot ? 'aria-disabled="true"' : ''}>
           <span class="sk bot">${ic('lock')}</span>
           <span class="st"><b>Link privat lewat bot</b><small>${tooBig ? 'File ini lebih dari 20 MB. Link bot cuma bisa sampai 20 MB, pakai channel publik.' : cfg.bot ? `Cuma yang punya link yang bisa buka. Maks 20 MB. Channel: ${esc(cfg.botTitle || '')}` : 'Belum diatur. Ketuk untuk mengatur bot.'}</small></span>
@@ -149,6 +153,8 @@ export function openShare(it, h) {
       const r = cur.find((x) => String(x.at) === b.dataset.stop);
       if (r) askStop(r, h, paint);
     }));
+    const ex = q('[data-a="exp"]');
+    if (ex) ex.onchange = () => { exp = ex.value; };
     const bot = q('[data-a="bot"]');
     if (bot) bot.onclick = () => {
       if (tooBig) return toast('Link bot cuma bisa sampai 20 MB. Pakai channel publik untuk file ini.');
@@ -169,13 +175,15 @@ export function openShare(it, h) {
       if (kind === 'bot' && !transferKey()) throw new Error('Kunci pemindahan belum ada. Atur dulu di Tambah dari link > Pengaturan server.');
       sent = await tg.shareTo(it.id, key);
       let url;
+      let x = 0;
       if (kind === 'bot') {
-        const payload = encodePayload({ c: botChatId(key.split(':')[0]), m: sent[0].msgId, n: it.n, s: it.s || 0, t: it.m || '' });
+        x = expiryAt(exp);
+        const payload = encodePayload({ c: botChatId(key.split(':')[0]), m: sent[0].msgId, n: it.n, s: it.s || 0, t: it.m || '', x });
         url = [`${serverBase}/s/${payload}.${await signLink(payload, transferKey())}`];
       } else {
         url = sent.map((x) => `https://t.me/${cfg.pubUser}/${x.msgId}`);
       }
-      done = { id: it.id, n: it.n, s: it.s || 0, kind, key, ids: sent.map((x) => x.msgId), url, at: Date.now() };
+      done = { id: it.id, n: it.n, s: it.s || 0, kind, key, ids: sent.map((y) => y.msgId), url, at: Date.now(), ...(x ? { x } : {}) };
       keep([...shareList(), done]);
     } catch (e) {
       // Salinan sudah terkirim tapi linknya gagal dibuat: hapus lagi, supaya tidak ada salinan tanpa catatan
