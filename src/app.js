@@ -85,6 +85,7 @@ export function startDrive(root, { onLogout }) {
   <button data-t="home">${ic('home')}Drive Saya</button>
   <button data-t="star">${ic('star')}Berbintang</button>
   <button data-t="recent">${ic('clock')}Terbaru</button>
+  <button data-t="photos">${ic('image')}Foto</button>
   <button data-t="trash">${ic('trash')}Sampah</button>
 </nav>
 <button class="fab" id="fab" aria-label="Baru">${ic('plus')}<span>Baru</span></button>
@@ -299,11 +300,35 @@ export function startDrive(root, { onLogout }) {
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
     else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type) && inDateFilter(it.e, st.when)).sort((a, b) => b.e - a.e).slice(0, 60);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
+    // Foto: semua gambar & video dari seluruh Drive, terbaru dulu (seperti tab Foto OneDrive/Google Drive)
+    else if (st.tab === 'photos') return L.filter((it) => it.k === 'file' && !it.broken && alive(it) && isPhoto(it)).sort((a, b) => (b.e || 0) - (a.e || 0));
     if (st.type) L = L.filter((it) => group(it) === st.type);
     if (st.when && st.q) L = L.filter((it) => inDateFilter(it.e, st.when));
     const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0), type: (a, b) => extKey(a).localeCompare(extKey(b)) }[st.sort] || ((a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }));
     const d = st.rev ? -1 : 1;
     return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || a.n.localeCompare(b.n, 'id', { numeric: true }));
+  }
+  const isPhoto = (it) => { const g = group(it); return g === 'image' || g === 'video'; };
+  /** Petak foto: gambar kecil persegi, video diberi tanda putar dan durasi tidak perlu. */
+  function photoTile(it) {
+    const on = sel.has(it.id);
+    const k = kind(it);
+    return `<div class="ptile${on ? ' sel' : ''}${it.hasThumb ? '' : ' noth'}" data-id="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.n)}"${sel.size ? ` aria-pressed="${on}"` : ''}>`
+      + `<span class="chk">${ic('check')}</span><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(look(it))}</div>`
+      + `${k === 'video' ? `<span class="pvid">${ic('play')}</span>` : ''}${it.st ? `<span class="pstar">${ic('star')}</span>` : ''}</div>`;
+  }
+  /** Kelompok bulan untuk tab Foto: [{ label: 'Desember 2026', items }] */
+  function byMonth(L) {
+    const out = [];
+    const now = new Date();
+    for (const it of L) {
+      const d = new Date(it.e || 0);
+      const label = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? 'Bulan ini'
+        : d.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+      if (!out.length || out[out.length - 1].label !== label) out.push({ label, items: [] });
+      out[out.length - 1].items.push(it);
+    }
+    return out;
   }
   /** Kunci urutan menurut jenis: kelompok (dokumen, gambar, ...) lalu ekstensi, seperti "Jenis" di OneDrive/Dropbox. */
   const extKey = (it) => `${group(it)}.${(/\.([a-z0-9]{1,6})$/i.exec(it.n || '') || [])[1]?.toLowerCase() || ''}`;
@@ -387,6 +412,7 @@ export function startDrive(root, { onLogout }) {
     home: ['Folder ini masih kosong', 'Ketuk tombol Baru untuk mengunggah file atau membuat folder.'],
     star: ['Belum ada yang berbintang', 'Beri bintang pada file penting supaya gampang dicari.'],
     recent: ['Belum ada file', 'File yang baru diunggah atau diubah akan muncul di sini.'],
+    photos: ['Belum ada foto atau video', 'Foto dan video dari semua folder tampil di sini, dikelompokkan per bulan. Nyalakan Cadangan galeri supaya foto HP tersimpan otomatis.'],
     trash: ['Sampah kosong', 'File yang dihapus disimpan di sini 30 hari, lalu dihapus permanen otomatis.'],
   };
   function render() {
@@ -398,7 +424,7 @@ export function startDrive(root, { onLogout }) {
       cr.innerHTML = ['<button data-f="root">Drive Saya</button>', ...path(st.folder).map((x) => `<span class="sep" aria-hidden="true">${ic('chevr')}</span><button data-f="${esc(x.id)}">${esc(x.n)}</button>`)].join('');
       cr.scrollLeft = cr.scrollWidth;
       crumbEdge();
-    } else cr.innerHTML = `<button>${{ star: 'Berbintang', recent: 'Terbaru', trash: 'Sampah' }[st.tab]}</button>`;
+    } else cr.innerHTML = `<button>${{ star: 'Berbintang', recent: 'Terbaru', trash: 'Sampah', photos: 'Foto' }[st.tab]}</button>`;
     if (st.q || st.tab !== 'home') crumbEdge();
     // Di dalam subfolder, header di HP diringkas (pil pemakaian disembunyikan)
     root.classList.toggle('deep', !!st.q || st.tab !== 'home' || st.folder !== 'root');
@@ -408,9 +434,11 @@ export function startDrive(root, { onLogout }) {
     const dirTxt = { name: asc ? 'A ke Z' : 'Z ke A', date: asc ? 'terlama dulu' : 'terbaru dulu', size: asc ? 'terkecil dulu' : 'terbesar dulu', type: asc ? 'jenis A ke Z' : 'jenis Z ke A' }[st.sort];
     $('#dir').setAttribute('aria-label', `Urutan: ${dirTxt}. Ketuk untuk membalik`);
     $('#dir').title = `Urutan: ${dirTxt}`;
-    $('#dir').hidden = st.tab === 'recent' && !st.q;
+    const timeOnly = (st.tab === 'recent' || st.tab === 'photos') && !st.q;
+    $('#dir').hidden = timeOnly;
     // Tab Terbaru selalu urut menurut waktu: pilihan urutan tidak berlaku di sana
-    $('#sort').hidden = st.tab === 'recent' && !st.q;
+    $('#sort').hidden = timeOnly;
+    $('#vw').hidden = st.tab === 'photos' && !st.q;
     $('#vw').innerHTML = ic(st.view === 'grid' ? 'list' : 'grid');
     $('#vw').setAttribute('aria-label', st.view === 'grid' ? 'Tampilan daftar' : 'Tampilan grid');
     $('#q').placeholder = st.tab === 'trash' ? 'Cari di Sampah' : 'Cari di Drive';
@@ -434,7 +462,7 @@ export function startDrive(root, { onLogout }) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
         ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`
-        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock' }[st.tab] || 'cloud')}</span><h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div>${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
+        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock', photos: 'image' }[st.tab] || 'cloud')}</span><h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div>${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
       $('#emNew')?.addEventListener('click', () => $('#fab').click());
       $('#clrT')?.addEventListener('click', () => { st.type = ''; render(); });
       $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
@@ -443,7 +471,8 @@ export function startDrive(root, { onLogout }) {
     const F = L.filter((x) => x.k === 'folder'), Fi = L.filter((x) => x.k !== 'folder');
     const lc = colsOn() ? ' cols' : '';
     const block = (xs) => (st.view === 'grid' ? `<div class="grid">${xs.map(card).join('')}</div>` : `<div class="list${lc}">${xs.map(card).join('')}</div>`);
-    if (st.tab === 'recent' && !st.q) out.innerHTML = top + groupByWhen(L, (x) => x.e).map((g) => `<div class="sec">${esc(g.label)}</div>${block(g.items)}`).join('');
+    if (st.tab === 'photos' && !st.q) out.innerHTML = top + `<p class="pcount">${L.length} foto & video</p>` + byMonth(L).map((g) => `<div class="sec">${esc(g.label)}<small>${g.items.length}</small></div><div class="pgrid">${g.items.map(photoTile).join('')}</div>`).join('');
+    else if (st.tab === 'recent' && !st.q) out.innerHTML = top + groupByWhen(L, (x) => x.e).map((g) => `<div class="sec">${esc(g.label)}</div>${block(g.items)}`).join('');
     else out.innerHTML = top + (st.view === 'grid'
       ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
       : `<div class="list${lc}">${listHead()}${L.map(card).join('')}</div>`);
@@ -480,8 +509,8 @@ export function startDrive(root, { onLogout }) {
   function renderChips() {
     const c = $('#chips');
     const any = items.size > 0;
-    c.hidden = !any;
-    if (!any) return;
+    c.hidden = !any || (st.tab === 'photos' && !st.q);
+    if (c.hidden) return;
     const types = typesFor(st.tab);
     c.innerHTML = types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
       + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '')

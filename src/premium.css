@@ -439,3 +439,29 @@ button.srow:active{background:var(--zone)}
   .lh .lhb.cs{width:96px;text-align:right}
   .lh .lhm{width:42px;flex:none}
 }
+
+/* Tab Foto: kisi rapat per bulan, seperti Foto OneDrive/Google Drive */
+.pcount{margin:6px 2px 0;font-size:12.5px;color:var(--mut)}
+.sec small{margin-left:8px;font-weight:500;letter-spacing:0;text-transform:none;opacity:.75}
+.pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;border-radius:16px;overflow:hidden}
+@media (min-width:600px){.pgrid{grid-template-columns:repeat(4,1fr);gap:4px}}
+@media (min-width:900px){.pgrid{grid-template-columns:repeat(6,1fr)}}
+@media (min-width:1300px){.pgrid{grid-template-columns:repeat(8,1fr)}}
+.ptile{position:relative;aspect-ratio:1;cursor:pointer;outline:none;overflow:hidden;background:var(--zone)}
+.ptile .thumb{aspect-ratio:auto;position:absolute;inset:0;border-radius:0}
+.ptile .thumb svg.i{width:30px;height:30px}
+.ptile .thumb img{transition:transform .35s var(--ease),filter .2s}
+@media (hover:hover){.ptile:hover .thumb img{transform:scale(1.05)}}
+.ptile:focus-visible{box-shadow:inset 0 0 0 3px var(--acc)}
+.ptile .pvid{position:absolute;right:6px;bottom:6px;width:24px;height:24px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center;color:#fff;backdrop-filter:blur(6px)}
+.ptile .pvid svg{width:12px;height:12px;fill:#fff;stroke:none}
+.ptile .pstar{position:absolute;left:6px;bottom:6px;color:#ffc44d;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
+.ptile .pstar svg{width:16px;height:16px;fill:currentColor}
+.ptile .chk{position:absolute;top:6px;left:6px;width:24px;height:24px;border-radius:50%;display:none;place-items:center;z-index:2;color:var(--on)}
+.ptile .chk svg.i{width:14px;height:14px;stroke-width:2.8}
+.selmode .ptile .chk{display:grid;background:rgba(0,0,0,.25);border:2px solid #fff}
+.selmode .ptile .chk svg{visibility:hidden}
+.ptile.sel .thumb{transform:scale(.88);border-radius:12px;transition:transform .18s var(--ease)}
+.selmode .ptile.sel .chk{background:var(--acc);border-color:var(--acc)}
+.selmode .ptile.sel .chk svg{visibility:visible}
+.nav button svg{max-width:46px}
