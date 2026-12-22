@@ -240,6 +240,11 @@ export function openPindah(h) {
         <p class="pm">${ready ? (ready.session ? 'Sudah tersambung.' : 'Belum tersambung.') : ''}</p>
         <button class="btn p" data-a="link" ${srvErr ? 'disabled' : ''}>${ready?.session ? 'Sambungkan ulang' : 'Sambungkan login server'}</button>
       </div>
+      <div class="pstep"><b>Akun pengunggah kedua (opsional)</b>
+        <p>Telegram membatasi kecepatan unggah per akun. Kalau unggahan server lambat, sambungkan akun Telegram lain yang sudah jadi admin di channel Awanku Drive (boleh kirim postingan). File tetap masuk ke folder yang sama.</p>
+        <p class="pm">${ready ? (ready.session2 ? 'Sudah tersambung. Server mengunggah lewat akun ini.' : 'Belum tersambung.') : ''}</p>
+        <div class="row"><button class="btn p" data-a="h2" ${srvErr ? 'disabled' : ''}>${ready?.session2 ? 'Sambungkan ulang' : 'Sambungkan akun kedua'}</button>${ready?.session2 ? '<button class="btn" data-a="h2stop">Putuskan</button>' : ''}</div>
+      </div>
       <div class="pstep"><b>3. Login Google (disarankan)</b>
         <p>Server mengunduh dari Google Drive pakai akun Google kamu, jadi jauh lebih jarang kena batas unduhan dibanding unduhan tanpa login. Izinnya cuma melihat dan mengunduh file, tidak bisa mengubah atau menghapus. Login tersimpan terkunci di GitHub.</p>
         <p class="pm">${ready ? (ready.google ? (gExpired() ? 'Login Google sudah tidak berlaku. Tekan Sambungkan ulang.' : 'Sudah tersambung.') : ready.gcfg === false ? 'Pasang GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET di Vercel dulu, lalu Redeploy.' : 'Belum tersambung.') : ''}</p>
@@ -367,6 +372,42 @@ export function openPindah(h) {
     render();
   }
 
+  /** Form satu isian di panel pengaturan. Hasil: teks yang diisi, atau null kalau dibatalkan. */
+  function askField(title, text, { type = 'text', mode = '', auto = 'off', ph = '' } = {}) {
+    return new Promise((res) => {
+      body().innerHTML = `<form class="pstep" id="pff"><b>${esc(title)}</b><p>${esc(text)}</p><input id="pfi" type="${type}" ${mode ? `inputmode="${mode}"` : ''} autocomplete="${auto}" placeholder="${esc(ph)}" required><div class="row"><button type="button" class="btn" id="pfc">Batal</button><button class="btn p">Lanjut</button></div></form>`;
+      body().querySelector('#pfi').focus();
+      body().querySelector('#pfc').onclick = () => res(null);
+      body().querySelector('#pff').onsubmit = (e) => { e.preventDefault(); res(body().querySelector('#pfi').value.trim()); };
+    });
+  }
+
+  async function linkHelper() {
+    const phone = await askField('Akun pengunggah kedua', 'Nomor HP akun Telegram kedua, lengkap dengan kode negara.', { type: 'tel', mode: 'tel', auto: 'tel', ph: '+62…' });
+    if (!phone) { render(); return; }
+    try {
+      const via = await remote('helperStart', { base: BASE, key: key(), phone });
+      let r = null;
+      for (let msg = via === 'app' ? 'Kode dikirim Telegram ke akun kedua (cek di aplikasi Telegram yang login dengan akun itu).' : 'Kode dikirim lewat SMS ke nomor akun kedua.'; ;) {
+        const code = await askField('Kode login', msg, { mode: 'numeric', auto: 'one-time-code' });
+        if (code == null) { await remote('helperCancel'); render(); return; }
+        try { r = await remote('helperCode', code); break; }
+        catch (e) { if (e.errorMessage === 'PHONE_CODE_INVALID') { msg = 'Kodenya salah, coba lagi.'; continue; } throw e; }
+      }
+      while (r === 'password') {
+        const pw = await askField('Verifikasi dua langkah', 'Akun kedua memakai kata sandi tambahan. Masukkan sekali. Kata sandi ini tidak disimpan.', { type: 'password', auto: 'current-password' });
+        if (pw == null) { await remote('helperCancel'); render(); return; }
+        try { r = await remote('helperPassword', pw); }
+        catch (e) { if (e.errorMessage === 'PASSWORD_HASH_INVALID') { toast('Kata sandi salah, coba lagi'); continue; } throw e; }
+      }
+      toast('Akun kedua tersambung. Berlaku mulai sesi server berikutnya.');
+      await refreshSrv();
+    } catch (e) {
+      toast('Gagal menyambungkan akun kedua: ' + eText(e));
+    }
+    render();
+  }
+
   function askPassword() {
     return new Promise((res) => {
       body().innerHTML = `<form class="pstep" id="ppw"><b>Verifikasi dua langkah</b><p>Akun Telegram kamu memakai kata sandi tambahan. Masukkan sekali untuk menyetujui login server. Kata sandi ini tidak disimpan.</p><input id="ppi" type="password" autocomplete="current-password" required><div class="row"><button type="button" class="btn" id="ppc">Batal</button><button class="btn p">Lanjut</button></div></form>`;
@@ -412,6 +453,14 @@ export function openPindah(h) {
       await refreshSrv();
       render();
     } else if (a === 'link') linkServer();
+    else if (a === 'h2') linkHelper();
+    else if (a === 'h2stop') {
+      if (!confirm('Putuskan akun kedua dari server? Unggahan kembali lewat akun utama.')) return;
+      b.disabled = true;
+      try { await api('POST', { act: 'helperstop' }); toast('Akun kedua diputus. Cabut juga sesinya di Telegram > Perangkat pada akun itu.'); await refreshSrv(); }
+      catch (err) { toast(eText(err)); }
+      render();
+    }
     else if (a === 'gconn') {
       b.disabled = true;
       try { const r = await api('POST', { act: 'gstart' }); gAt = Date.now(); openOut(r.url); toast('Login di Google, lalu kembali ke sini'); }

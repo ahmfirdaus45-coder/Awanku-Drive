@@ -127,7 +127,7 @@ export default async function handler(req, res) {
       let ready = null;
       try {
         const names = ((await (await gh('/actions/secrets?per_page=100')).json()).secrets || []).map((x) => x.name);
-        ready = { session: names.includes('AWK_TG_SESSION'), gkey: names.includes('GDRIVE_API_KEY'), google: names.includes(G.SECRET_NAME), gcfg: G.configured() };
+        ready = { session: names.includes('AWK_TG_SESSION'), session2: names.includes('AWK_TG_SESSION2'), gkey: names.includes('GDRIVE_API_KEY'), google: names.includes(G.SECRET_NAME), gcfg: G.configured() };
       } catch {}
       return res.status(200).json({ runs: runs.slice(0, 10).map(runInfo), fatal: await lastFatal(runs), ready });
     }
@@ -164,6 +164,11 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, url: G.authUrl(G.signState(want)) });
     }
 
+    if (b.act === 'helperstop') {
+      await gh('/actions/secrets/AWK_TG_SESSION2', { method: 'DELETE' }).catch((e) => { if (e.code !== 'tidak_ditemukan') throw e; });
+      return res.status(200).json({ ok: true });
+    }
+
     if (b.act === 'gstop') {
       await gh(`/actions/secrets/${G.SECRET_NAME}`, { method: 'DELETE' }).catch((e) => { if (e.code !== 'tidak_ditemukan') throw e; });
       return res.status(200).json({ ok: true });
@@ -177,6 +182,12 @@ export default async function handler(req, res) {
         if (!/^1[A-Za-z0-9+/=_-]{100,}$/.test(s) || s.length > 2000) return res.status(400).json({ error: 'sesi_tidak_valid' });
         await setSecret('AWK_TG_SESSION', s);
         done.push('session');
+      }
+      if (b.session2) {
+        const s = String(b.session2);
+        if (!/^1[A-Za-z0-9+/=_-]{100,}$/.test(s) || s.length > 2000) return res.status(400).json({ error: 'sesi_tidak_valid' });
+        await setSecret('AWK_TG_SESSION2', s);
+        done.push('session2');
       }
       if (b.gkey) {
         const k = String(b.gkey).trim();

@@ -144,6 +144,21 @@ export class Drive {
     throw new Error('Channel "Awanku Drive" tidak ditemukan. Buka aplikasi sekali supaya channel dibuat.');
   }
 
+  /**
+   * Akun pengunggah kedua: cari channel yang sama (id sama, access hash milik akun ini) di daftar chat akun ini.
+   * Harus admin yang boleh mengirim postingan; kalau bukan, dilempar galat supaya server tetap pakai akun utama.
+   */
+  async openAs(channelId) {
+    const want = String(channelId);
+    for await (const d of this.client.iterDialogs({})) {
+      const c = d.entity;
+      if (!(c instanceof Api.Channel) || c.id.toString() !== want) continue;
+      if (!c.creator && !c.adminRights?.postMessages) throw new Error('akun kedua belum jadi admin yang boleh mengirim postingan di channel');
+      return this.usePeer(want, c.accessHash.toString());
+    }
+    throw new Error('akun kedua belum bergabung di channel Awanku Drive');
+  }
+
   /** Baca seluruh isi Drive (folder & file) untuk mencari folder tujuan dan file yang sudah ada. */
   async load() {
     this.folders.clear();
