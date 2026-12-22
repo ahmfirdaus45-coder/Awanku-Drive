@@ -2809,7 +2809,7 @@ export function startDrive(root, { onLogout }) {
   $('#rf').onclick = () => load();
   // Tarik ke bawah dari puncak daftar untuk menyinkronkan ulang (seperti Drive/Dropbox di HP)
   initPull(() => load(), (t) => isLocked() || !$('#ov').hidden || !$('#pv').hidden || sel.size > 0
-    || !!document.querySelector('.setp,.upd-ov,#lk') || !!t.closest?.('input,textarea,select,.quick,#crumbs,.chips,.up,.sheet,.dlg'));
+    || !!document.querySelector('.setp:not([hidden]),.upd-ov,#lk') || !!t.closest?.('input,textarea,select,.quick,#crumbs,.chips,.up,.sheet,.dlg'));
   $('#qt').onclick = storage;
   // Kembali ke aplikasi setelah lama ditinggal: muat ulang supaya perubahan dari perangkat lain ikut tampil
   document.addEventListener('visibilitychange', () => {
