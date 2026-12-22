@@ -11,7 +11,7 @@
 // Berhenti membagikan = pesan di channel itu dihapus, link langsung mati.
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { decodePayload, splitToken, sigText, sigEncode, BOT_MAX, dispo } from '../server/sharelink.js';
+import { decodePayload, splitToken, sigText, sigEncode, BOT_MAX, dispo, expired } from '../server/sharelink.js';
 import { sameKey } from './transfer.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
@@ -153,6 +153,7 @@ export default async function handler(req, res) {
   const tok = String(q.t || '');
   const info = checkToken(tok, KEY());
   if (!info) return gone(res);
+  if (expired(info)) return gone(res, 'Masa berlaku link ini sudah habis. Minta link baru ke pemiliknya.');
   if (!BOT()) return gone(res, 'Link bot belum aktif di server.');
   try {
     if (q.dl) return await stream(req, res, info, tok, q.dl === 'lihat');
@@ -165,5 +166,5 @@ export default async function handler(req, res) {
   const pv = /^image\//.test(t) && safeInline(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
     : /^video\/(mp4|webm)/.test(t) ? `<div class="pv"><video src="${base}/lihat" controls playsinline preload="metadata"></video></div>`
       : /^audio\//.test(t) ? `<audio src="${base}/lihat" controls style="width:100%;margin:0 0 20px"></audio>` : '';
-  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${esc(fmtSize(info.s))}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a><p class="f">Dibagikan dari Awanku Drive</p>`);
+  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${esc(fmtSize(info.s))}${info.x ? ` · berlaku sampai ${esc(new Date(info.x).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))} WIB` : ''}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a><p class="f">Dibagikan dari Awanku Drive</p>`);
 }

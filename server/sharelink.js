@@ -20,9 +20,11 @@ const unb64u = (t) => {
 export const sigEncode = (bytes) => b64u(bytes).slice(0, SIG_LEN);
 
 /** Isi link -> teks payload. */
-export function encodePayload({ c, m, n, s, t }) {
+export function encodePayload({ c, m, n, s, t, x }) {
   const o = { c: String(c), m: Number(m), n: String(n || 'file').slice(0, 200), s: Number(s) || 0 };
   if (t) o.t = String(t).slice(0, 100);
+  // Batas waktu link (ms sejak 1970), ikut ditandatangani jadi tidak bisa diubah
+  if (x) o.x = Math.floor(Number(x));
   return b64u(new TextEncoder().encode(JSON.stringify(o)));
 }
 
@@ -32,7 +34,9 @@ export function decodePayload(p) {
     if (!/^[\w-]{10,1200}$/.test(p)) return null;
     const o = JSON.parse(new TextDecoder().decode(unb64u(p)));
     if (!/^-100\d{5,20}$/.test(String(o.c)) || !Number.isInteger(o.m) || o.m <= 0) return null;
-    return { c: String(o.c), m: o.m, n: String(o.n || 'file').slice(0, 200), s: Math.max(0, Number(o.s) || 0), t: String(o.t || '') };
+    const r = { c: String(o.c), m: o.m, n: String(o.n || 'file').slice(0, 200), s: Math.max(0, Number(o.s) || 0), t: String(o.t || '') };
+    if (Number.isFinite(o.x) && o.x > 0) r.x = o.x;
+    return r;
   } catch {
     return null;
   }
@@ -53,3 +57,9 @@ export function dispo(name, inline) {
   const ascii = n.replace(/[^\x20-\x7e]/g, '_');
   return `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(n)}`;
 }
+
+/** Link sudah lewat batas waktunya? */
+export const expired = (info, now = Date.now()) => !!(info && info.x && now > info.x);
+/** Pilihan masa berlaku link: [nilai, label, ms] */
+export const EXPIRY = [['', 'Selamanya', 0], ['1d', '1 hari', 864e5], ['7d', '7 hari', 7 * 864e5], ['30d', '30 hari', 30 * 864e5]];
+export const expiryAt = (k, now = Date.now()) => { const e = EXPIRY.find((x) => x[0] === k); return e && e[2] ? now + e[2] : 0; };

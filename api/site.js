@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { sameKey } from './transfer.js';
-import { sigEncode } from '../server/sharelink.js';
+import { sigEncode, expired } from '../server/sharelink.js';
 import {
   SITE_SIG, decodeSite, parseManifest, resolve, listDir, typeOf, isHtml, cacheHeaders, SANDBOX_CSP, withBase, SITE_MAX_FILE,
 } from '../server/site.js';
@@ -233,6 +233,7 @@ export default async function handler(req, res) {
   const tok = String(q.t || '');
   const info = checkSite(tok, KEY());
   if (!info || !BOT()) return notFound(res);
+  if (expired(info)) return notFound(res, 'Masa berlaku alamat ini sudah habis.');
   let p = String(q.p || '');
   try { p = decodeURIComponent(p); } catch {}
   try {

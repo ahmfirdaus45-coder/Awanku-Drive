@@ -25,15 +25,19 @@ const unb64u = (t) => {
 };
 
 /** { c: '-100…', m: id pesan manifest } -> payload */
-export function encodeSite({ c, m }) {
-  return b64u(new TextEncoder().encode(JSON.stringify({ c: String(c), m: Number(m) })));
+export function encodeSite({ c, m, x }) {
+  const o = { c: String(c), m: Number(m) };
+  if (x) o.x = Math.floor(Number(x));
+  return b64u(new TextEncoder().encode(JSON.stringify(o)));
 }
 export function decodeSite(p) {
   try {
     if (!/^[\w-]{10,200}$/.test(p)) return null;
     const o = JSON.parse(new TextDecoder().decode(unb64u(p)));
     if (!/^-100\d{5,20}$/.test(String(o.c)) || !Number.isInteger(o.m) || o.m <= 0) return null;
-    return { c: String(o.c), m: o.m };
+    const r = { c: String(o.c), m: o.m };
+    if (Number.isFinite(o.x) && o.x > 0) r.x = o.x;
+    return r;
   } catch {
     return null;
   }
