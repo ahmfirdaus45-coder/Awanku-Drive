@@ -19,7 +19,10 @@ Style: Default,Arial,20
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8\\c&H00FFFF&}Hello, my friend\\NHow are you?
 Dialogue: 0,0:00:03.00,0:00:04.00,Sign,,0,0,0,,{\\p1}m 0 0 l 10 10{\\p0}
-Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\k20}Run{\\k30} away!
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\\b1}Run away!
+Dialogue: 0,0:01:00.00,0:01:04.00,OP Romaji,,0,0,0,,{\\an8\\pos(640,40)\\k20}kon{\\k30}bi{\\k25}ni
+Dialogue: 0,0:01:00.00,0:01:04.00,OP English,,0,0,0,,{\\an8\\pos(640,40)}I'll settle for convenience store pudding
+Dialogue: 0,0:01:00.00,0:01:04.00,OP Kanji,,0,0,0,,{\\an8}コンビニのプリン
 Comment: 0,0:00:07.00,0:00:08.00,Default,,0,0,0,,not me`;
 
 test('urai SRT dan VTT jadi baris bersih', () => {
@@ -34,11 +37,12 @@ test('urai SRT dan VTT jadi baris bersih', () => {
 
 test('urai ASS: koma di teks utuh, gambar vektor dilewati, tag posisi disimpan', () => {
   const { cues } = parseAss(ASS);
-  assert.equal(cues.length, 2);
-  assert.equal(cues[0].text, 'Hello, my friend\nHow are you?');
+  assert.deepEqual(cues.map((c) => c.text), ['Hello, my friend\nHow are you?', 'Run away!', "I'll settle for convenience store pudding"]);
   assert.equal(cues[0].lead, '{\\an8}');
-  assert.equal(cues[1].text, 'Run away!');
   assert.equal(cues[1].lead, '');
+  // Lirik lagu: karaoke romaji & kanji tidak diterjemahkan; \pos lirik dibuang supaya tidak menimpa romaji
+  assert.equal(cues[2].song, true);
+  assert.equal(cues[2].lead, '{\\an8}');
 });
 
 test('susun file terjemahan SRT dan ASS', () => {
@@ -48,12 +52,16 @@ test('susun file terjemahan SRT dan ASS', () => {
   assert.equal(parseTimed(srt)[1].text, 'Nggak tahu.\nAyo!');
   const vtt = buildFile(VTT, 'vtt', ['Halo', 'Kamu dan aku']);
   assert.match(vtt, /00:01:02,500 --> 00:01:03,000\r\nHalo/);
-  const ass = buildFile(ASS, 'ass', ['Halo, temanku\nApa kabar?', 'Kabur!']);
+  const ass = buildFile(ASS, 'ass', ['Halo, temanku\nApa kabar?', 'Kabur!', 'Puding minimarket juga udah cukup kok']);
   assert.match(ass, /Dialogue: 0,0:00:01\.00,0:00:02\.00,Default,,0,0,0,,\{\\an8\}Halo, temanku\\NApa kabar\?/);
   assert.match(ass, /,,\{\\p1\}m 0 0 l 10 10/); // gambar tetap
   assert.match(ass, /,,Kabur!/);
   assert.match(ass, /Language: id/);
-  assert.deepEqual(parseAss(ass).cues.map((c) => c.text), ['Halo, temanku\nApa kabar?', 'Kabur!']);
+  assert.match(ass, /Translation: Awanku Drive otomatis v2/);
+  assert.match(ass, /OP Romaji,,0,0,0,,\{\\an8\\pos\(640,40\)\\k20\}kon/); // karaoke tetap
+  assert.match(ass, /OP English,,0,0,0,,\{\\an8\}Puding minimarket/); // \pos dibuang
+  assert.match(ass, /OP Kanji,,0,0,0,,\{\\an8\}コンビニのプリン/);
+  assert.deepEqual(parseAss(ass).cues.map((c) => c.text), ['Halo, temanku\nApa kabar?', 'Kabur!', 'Puding minimarket juga udah cukup kok']);
 });
 
 test('tebak bahasa dan pilih sumber terjemahan', () => {
@@ -83,8 +91,9 @@ test('nama file hasil dikenali lagi sebagai subtitel Indonesia', () => {
 test('kelompok baris membawa konteks dan jawaban dirapikan', () => {
   const t = Array.from({ length: 120 }, (_, i) => 'line ' + i);
   const b = batches(t, 50);
-  assert.deepEqual(b.map((x) => [x.at, x.lines.length, x.ctx.length]), [[0, 50, 0], [50, 50, 3], [100, 20, 3]]);
+  assert.deepEqual(b.map((x) => [x.at, x.lines.length, x.ctx.length, x.after.length]), [[0, 50, 0, 3], [50, 50, 3, 3], [100, 20, 3, 0]]);
   assert.deepEqual(b[1].ctx, ['line 47', 'line 48', 'line 49']);
+  assert.deepEqual(b[0].after, ['line 50', 'line 51', 'line 52']);
   assert.deepEqual(fitAnswer(['a', 'b'], ['x', '']), ['x', 'b']);
   assert.equal(fitAnswer(['a', 'b'], ['x']), null);
   assert.equal(readAnswer('```json\n{"t":["a","b"]}\n```', 2).join(), 'a,b');

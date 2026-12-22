@@ -1,7 +1,7 @@
 // Penghubung aplikasi -> /api/translate (Vercel AI Gateway) untuk terjemahan subtitel otomatis.
 // Bagian murni (urai, potong, susun file) ada di subtr.js.
 import { transferKey, serverBase } from './pindah.js';
-import { cueTexts, batches, buildFile, fitAnswer } from './subtr.js';
+import { translateCues } from './subtr.js';
 
 const ERR = {
   kunci_belum_diatur: 'Terjemahan subtitle butuh kunci pemindahan di Vercel (AWK_TRANSFER_KEY), sama seperti fitur Tambah dari link.',
@@ -43,24 +43,7 @@ async function callApi(body, signal) {
   }
 }
 
-/**
- * Terjemahkan isi subtitel `src` ({ text, ext }) ke Indonesia. Hasil: isi file baru (SRT, atau ASS kalau
- * sumbernya ASS). onProg(selesai, total) dipanggil tiap kelompok baris selesai.
- */
-export async function translateSub(src, { title = '', onProg, signal } = {}) {
-  const texts = cueTexts(src.text, src.ext);
-  const parts = batches(texts);
-  const out = new Array(texts.length);
-  let done = 0, next = 0;
-  const worker = async () => {
-    while (next < parts.length) {
-      const p = parts[next++];
-      const j = await callApi({ lines: p.lines, ctx: p.ctx, title }, signal);
-      const t = fitAnswer(p.lines, j.t) || p.lines;
-      t.forEach((x, k) => { out[p.at + k] = x; });
-      onProg?.(++done, parts.length);
-    }
-  };
-  await Promise.all([worker(), worker()]);
-  return buildFile(src.text, src.ext, out);
+/** Terjemahkan isi subtitel `src` ({ text, ext }) ke Indonesia lewat server. Lihat translateCues. */
+export function translateSub(src, { title = '', onProg, signal } = {}) {
+  return translateCues(src, (body) => callApi(body, signal), { title, onProg });
 }

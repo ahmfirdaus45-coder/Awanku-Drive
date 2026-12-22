@@ -17,6 +17,7 @@ import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
+import { translateAll, makeTranslator } from './subs.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -461,6 +462,19 @@ async function main() {
     ? tidy(drive, Math.min(TIDY_MAX, SOFT - elapsed())).catch((e) => log('Merapikan file berhenti:', e.errorMessage || e.message))
     : Promise.resolve();
 
+  // Subtitle asing semua video diterjemahkan ke Indonesia lebih dulu (tanpa menunggu videonya dibuka)
+  const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
+    ? translateAll(drive, {
+      budget: Math.min(SUB_MAX, SOFT - elapsed()),
+      translate: makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
+      log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
+    }).then((r) => {
+      console.log(`AWK_SUBS ${JSON.stringify(r)}`);
+      log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
+      if (r.left > 0 && !r.stopped) output('subpending', '1');
+    }, (e) => log('Terjemahan subtitle berhenti:', e.errorMessage || e.message))
+    : Promise.resolve();
+
   const tried = new Set();
   let chained = false;
   for (;;) {
@@ -490,6 +504,7 @@ async function main() {
     if (elapsed() > SOFT) { chained = await chain('batas waktu'); break; }
   }
   await tidying;
+  await subbing;
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
     const left = await drive.jobs(0).then((l) => l.filter((j) => j.st === 'antre' || j.st === 'jalan'), () => []);
@@ -575,6 +590,7 @@ async function uploadVia(drive, file, opts) {
 }
 
 const TIDY_MAX = Number(env.AWK_TIDY_MIN || 45) * 60 * 1000;
+const SUB_MAX = Number(env.AWK_SUB_MIN ?? 300) * 60 * 1000;
 const TIDY_GAP = Number(env.AWK_TIDY_GAP ?? 2500);
 const HEAD_VIDEO = 24 * 1024 * 1024;
 const HEAD_IMAGE = 25 * 1024 * 1024;
