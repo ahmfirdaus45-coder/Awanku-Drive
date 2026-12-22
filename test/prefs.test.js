@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normPrefs, readPrefs, writePrefs, schemeOf, wifiHold, knowsNetType, DEFAULTS, PREF_KEY } from '../src/prefs.js';
+import { normPrefs, readPrefs, writePrefs, schemeOf, applyTheme, themeVars, wifiHold, knowsNetType, DEFAULTS, PREF_KEY } from '../src/prefs.js';
 
 const mem = () => {
   const m = new Map();
@@ -41,4 +41,19 @@ test('hanya Wi-Fi: menahan upload cuma saat pakai data seluler', () => {
   assert.equal(wifiHold({ ...DEFAULTS }, { type: 'cellular' }), false);
   assert.equal(knowsNetType({ type: 'wifi' }), true);
   assert.equal(knowsNetType({ effectiveType: '4g' }), false);
+});
+
+test('tema Terang/Gelap mengisi variabel light-dark() hasil build, Sistem menghapusnya', () => {
+  const props = new Map();
+  const doc = { documentElement: { style: { colorScheme: '', setProperty: (k, v) => props.set(k, v), removeProperty: (k) => props.delete(k) } } };
+  applyTheme('dark', doc);
+  assert.equal(doc.documentElement.style.colorScheme, 'dark');
+  assert.equal(props.get('--lightningcss-dark'), 'initial');
+  assert.equal(props.get('--lightningcss-light'), ' ');
+  applyTheme('light', doc);
+  assert.equal(props.get('--lightningcss-light'), 'initial');
+  assert.equal(props.get('--lightningcss-dark'), ' ');
+  applyTheme('system', doc);
+  assert.equal(props.size, 0);
+  assert.equal(themeVars('system'), null);
 });
