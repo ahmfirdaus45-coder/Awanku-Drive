@@ -6,6 +6,7 @@ import { hasNativePlayer, playNative, addNativeSub } from './nplayer.js';
 import { findSubs, toVtt } from './subs.js';
 import { pickSource, targetName } from './subtr.js';
 import { translateSub, trErrText } from './autosub.js';
+import { embeddedSub } from './mkvsub.js';
 import { attachZoom } from './zoom.js';
 import { openNote, canEditText } from './note.js';
 import { videoMime } from './mime.js';
@@ -2198,22 +2199,42 @@ export function startDrive(root, { onLogout }) {
   const subTrBusy = new Set();
   const subTrWarned = new Set();
   const subTrDone = new Set(); // file terjemahan yang sudah dibuat sesi ini (upload-nya mungkin belum selesai)
+  const NOSUB_KEY = 'awk_nosub'; // video yang sudah dicek tidak punya subtitel teks bawaan
+  const noSub = () => { try { return JSON.parse(localStorage.getItem(NOSUB_KEY) || '[]'); } catch { return []; } };
+  const markNoSub = (id) => { try { localStorage.setItem(NOSUB_KEY, JSON.stringify([id, ...noSub().filter((x) => x !== id)].slice(0, 500))); } catch {} };
   async function autoSub(it, L, show) {
-    if (!readPrefs().subTr || !L?.length || subTrBusy.has(it.id)) return;
-    const src = pickSource(L);
-    if (!src) return;
+    if (!readPrefs().subTr || subTrBusy.has(it.id)) return;
     const p = pid(it);
-    const name = targetName(it.n, src.ext);
-    if (subTrDone.has(p + '/' + name.toLowerCase())) return;
-    if ([...items.values()].some((x) => pid(x) === p && !x.t && x.n.toLowerCase() === name.toLowerCase())) return;
+    const exists = (n) => subTrDone.has(p + '/' + n.toLowerCase()) || [...items.values()].some((x) => pid(x) === p && !x.t && x.n.toLowerCase() === n.toLowerCase());
+    let src = null;
+    if (L?.length) {
+      src = pickSource(L);
+      if (!src || exists(targetName(it.n, src.ext))) return;
+    } else {
+      // Tidak ada subtitel terpisah: ambil subtitel teks bawaan MKV (biasanya bahasa Inggris)
+      if (!/\.mkv$/i.test(it.n) || !(it.s > 0) || noSub().includes(it.id)) return;
+      if (findSubs(it, [...items.values()].filter((x) => pid(x) === p)).length) return; // subtitel terpisah ada, cuma lambat dibaca
+      if (exists(targetName(it.n, 'ass')) || exists(targetName(it.n, 'srt'))) return;
+    }
     subTrBusy.add(it.id);
-    toast('Menerjemahkan subtitle ke bahasa Indonesia…');
     try {
+      if (!src) {
+        let said = false;
+        const t0 = Date.now();
+        src = await embeddedSub((off, len) => tg.readAt(it.id, off, len, false, 0), it.s, {
+          onProg: () => { if (!said && Date.now() - t0 > 4000) { said = true; toast('Mengambil subtitle dari dalam video…'); } },
+        }).catch((e) => { console.warn('subtitel bawaan', e); return undefined; });
+        if (src === null) markNoSub(it.id);
+        if (!src) return;
+      }
+      const name = targetName(it.n, src.ext);
+      if (exists(name)) return;
+      toast('Menerjemahkan subtitle ke bahasa Indonesia…');
       const text = await translateSub(src, { title: it.n.replace(/\.[^.]+$/, '') });
       const now = items.get(it.id);
       if (!now || now.t) return;
       // Dicek lagi: selama menerjemahkan, file yang sama bisa sudah dibuat dari HP/web lain
-      if ([...items.values()].some((x) => pid(x) === pid(now) && !x.t && x.n.toLowerCase() === name.toLowerCase())) return;
+      if (exists(name)) return;
       enqueueUp([new File([text], name, { type: 'text/plain' })], pid(now), null);
       subTrDone.add(pid(now) + '/' + name.toLowerCase());
       const ext = name.slice(name.lastIndexOf('.') + 1);
@@ -2228,6 +2249,7 @@ export function startDrive(root, { onLogout }) {
       subTrBusy.delete(it.id);
     }
   }
+
   /** Pasang subtitel di pemutar browser (<track> WebVTT). */
   function addTracks(vid, L) {
     L.forEach((s, i) => {
