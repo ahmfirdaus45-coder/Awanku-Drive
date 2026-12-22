@@ -446,7 +446,8 @@ export function startDrive(root, { onLogout }) {
     if (!st.loading) saveCache();
     let used = 0, count = 0;
     for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; count++; }
-    $('#qt').textContent = `${fmt(used)} terpakai · ${count} file · kapasitas tanpa batas`;
+    $('#qt').innerHTML = `<span class="qti">${ic('cloud')}</span><span class="qtx"><span class="qtr"><b>${esc(fmt(used))}</b><span class="qtb">Tanpa batas</span></span><small>terpakai · ${count} file</small></span>`;
+    $('#qt').setAttribute('aria-label', `${fmt(used)} terpakai, ${count} file, kapasitas tanpa batas. Lihat pemakaian penyimpanan`);
     const out = $('#out');
     // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
     thObs.disconnect();
