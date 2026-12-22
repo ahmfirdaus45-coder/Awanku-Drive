@@ -398,6 +398,32 @@ export async function unshare(key, ids) {
   return true;
 }
 
+/**
+ * Simpan daftar isi situs (JSON) di channel bagikan. Kalau sudah ada (oldId), pesannya disunting supaya
+ * alamat situs tidak berubah. Hasil: id pesan manifest.
+ */
+export async function publishManifest(key, json, oldId) {
+  const { p } = sharePeer(key);
+  const file = await client.uploadFile({ file: new File([json], 'awanku-situs.json', { type: 'application/json' }), workers: 1 });
+  const media = new Api.InputMediaUploadedDocument({
+    file,
+    mimeType: 'application/json',
+    attributes: [new Api.DocumentAttributeFilename({ fileName: 'awanku-situs.json' })],
+  });
+  const caption = '#awksite Daftar isi situs Awanku Drive. Jangan dihapus selama situs masih dipakai.';
+  if (oldId) {
+    try {
+      await retry(() => client.invoke(new Api.messages.EditMessage({ peer: p, id: Number(oldId), media, message: caption })));
+      return Number(oldId);
+    } catch (e) {
+      // Pesan lama sudah dihapus: buat baru (alamat situs ikut berubah)
+      if (!/MESSAGE_ID_INVALID|MESSAGE_EDIT_TIME_EXPIRED|MESSAGE_AUTHOR_REQUIRED/.test(e.errorMessage || '')) throw e;
+    }
+  }
+  const r = await retry(() => client.invoke(new Api.messages.SendMedia({ peer: p, media, message: caption, randomId: generateRandomLong() })));
+  return findMsgId(r);
+}
+
 export async function deleteItems(ids) {
   const msgIds = [];
   for (const id of ids) {

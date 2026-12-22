@@ -49,3 +49,9 @@
 .sch b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sch small{font-size:12px;color:var(--mut)}
 @media (max-width:640px){.ov.c:has(.dlg.shr){align-items:flex-end}.dlg.shr{width:100vw;max-height:88vh;border-radius:24px 24px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}}
+/* Publikasikan folder */
+.sopt.on{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
+.sstat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.sstat span{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:14px;background:var(--zone);font-size:11px;color:var(--mut)}
+.sstat b{font-size:14px;color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shr .btn.bad{color:var(--bad,#ff6b6b)}

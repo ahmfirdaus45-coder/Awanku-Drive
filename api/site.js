@@ -1,0 +1,251 @@
+// Situs & halaman folder dari Awanku Drive (lihat server/site.js).
+//
+//   GET  /w/<token>/<jalur>            -> file situs (atau halaman daftar untuk mode folder)
+//   POST /api/site?act=ids (X-Awk-Key) -> { fid: { id_pesan: file_id } }  dipakai aplikasi saat menerbitkan
+//
+// Disajikan lewat CDN Vercel dengan cache singkat (halaman 1 menit, aset 10 menit, diperbarui di latar),
+// jadi pengunjung berikutnya di wilayah yang sama tidak menunggu Telegram.
+import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
+import { sameKey } from './transfer.js';
+import { sigEncode } from '../server/sharelink.js';
+import {
+  SITE_SIG, decodeSite, parseManifest, resolve, listDir, typeOf, isHtml, cacheHeaders, SANDBOX_CSP, withBase, SITE_MAX_FILE,
+} from '../server/site.js';
+import { safeInline, fmtSize } from './share.js';
+
+const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
+const KEY = () => process.env.AWK_TRANSFER_KEY || '';
+
+export function signSite(payload, key) {
+  return sigEncode(crypto.createHmac('sha256', String(key)).update(SITE_SIG(payload)).digest());
+}
+export function checkSite(tok, key) {
+  const m = /^([\w-]{10,200})\.([\w-]{20,64})$/.exec(String(tok || ''));
+  if (!m || !key) return null;
+  const want = Buffer.from(signSite(m[1], key));
+  const got = Buffer.from(m[2]);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  return decodeSite(m[1]);
+}
+
+async function tg(method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${BOT()}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  return r.json().catch(() => ({ ok: false, description: `HTTP ${r.status}` }));
+}
+const docOf = (msg) => msg && (msg.document || msg.video || msg.audio || msg.animation || msg.voice || (msg.photo || []).slice(-1)[0]);
+
+// ---------- simpanan sementara di instance ----------
+const MAN_TTL = 60 * 1000; // manifest dibaca ulang tiap menit supaya "Perbarui situs" cepat terlihat
+const PATH_TTL = 50 * 60 * 1000; // alamat unduh Bot API berlaku minimal 1 jam
+const mans = new Map();
+const paths = new Map();
+const trim = (m, max) => { if (m.size > max) for (const k of m.keys()) { m.delete(k); if (m.size <= max) break; } };
+
+async function manifest(info) {
+  const key = `${info.c}:${info.m}`;
+  const hit = mans.get(key);
+  if (hit && hit.exp > Date.now()) return hit.man;
+  // Bot hanya bisa membaca pesan yang dia "lihat": teruskan pesan manifest ke channel yang sama sebentar
+  const f = await tg('forwardMessage', { chat_id: info.c, from_chat_id: info.c, message_id: info.m, disable_notification: true });
+  if (!f.ok) {
+    // Telegram sibuk: pakai salinan terakhir sampai 1 jam; pesan sudah dihapus: situs berhenti
+    if (hit && /retry|Too Many/i.test(f.description || '') && Date.now() - hit.exp < 3600e3) return hit.man;
+    mans.delete(key);
+    return null;
+  }
+  tg('deleteMessage', { chat_id: info.c, message_id: f.result.message_id }).catch(() => {});
+  const doc = docOf(f.result);
+  if (!doc?.file_id) return null;
+  const g = await tg('getFile', { file_id: doc.file_id });
+  if (!g.ok) return hit?.man || null;
+  const r = await fetch(`https://api.telegram.org/file/bot${BOT()}/${g.result.file_path}`);
+  if (!r.ok) return hit?.man || null;
+  const man = parseManifest(await r.text());
+  if (!man) return null;
+  trim(mans, 100);
+  mans.set(key, { man, exp: Date.now() + MAN_TTL });
+  return man;
+}
+
+async function filePath(fid) {
+  const hit = paths.get(fid);
+  if (hit && hit.exp > Date.now()) return hit.path;
+  const g = await tg('getFile', { file_id: fid });
+  if (!g.ok || !g.result?.file_path) return null;
+  trim(paths, 2000);
+  paths.set(fid, { path: g.result.file_path, exp: Date.now() + PATH_TTL });
+  return g.result.file_path;
+}
+
+// ---------- halaman ----------
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+
+function shell(title, body) {
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${esc(title)} · Awanku Drive</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0e1a;--card:#121829;--line:#222b44;--ink:#eef2ff;--mut:#93a0c0;--acc:#7c9cff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(1100px 520px at 50% -12%,#1d2a55 0,var(--bg) 62%);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:28px 16px}
+.w{width:min(100%,760px);margin:0 auto}
+.brand{display:flex;align-items:center;gap:9px;color:var(--mut);font-size:13px;margin-bottom:18px}
+.brand i{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,#7c9cff,#9b7bff);display:inline-block;box-shadow:0 4px 14px rgba(124,156,255,.4)}
+h1{font-size:22px;margin:0 0 4px;word-break:break-word}.m{color:var(--mut);margin:0 0 18px;font-size:13px}
+.crumb{display:flex;flex-wrap:wrap;gap:4px;font-size:13px;margin:0 0 14px;color:var(--mut)}.crumb a{color:var(--acc);text-decoration:none}
+.list{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+.row{display:flex;align-items:center;gap:12px;padding:13px 16px;border-top:1px solid var(--line);color:var(--ink);text-decoration:none}
+.row:first-child{border-top:0}.row:hover{background:rgba(124,156,255,.07)}
+.ic{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;background:#1a2340;color:var(--acc);font-size:16px}
+.ic.d{background:rgba(255,196,77,.14);color:#ffc44d}
+.n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s{color:var(--mut);font-size:12px;flex:none}
+.empty{padding:28px;text-align:center;color:var(--mut)}
+.f{margin-top:18px;color:var(--mut);font-size:12px;text-align:center}
+</style></head><body><main class="w"><div class="brand"><i></i>Awanku Drive</div>${body}<p class="f">Dibagikan dari Awanku Drive</p></main></body></html>`;
+}
+function send(res, code, html, extra = {}) {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('X-Robots-Tag', 'noindex');
+  for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
+  if (!extra['Cache-Control']) res.setHeader('Cache-Control', 'no-store');
+  return res.status(code).send(html);
+}
+const notFound = (res, t) => send(res, 404, shell('Tidak ditemukan', `<h1>Tidak ditemukan</h1><p class="m">${esc(t || 'Situs ini sudah tidak dipublikasikan, atau alamatnya salah.')}</p>`));
+
+function listPage(res, man, tok, dir) {
+  const { dirs, files } = listDir(man, dir);
+  const base = `/w/${tok}/`;
+  const segs = dir ? dir.split('/') : [];
+  const crumb = [`<a href="${base}">${esc(man.n)}</a>`, ...segs.map((s, i) => `<span>/</span><a href="${base}${encPath(segs.slice(0, i + 1).join('/'))}/">${esc(s)}</a>`)].join('');
+  const rows = [
+    ...dirs.map((d) => `<a class="row" href="${base}${encPath(dir ? `${dir}/${d}` : d)}/"><span class="ic d">&#128193;</span><span class="n">${esc(d)}</span></a>`),
+    ...files.map((f) => `<a class="row" href="${base}${encPath(f.path)}"${safeInline(typeOf(f.path)) ? ' target="_blank" rel="noopener"' : ' download'}><span class="ic">&#128196;</span><span class="n">${esc(f.name)}</span><span class="s">${esc(fmtSize(f.size))}</span></a>`),
+  ].join('');
+  const total = Object.values(man.f).reduce((a, v) => a + v[1], 0);
+  return send(res, 200, shell(dir ? segs[segs.length - 1] : man.n, `<h1>${esc(dir ? segs[segs.length - 1] : man.n)}</h1>
+<p class="m">${Object.keys(man.f).length} file · ${esc(fmtSize(total))}</p>${segs.length ? `<nav class="crumb">${crumb}</nav>` : ''}
+<div class="list">${rows || '<div class="empty">Folder ini kosong.</div>'}</div>`), cacheHeaders('x.html'));
+}
+
+async function serveFile(req, res, man, tok, path, { status = 200, index = false } = {}) {
+  const [fid] = man.f[path];
+  const loc = await filePath(fid);
+  if (!loc) return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  const site = man.md === 'site';
+  const html = site && isHtml(path);
+  const range = !html && req.headers.range;
+  const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: range ? { Range: range } : {} });
+  if (!up.ok && up.status !== 206) { paths.delete(fid); return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.'); }
+  let type = typeOf(path);
+  if (!site && !safeInline(type)) {
+    // Mode folder: hanya jenis aman yang ditampilkan, sisanya diunduh
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`);
+    type = 'application/octet-stream';
+  }
+  res.statusCode = up.status === 206 ? 206 : status;
+  res.setHeader('Content-Type', type);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', SANDBOX_CSP);
+  // Halaman di sandbox punya asal "null": modul JS, font, dan fetch ke situs sendiri butuh izin CORS
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Accept-Ranges', html ? 'none' : 'bytes');
+  if (!site) res.setHeader('X-Robots-Tag', 'noindex');
+  const ch = cacheHeaders(path);
+  if (range || status !== 200) res.setHeader('Cache-Control', 'no-store');
+  else for (const [k, v] of Object.entries(ch)) res.setHeader(k, v);
+  if (html) {
+    let text = await up.text();
+    if (index) {
+      const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+      text = withBase(text, `/w/${tok}/${encPath(dir.replace(/\/$/, ''))}${dir ? '/' : ''}`);
+    }
+    return res.end(req.method === 'HEAD' ? undefined : text);
+  }
+  for (const h of ['content-length', 'content-range']) { const v = up.headers.get(h); if (v) res.setHeader(h, v); }
+  if (req.method === 'HEAD' || !up.body) return res.end();
+  Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
+}
+
+// ---------- file_id untuk aplikasi ----------
+async function readBody(req) {
+  if (req.body && typeof req.body === 'object') return req.body;
+  if (typeof req.body === 'string') { try { return JSON.parse(req.body); } catch { return {}; } }
+  let s = '';
+  for await (const c of req) { s += c; if (s.length > 200000) break; }
+  try { return JSON.parse(s); } catch { return {}; }
+}
+
+/**
+ * file_id Bot API untuk pesan yang baru dikirim aplikasi ke channel bot. Diambil dari antrean kabar bot
+ * (getUpdates: tidak kena batas 20 pesan/menit per channel). Yang tidak ada di antrean diteruskan satu per satu.
+ */
+export async function collectIds(c, ids, { forwardMax = 10 } = {}) {
+  const want = new Set(ids.map(Number));
+  const fid = {};
+  let offset;
+  for (let round = 0; round < 30 && want.size; round++) {
+    const u = await tg('getUpdates', { offset, timeout: 0, limit: 100, allowed_updates: ['channel_post', 'edited_channel_post'] });
+    if (!u.ok || !u.result?.length) break;
+    for (const x of u.result) {
+      offset = x.update_id + 1;
+      const msg = x.channel_post || x.edited_channel_post;
+      if (!msg || String(msg.chat?.id) !== String(c) || !want.has(msg.message_id)) continue;
+      const d = docOf(msg);
+      if (d?.file_id && (d.file_size || 0) <= SITE_MAX_FILE) { fid[msg.message_id] = d.file_id; want.delete(msg.message_id); }
+    }
+  }
+  if (offset) await tg('getUpdates', { offset, timeout: 0, limit: 1 }).catch(() => {});
+  let n = 0;
+  for (const id of want) {
+    if (n++ >= forwardMax) break;
+    const f = await tg('forwardMessage', { chat_id: c, from_chat_id: c, message_id: id, disable_notification: true });
+    if (!f.ok) continue;
+    tg('deleteMessage', { chat_id: c, message_id: f.result.message_id }).catch(() => {});
+    const d = docOf(f.result);
+    if (d?.file_id && (d.file_size || 0) <= SITE_MAX_FILE) fid[id] = d.file_id;
+  }
+  return fid;
+}
+
+export default async function handler(req, res) {
+  const q = req.query || {};
+  if (q.act) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'X-Awk-Key, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (!KEY()) return res.status(503).json({ error: 'kunci_belum_diatur' });
+    if (!sameKey(req.headers['x-awk-key'], KEY())) return res.status(401).json({ error: 'kunci_salah' });
+    if (!BOT()) return res.status(503).json({ error: 'bot_belum_diatur' });
+    if (q.act === 'ids' && req.method === 'POST') {
+      const b = await readBody(req);
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
+      if (!/^-100\d{5,20}$/.test(String(b.c || '')) || !ids.length) return res.status(400).json({ error: 'permintaan_salah' });
+      return res.status(200).json({ fid: await collectIds(String(b.c), ids, { forwardMax: Number(b.fw) || 10 }) });
+    }
+    return res.status(400).json({ error: 'permintaan_salah' });
+  }
+  const tok = String(q.t || '');
+  const info = checkSite(tok, KEY());
+  if (!info || !BOT()) return notFound(res);
+  let p = String(q.p || '');
+  try { p = decodeURIComponent(p); } catch {}
+  try {
+    const man = await manifest(info);
+    if (!man) return notFound(res);
+    const r = resolve(man, p);
+    if (r.file) return await serveFile(req, res, man, tok, r.file, { index: !!r.index });
+    if (r.list != null) return listPage(res, man, tok, r.list);
+    if (r.page) return await serveFile(req, res, man, tok, r.page, { status: 404 });
+    return notFound(res, 'Halaman ini tidak ada di situs.');
+  } catch (e) {
+    console.error('situs', e);
+    if (!res.headersSent) return notFound(res, 'Situs tidak bisa dibuka sekarang. Coba lagi sebentar lagi.');
+    return res.destroy();
+  }
+}

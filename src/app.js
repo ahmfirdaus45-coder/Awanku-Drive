@@ -19,6 +19,7 @@ import { bgSet, bgKept, onBgWarn } from './bg.js';
 import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js';
 import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
+import { openSite, siteOf, SITE_LIMIT } from './site.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut, upRec, fromUpRec, parseCmd, cmdText } from './live.js';
 import { esc, ic, kind, look, typeName, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
@@ -785,6 +786,7 @@ export function startDrive(root, { onLogout }) {
       ? { i: 'offline', t: 'Hapus dari offline', f: () => removeOffline(it.id).then(() => toast(`"${it.n}" tidak lagi tersedia offline`)) }
       : { i: 'offline', t: 'Tersedia offline', f: () => toOffline(it) });
     if (it.k === 'file' && !it.broken) A.push({ i: 'link', t: 'Bagikan link', f: () => linkDlg(it) });
+    if (it.k === 'folder') A.push({ i: 'globe', t: siteOf(it.id) ? 'Situs & link folder (aktif)' : 'Publikasikan sebagai situs/link', f: () => siteDlg(it) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
     A.push(
       { i: 'edit', t: 'Ganti nama', f: () => renameDlg(it) },
@@ -1941,6 +1943,20 @@ export function startDrive(root, { onLogout }) {
     return openOfflineExternal(id);
   }
   const shareSet = (back) => openShareSettings({ ov, showOv, close: closeDlg, toast, confirm: confirmD, back });
+  /** Semua file di dalam folder (termasuk subfolder) dengan jalur relatif, untuk Publikasikan folder. */
+  function siteFiles(f) {
+    const rel = (x) => {
+      const o = [x.n];
+      let p = par(x), n = 0;
+      while (p && p.id !== f.id && n++ < 64) { o.unshift(p.n); p = par(p); }
+      return o.join('/');
+    };
+    return desc(f.id).filter((x) => x.k === 'file' && !x.vh && alive(x)).map((x) => {
+      const why = x.broken ? 'broken' : (x.pieces || 1) > 1 || (x.s || 0) > SITE_LIMIT ? 'big' : '';
+      return { id: x.id, path: rel(x), s: x.s || 0, e: x.e || 0, ok: !why, why };
+    });
+  }
+  const siteDlg = (f) => openSite(f, siteFiles(f), { ov, showOv, close: closeDlg, toast, confirm: confirmD, settings: () => shareSet(() => siteDlg(f)) });
   const linkDlg = (it) => openShare(it, { ov, showOv, close: closeDlg, toast, confirm: confirmD, settings: () => shareSet(() => linkDlg(it)) });
   const offlineDlg = () => openOfflineList({ ov, showOv, close: closeDlg, toast, confirm: confirmD, open: openOffline });
   function openLocal(j) {

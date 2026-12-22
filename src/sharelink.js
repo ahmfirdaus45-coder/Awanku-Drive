@@ -42,11 +42,11 @@ export function shareSummary() {
   return 'Atur channel publik atau bot untuk link';
 }
 
-const ext = (url) => {
+export const ext = (url) => {
   if (native) return Opener.openUrl({ url }).catch(() => {});
   window.open(url, '_blank', 'noopener');
 };
-async function copy(text, toast) {
+export async function copy(text, toast) {
   try { await navigator.clipboard.writeText(text); toast('Link disalin'); } catch {
     const t = Object.assign(document.createElement('textarea'), { value: text });
     document.body.appendChild(t); t.select();
@@ -54,7 +54,7 @@ async function copy(text, toast) {
     t.remove();
   }
 }
-async function sendOut(text, title, toast) {
+export async function sendOut(text, title, toast) {
   if (native) { try { await Opener.shareText({ text, title }); return; } catch {} }
   if (navigator.share) { try { await navigator.share({ title, url: text }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
   copy(text, toast);
