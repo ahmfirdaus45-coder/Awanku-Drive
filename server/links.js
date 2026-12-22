@@ -33,6 +33,13 @@ export function classify(input) {
   if (host === '1drv.ms' || host === 'onedrive.live.com' || host === 'my.microsoftpersonalcontent.com') {
     return { kind: 'onedrive', url: u.href, label: 'OneDrive' };
   }
+  if (host.endsWith('.sharepoint.com')) {
+    // OneDrive kantor/kampus (SharePoint). Link "siapa saja yang punya link" bisa diunduh langsung dengan download=1;
+    // link biasa (/r/ atau tanpa token) butuh login akun kampus dan akan ditolak dengan pesan jelas.
+    u.searchParams.delete('web');
+    u.searchParams.set('download', '1');
+    return { kind: 'direct', url: u.href, label: 'OneDrive kampus/kantor', ms: true };
+  }
   if (host === 'mega.nz' || host === 'mega.co.nz') {
     // Kunci ada di bagian # (tidak pernah dikirim ke server Mega oleh browser, tapi dipakai megadl)
     if (!u.hash || u.hash.length < 10) return null;

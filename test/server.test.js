@@ -405,3 +405,20 @@ test('link OneDrive dikenali', async () => {
   const { oneShareId } = await import('../server/sources.js');
   assert.equal(oneShareId('https://1drv.ms/f/s!Ab'), 'u!aHR0cHM6Ly8xZHJ2Lm1zL2YvcyFBYg');
 });
+
+test('link SharePoint diberi download=1; halaman web tidak dianggap file', async () => {
+  const c = classify('https://untirta-my.sharepoint.com/:v:/r/personal/x/Documents/a.mp4?csf=1&web=1&e=abc');
+  assert.equal(c.kind, 'direct');
+  assert.ok(c.ms);
+  assert.equal(new URL(c.url).searchParams.get('download'), '1');
+  assert.equal(new URL(c.url).searchParams.get('web'), null);
+  const { notWebPage } = await import('../server/sources.js');
+  const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
+  const f = path.join(d, 'stream.aspx');
+  await fs.writeFile(f, '\n<!DOCTYPE html><html><body>login</body></html>');
+  await assert.rejects(notWebPage([{ abs: f, name: 'stream.aspx', rel: [] }], c), /perlu login/);
+  const g = path.join(d, 'video.mp4');
+  await fs.writeFile(g, Buffer.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70]));
+  await notWebPage([{ abs: g, name: 'video.mp4', rel: [] }], c);
+  await fs.rm(d, { recursive: true, force: true });
+});

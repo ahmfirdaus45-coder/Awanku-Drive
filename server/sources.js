@@ -311,7 +311,7 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
   return {
     title: guess || c.label,
     folder: false,
-    entries: [{ key: `u:${c.url}`, rel: [], name: null, size: null, fetch: async (dir, o) => { await aria2(c.url, dir, o); return walk(dir); } }],
+    entries: [{ key: `u:${c.url}`, rel: [], name: null, size: null, fetch: async (dir, o) => { await aria2(c.url, dir, o); const files = await walk(dir); await notWebPage(files, c); return files; } }],
   };
 }
 
@@ -422,4 +422,20 @@ async function oneDrive(link, { signal, log = console.log, f = fetch } = {}) {
   }
   const x = { id: root.id, driveId, name: root.name, size: root.size ?? null, rel: [] };
   return { title: root.name || 'File OneDrive', folder: false, entries: [{ key: `o:${root.id}`, rel: [], name: x.name, size: x.size, fetch: (dir, o) => odFetch(od, x, dir, o) }] };
+}
+
+
+/**
+ * Link yang ternyata membuka halaman web (halaman login, pemutar video, "file tidak ditemukan"), bukan file:
+ * jangan diunggah sebagai file sampah, beri tahu alasannya.
+ */
+export async function notWebPage(files, c = {}) {
+  if (files.length !== 1 || (await fs.stat(files[0].abs)).size > 5 * 1024 * 1024) return;
+  const fh = await fs.open(files[0].abs, 'r');
+  let head;
+  try { const b = Buffer.alloc(512); const { bytesRead } = await fh.read(b, 0, 512, 0); head = b.subarray(0, bytesRead).toString('utf8').trimStart().toLowerCase(); } finally { await fh.close(); }
+  if (!/^(<!doctype html|<html|<\?xml[^>]*>\s*<html)/.test(head) && !/\.aspx?$/i.test(files[0].name)) return;
+  throw new Error(c.ms
+    ? 'Link OneDrive kampus/kantor ini perlu login, jadi yang terbuka halaman web, bukan file. Bagikan ulang dengan "Siapa saja yang memiliki tautan", lalu tempel link barunya.'
+    : 'Link ini membuka halaman web, bukan file. Pakai link unduhan langsung atau link berbagi yang bisa dibuka tanpa login.');
 }
