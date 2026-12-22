@@ -108,6 +108,9 @@ public class NativePlayerPlugin extends Plugin {
     private TextView errText;
     private OnBackPressedCallback backCb;
     private String curId;
+    private String curName;
+    private long curSize;
+    private List<Sub> curSubs = new ArrayList<>();
     // Episode berikutnya: nama video sesudahnya (null kalau tidak ada) dan apakah diputar otomatis
     private String nextName;
     private boolean autoNext;
@@ -367,34 +370,10 @@ public class NativePlayerPlugin extends Plugin {
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
         player.setHandleAudioBecomingNoisy(true);
 
-        DefaultExtractorsFactory ef = new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true);
-        MediaItem.Builder mb = new MediaItem.Builder()
-            .setUri(Uri.parse("awk://file/" + Uri.encode(id) + "/" + Uri.encode(name)));
-        MediaSource src;
-        if (subs == null || subs.isEmpty()) {
-            src = new ProgressiveMediaSource.Factory(() -> new TgDataSource(this, id, size), ef)
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
-                .createMediaSource(mb.build());
-        } else {
-            // Subtitel terpisah: dikirim sebagai data: URI (DefaultDataSource membacanya sendiri);
-            // video tetap lewat TgDataSource (skema awk:// diteruskan ke sumber dasar).
-            List<MediaItem.SubtitleConfiguration> sc = new ArrayList<>();
-            for (int i = 0; i < subs.size(); i++) {
-                Sub sb = subs.get(i);
-                String b64 = Base64.encodeToString(sb.text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-                sc.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse("data:" + sb.mime + ";base64," + b64))
-                    .setMimeType(sb.mime)
-                    .setLanguage(sb.lang.isEmpty() ? null : sb.lang)
-                    .setLabel(sb.label.isEmpty() ? "Subtitel " + (i + 1) : sb.label)
-                    .setSelectionFlags(i == 0 ? C.SELECTION_FLAG_DEFAULT : 0)
-                    .build());
-            }
-            mb.setSubtitleConfigurations(sc);
-            src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, new TgDataSource(this, id, size)), ef)
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
-                .createMediaSource(mb.build());
-        }
-        player.setMediaSource(src);
+        curName = name;
+        curSize = size;
+        curSubs = subs == null ? new ArrayList<>() : new ArrayList<>(subs);
+        player.setMediaSource(source(a, id, name, size, curSubs));
         if (startMs > 0) player.seekTo(startMs);
         player.addListener(new Player.Listener() {
             @Override
@@ -475,6 +454,67 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     /** Tutup video ini dan minta aplikasi web memutar video berikutnya. */
+    /** Sumber video + subtitel terpisah (subtitel pertama jadi bawaan). */
+    private MediaSource source(Activity a, String id, String name, long size, List<Sub> subs) {
+        DefaultExtractorsFactory ef = new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true);
+        MediaItem.Builder mb = new MediaItem.Builder()
+            .setUri(Uri.parse("awk://file/" + Uri.encode(id) + "/" + Uri.encode(name)));
+        MediaSource src;
+        if (subs == null || subs.isEmpty()) {
+            src = new ProgressiveMediaSource.Factory(() -> new TgDataSource(this, id, size), ef)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
+                .createMediaSource(mb.build());
+        } else {
+            // Subtitel terpisah: dikirim sebagai data: URI (DefaultDataSource membacanya sendiri);
+            // video tetap lewat TgDataSource (skema awk:// diteruskan ke sumber dasar).
+            List<MediaItem.SubtitleConfiguration> sc = new ArrayList<>();
+            for (int i = 0; i < subs.size(); i++) {
+                Sub sb = subs.get(i);
+                String b64 = Base64.encodeToString(sb.text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                sc.add(new MediaItem.SubtitleConfiguration.Builder(Uri.parse("data:" + sb.mime + ";base64," + b64))
+                    .setMimeType(sb.mime)
+                    .setLanguage(sb.lang.isEmpty() ? null : sb.lang)
+                    .setLabel(sb.label.isEmpty() ? "Subtitel " + (i + 1) : sb.label)
+                    .setSelectionFlags(i == 0 ? C.SELECTION_FLAG_DEFAULT : 0)
+                    .build());
+            }
+            mb.setSubtitleConfigurations(sc);
+            src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, new TgDataSource(this, id, size)), ef)
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
+                .createMediaSource(mb.build());
+        }
+        return src;
+    }
+
+    /**
+     * Tambah subtitel saat video sedang diputar (mis. terjemahan Indonesia yang baru selesai dibuat) dan
+     * langsung tampilkan. Posisi tonton tetap; video hanya memuat ulang sebentar.
+     */
+    @PluginMethod
+    public void addSub(PluginCall call) {
+        String id = call.getString("id");
+        String t = call.getString("data", "");
+        Activity a = getActivity();
+        if (id == null || t == null || t.isEmpty() || a == null) {
+            call.reject("Data subtitel tidak lengkap");
+            return;
+        }
+        Sub sb = new Sub(t, call.getString("mime", "application/x-subrip"), call.getString("label", ""), call.getString("lang", ""));
+        a.runOnUiThread(() -> {
+            if (player == null || !id.equals(curId)) {
+                call.resolve(new JSObject().put("added", false));
+                return;
+            }
+            curSubs.add(0, sb);
+            long pos = player.getCurrentPosition();
+            boolean go = player.getPlayWhenReady();
+            player.setMediaSource(source(a, curId, curName, curSize, curSubs), pos);
+            player.prepare();
+            player.setPlayWhenReady(go);
+            call.resolve(new JSObject().put("added", true));
+        });
+    }
+
     private void playNext() {
         if (nextName == null || curId == null) return;
         goNext = true;

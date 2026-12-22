@@ -83,6 +83,7 @@ export function mountSettings(el, h) {
   ${group('Pemutar video',
     sw('resume', 'play', 'Lanjutkan dari terakhir ditonton', 'Video dibuka lagi dari posisi terakhir kamu berhenti.', P.resume)
     + sw('autoNext', 'video', 'Putar berikutnya otomatis', 'Selesai satu video, video berikutnya di folder yang sama diputar setelah hitung mundur 5 detik. Lagu juga lanjut ke lagu berikutnya.', P.autoNext)
+    + sw('subTr', 'video', 'Terjemahkan subtitle otomatis', 'Video yang subtitlenya cuma bahasa asing (Inggris, dll.) dibuatkan subtitle bahasa Indonesia yang santai, disimpan di folder yang sama sebagai file .id.srt.', P.subTr)
     + link('clearpos', 'clock', 'Hapus riwayat tontonan', 'Semua video mulai lagi dari awal.'))}
   ${group('Penyimpanan',
     link('storage', 'cloud', 'Pemakaian Drive', `${fmt(u.used)} terpakai · ${u.files} file · kapasitas tanpa batas`)
@@ -126,7 +127,7 @@ export function mountSettings(el, h) {
     if (a === 'view') { h.setView(v); return paint(); }
     if (a === 'sort') { h.setSort(v); return paint(); }
     if (a === 'upMax') { writePrefs({ upMax: Number(v) }); cfgChanged(); h.onPrefs(); return paint(); }
-    if (a === 'wifiOnly' || a === 'resume' || a === 'autoUpd' || a === 'autoNext') {
+    if (a === 'wifiOnly' || a === 'resume' || a === 'autoUpd' || a === 'autoNext' || a === 'subTr') {
       const P = writePrefs({ [a]: !readPrefs()[a] });
       cfgChanged();
       if (a === 'wifiOnly') { h.onPrefs(); h.toast(P.wifiOnly ? 'Upload hanya jalan lewat Wi-Fi' : 'Upload juga jalan lewat data seluler'); }

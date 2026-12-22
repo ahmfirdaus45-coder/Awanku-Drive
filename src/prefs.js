@@ -3,7 +3,7 @@
 export const PREF_KEY = 'awk_set';
 export const UP_CHOICES = [1, 2, 3, 5];
 export const THEMES = ['system', 'light', 'dark'];
-export const DEFAULTS = Object.freeze({ theme: 'system', upMax: 3, wifiOnly: false, resume: true, autoUpd: true, autoNext: true });
+export const DEFAULTS = Object.freeze({ theme: 'system', upMax: 3, wifiOnly: false, resume: true, autoUpd: true, autoNext: true, subTr: true });
 
 /** Rapikan isi tersimpan: nilai yang rusak atau tidak dikenal kembali ke bawaan. */
 export function normPrefs(raw) {
@@ -15,6 +15,7 @@ export function normPrefs(raw) {
     resume: typeof r.resume === 'boolean' ? r.resume : DEFAULTS.resume,
     autoUpd: typeof r.autoUpd === 'boolean' ? r.autoUpd : DEFAULTS.autoUpd,
     autoNext: typeof r.autoNext === 'boolean' ? r.autoNext : DEFAULTS.autoNext,
+    subTr: typeof r.subTr === 'boolean' ? r.subTr : DEFAULTS.subTr,
   };
 }
 
