@@ -15,7 +15,7 @@ export function splitLinks(text, max = 20) {
 
 /**
  * Jenis link -> { kind, url, label }.
- * kind: gdrive | gdrive-folder | onedrive | mega | direct (Dropbox & Pixeldrain diubah jadi link langsung)
+ * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | direct (Dropbox & Pixeldrain diubah jadi link langsung)
  */
 export function classify(input) {
   let u;
@@ -34,11 +34,9 @@ export function classify(input) {
     return { kind: 'onedrive', url: u.href, label: 'OneDrive' };
   }
   if (host.endsWith('.sharepoint.com')) {
-    // OneDrive kantor/kampus (SharePoint). Link "siapa saja yang punya link" bisa diunduh langsung dengan download=1;
-    // link biasa (/r/ atau tanpa token) butuh login akun kampus dan akan ditolak dengan pesan jelas.
-    u.searchParams.delete('web');
-    u.searchParams.set('download', '1');
-    return { kind: 'direct', url: u.href, label: 'OneDrive kampus/kantor', ms: true };
+    // OneDrive kantor/kampus (SharePoint). Link "siapa saja yang punya link" dibuka sebagai tamu (cookie tamu),
+    // lalu isinya dibaca lewat API SharePoint. Link yang perlu login ditolak dengan pesan jelas.
+    return { kind: 'sharepoint', url: u.href, label: 'OneDrive kampus/kantor', ms: true };
   }
   if (host === 'mega.nz' || host === 'mega.co.nz') {
     // Kunci ada di bagian # (tidak pernah dikirim ke server Mega oleh browser, tapi dipakai megadl)

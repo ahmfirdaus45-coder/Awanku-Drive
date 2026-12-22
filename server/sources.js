@@ -297,6 +297,7 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
     return { title: name || 'File Google Drive', folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, cred, dir, o) }] };
   }
   if (c.kind === 'onedrive') return oneDrive(link, { signal, log });
+  if (c.kind === 'sharepoint') return sharePoint(link, { signal, log });
   if (c.kind === 'mega') {
     const isFolder = /\/folder\//.test(c.url) || /^#F!/.test(new URL(c.url).hash);
     return {
@@ -438,4 +439,89 @@ export async function notWebPage(files, c = {}) {
   throw new Error(c.ms
     ? 'Link OneDrive kampus/kantor ini perlu login, jadi yang terbuka halaman web, bukan file. Bagikan ulang dengan "Siapa saja yang memiliki tautan", lalu tempel link barunya.'
     : 'Link ini membuka halaman web, bukan file. Pakai link unduhan langsung atau link berbagi yang bisa dibuka tanpa login.');
+}
+
+
+// ---------- OneDrive kampus/kantor (SharePoint), link "siapa saja yang memiliki tautan" ----------
+// Membuka link sebagai tamu memberi cookie FedAuth (lewat guestaccess.aspx); dengan cookie itu API SharePoint
+// /_api/v2.0 bisa membaca isi folder dan memberi alamat unduhan sementara. Link tidak dicatat ke log.
+async function spGuest(link, { signal, f = fetch } = {}) {
+  let jar = new Map();
+  let url = link;
+  for (let i = 0; i < 10; i++) {
+    const r = await f(url, { signal, redirect: 'manual', headers: { 'User-Agent': 'Mozilla/5.0 AwankuDrive', Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
+    for (const sc of r.headers.getSetCookie?.() || []) {
+      const kv = sc.split(';')[0];
+      const at = kv.indexOf('=');
+      if (at > 0) jar.set(kv.slice(0, at).trim(), kv.slice(at + 1));
+    }
+    const loc = r.headers.get('location');
+    if (!loc) break;
+    if (/login\.microsoftonline\.com|\/_forms\/|authenticate\.aspx/i.test(loc)) break; // diminta login
+    url = new URL(loc, url).href;
+  }
+  if (!jar.has('FedAuth')) throw new Error('Link OneDrive kampus/kantor ini perlu login. Bagikan ulang dengan "Siapa saja yang memiliki tautan" (kalau kampus mengizinkan), lalu tempel link barunya.');
+  return [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+function spClient(link, f = fetch) {
+  const origin = new URL(link).origin;
+  let cookie = null;
+  const get = async (pathOrUrl, { signal, raw = false } = {}) => {
+    for (let a = 0; ; a++) {
+      cookie ||= await spGuest(link, { signal, f });
+      const url = pathOrUrl.startsWith('http') ? pathOrUrl : origin + pathOrUrl;
+      const r = await f(url, { signal, redirect: raw ? 'manual' : 'follow', headers: { 'User-Agent': 'Mozilla/5.0 AwankuDrive', Cookie: cookie, Accept: 'application/json' } });
+      if ((r.status === 401 || r.status === 403) && a < 1) { cookie = null; continue; }
+      if (r.status === 429 || r.status === 503) { if (a < 5) { await new Promise((ok) => setTimeout(ok, 3000 * (a + 1))); continue; } }
+      if (raw) return r;
+      if (!r.ok) throw Object.assign(new Error(r.status === 404 ? 'Isi link OneDrive kampus tidak ditemukan' : `OneDrive kampus menolak (HTTP ${r.status})`), { http: r.status });
+      return r.json();
+    }
+  };
+  return { get };
+}
+
+const SP_SEL = '$select=id,name,size,file,folder,parentReference';
+
+async function spList(sp, driveId, itemId, { signal, rel = [], depth = 0 } = {}) {
+  const out = [];
+  let url = `/_api/v2.0/drives/${driveId}/items/${itemId}/children?$top=500&${SP_SEL}`;
+  while (url) {
+    const j = await sp.get(url, { signal });
+    for (const it of j.value || []) {
+      if (it.folder) {
+        if (depth < 30) out.push(...await spList(sp, driveId, it.id, { signal, rel: [...rel, it.name], depth: depth + 1 }));
+      } else out.push({ id: it.id, driveId, name: it.name, size: it.size ?? null, rel });
+    }
+    url = j['@odata.nextLink'] || null;
+  }
+  return out;
+}
+
+async function spFetch(sp, x, dir, o = {}) {
+  // Alamat unduhan sementara: /content mengarahkan ke alamat bertoken yang bisa diunduh tanpa cookie
+  const r = await sp.get(`/_api/v2.0/drives/${x.driveId}/items/${x.id}/content`, { ...o, raw: true });
+  const loc = r.headers.get('location');
+  if (!loc) throw new Error(`OneDrive kampus tidak memberi alamat unduhan (HTTP ${r.status})`);
+  await aria2(loc, dir, { ...o, name: safeName(x.name || x.id) });
+  return walk(dir);
+}
+
+async function sharePoint(link, { signal, log = console.log, f = fetch } = {}) {
+  const sp = spClient(link, f);
+  const root = await sp.get(`/_api/v2.0/shares/${oneShareId(link)}/driveItem?${SP_SEL}`, { signal });
+  const driveId = root.parentReference?.driveId;
+  if (!driveId) throw new Error('OneDrive kampus tidak memberi data folder untuk link ini');
+  if (root.folder) {
+    const files = await spList(sp, driveId, root.id, { signal });
+    log(`Folder OneDrive kampus "${root.name}": ${files.length} file`);
+    return {
+      title: root.name || 'Folder OneDrive',
+      folder: true,
+      entries: files.map((x) => ({ key: `s:${x.id}`, rel: x.rel, name: x.name, size: x.size, fetch: (dir, o) => spFetch(sp, x, dir, o) })),
+    };
+  }
+  const x = { id: root.id, driveId, name: root.name, size: root.size ?? null, rel: [] };
+  return { title: root.name || 'File OneDrive', folder: false, entries: [{ key: `s:${root.id}`, rel: [], name: x.name, size: x.size, fetch: (dir, o) => spFetch(sp, x, dir, o) }] };
 }

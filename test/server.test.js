@@ -406,12 +406,10 @@ test('link OneDrive dikenali', async () => {
   assert.equal(oneShareId('https://1drv.ms/f/s!Ab'), 'u!aHR0cHM6Ly8xZHJ2Lm1zL2YvcyFBYg');
 });
 
-test('link SharePoint diberi download=1; halaman web tidak dianggap file', async () => {
+test('link SharePoint dikenali; halaman web tidak dianggap file', async () => {
   const c = classify('https://untirta-my.sharepoint.com/:v:/r/personal/x/Documents/a.mp4?csf=1&web=1&e=abc');
-  assert.equal(c.kind, 'direct');
+  assert.equal(c.kind, 'sharepoint');
   assert.ok(c.ms);
-  assert.equal(new URL(c.url).searchParams.get('download'), '1');
-  assert.equal(new URL(c.url).searchParams.get('web'), null);
   const { notWebPage } = await import('../server/sources.js');
   const d = await fs.mkdtemp(path.join(os.tmpdir(), 'awk-'));
   const f = path.join(d, 'stream.aspx');
