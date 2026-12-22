@@ -104,6 +104,9 @@ final class PlayerUi {
 
     private boolean shown = true, locked, scrubbing, remain, orientDone, released;
     private int resize;
+    // Lapisan subtitel tetap (seperti YouTube): selalu seukuran video saat "Pas layar", jadi saat video
+    // di-zoom / dicubit ke "Isi layar" yang membesar hanya videonya; posisi & ukuran subtitel tidak berubah.
+    private AspectRatioFrameLayout subFrame;
     private long bufferingSince;
     private long lastSeekAt;
     private int seekSide;
@@ -170,6 +173,7 @@ final class PlayerUi {
         @Override
         public void onVideoSizeChanged(VideoSize vs) {
             orient(vs);
+            fitSubs(vs);
         }
 
         @Override
@@ -196,6 +200,7 @@ final class PlayerUi {
         view.setResizeMode(resize);
         SubtitleView sv = view.getSubtitleView();
         if (sv != null) {
+            detachSubs(sv);
             sv.setStyle(new CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
                 CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, Typeface.create("sans-serif-medium", Typeface.NORMAL)));
             sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.08f);
@@ -844,6 +849,32 @@ final class PlayerUi {
     }
 
     /** Video melebar: langsung layar penuh mendatar (tetap ikut sensor, bisa dibalik). */
+    /**
+     * Pindahkan SubtitleView keluar dari bingkai video PlayerView (bingkai itu ikut membesar melewati layar
+     * saat mode "Isi layar", sehingga subtitel ikut membesar dan terpotong di bawah) ke lapisan sendiri
+     * yang selalu memakai ukuran "Pas layar".
+     */
+    private void detachSubs(SubtitleView sv) {
+        if (!(sv.getParent() instanceof ViewGroup)) return;
+        ViewGroup old = (ViewGroup) sv.getParent();
+        old.removeView(sv);
+        subFrame = new AspectRatioFrameLayout(a);
+        subFrame.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        subFrame.setClickable(false);
+        subFrame.setFocusable(false);
+        subFrame.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Tepat di atas bingkai video, di bawah kontrol & lapisan lain
+        int at = view.indexOfChild(old);
+        if (at < 0) at = view.indexOfChild((View) old.getParent());
+        view.addView(subFrame, at < 0 ? 0 : at + 1,
+            new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+    }
+
+    private void fitSubs(VideoSize vs) {
+        if (subFrame == null || vs.width <= 0 || vs.height <= 0) return;
+        subFrame.setAspectRatio(vs.width * vs.pixelWidthHeightRatio / vs.height);
+    }
+
     private void orient(VideoSize vs) {
         if (orientDone || vs.width <= 0 || vs.height <= 0) return;
         orientDone = true;
