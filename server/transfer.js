@@ -31,7 +31,8 @@ const SAVE_MS = Number(env.AWK_SAVE_MS || 10000);
 const QUOTA_WAIT = 345 * MIN; // jeda sebelum file yang kena batas unduhan dicoba lagi (jadwal berkala tiap 6 jam)
 const QUOTA_ROUNDS = 4;
 // 16 bagian lewat 1+4 sambungan: tanpa jeda dari Telegram (~17 MB/dtk). 32 lewat 1+8 kena jeda terus (~1 MB/dtk).
-const UP_WORKERS = Number(env.AWK_UP_WORKERS || 16); // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
+const UP_WORKERS = Number(env.AWK_UP_WORKERS || 16);
+const HELPER_WORKERS = Number(env.AWK_UP_WORKERS2 || 48); // batas atas untuk akun pengunggah kedua (naik bertahap) // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const elapsed = () => Date.now() - T0;
@@ -531,13 +532,16 @@ async function openHelper(channelId) {
     await d2.openAs(channelId);
     // Sesi tambahan dibuat SETELAH klien utama tersambung (kunci login baru terbaca saat connect)
     const extra = [];
-    const n = Math.max(0, Math.min(12, Number(env.AWK_UP_CONNS ?? 4)));
+    const n = Math.max(0, Math.min(12, Number(env.AWK_UP_CONNS2 ?? 8)));
     await Promise.all(Array.from({ length: n }, async () => {
       const c = tgClient(new StringSession(ss.save()));
       try { await Promise.race([c.connect(), sleep(30000).then(() => { throw new Error('waktu habis'); })]); extra.push(c); clients.push(c); }
       catch { c.disconnect().catch(() => {}); }
     }));
     d2.useUploaders(extra);
+    // Akun kedua: mulai 16 bagian sekaligus (uji: 17 MB/dtk tanpa jeda), naik 2 tiap menit tanpa jeda
+    // sampai HELPER_WORKERS, dan langsung dibagi dua begitu Telegram minta jeda.
+    d2.upRamp(Math.min(16, HELPER_WORKERS));
     log(`File diunggah lewat akun pengunggah kedua (${extra.length + 1} sambungan)`);
     return { drive: d2, clients };
   } catch (e) {
@@ -553,7 +557,7 @@ async function openHelper(channelId) {
 async function uploadVia(drive, file, opts) {
   if (helper) {
     try {
-      const item = await helper.drive.uploadFile(file, opts);
+      const item = await helper.drive.uploadFile(file, { ...opts, workers: HELPER_WORKERS });
       drive.files.set(item.id, item);
       return item;
     } catch (e) {

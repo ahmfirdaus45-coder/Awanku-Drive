@@ -383,3 +383,18 @@ test('Telegram minta jeda saat unggah: bagian sekaligus dikurangi, unggahan teta
   assert.ok(logs.some((m) => /dikurangi jadi/.test(m)));
   await fs.rm(d, { recursive: true, force: true });
 });
+
+test('akun kedua: mulai dari batas awal, naik pelan saat lancar, turun saat jeda', async () => {
+  const logs = [];
+  const drive = new Drive({}, { log: (m) => logs.push(m) });
+  const t = 1_000_000;
+  drive.upRamp(16, t);
+  assert.equal(drive.upCap, 16);
+  drive.upRelax(48, t + 60_000);
+  assert.equal(drive.upCap, 16, 'belum 1 menit');
+  drive.upRelax(48, t + 121_000);
+  assert.equal(drive.upCap, 18);
+  drive.upFlood(18, t + 130_000);
+  assert.equal(drive.upCap, 9);
+  assert.ok(logs.some((m) => /dikurangi jadi 9/.test(m)));
+});
