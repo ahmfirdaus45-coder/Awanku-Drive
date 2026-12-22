@@ -1486,7 +1486,7 @@ export function startDrive(root, { onLogout }) {
     $('#up').classList.toggle('min', upMin);
     $('#up').classList.toggle('run', run.length > 0);
     $('#up').style.setProperty('--pct', `${run.length ? sum.pct : 0}%`);
-    $('#upl').innerHTML = jobs.map((j, i) => {
+    patchRows($('#upl'), jobs.map((j, i) => {
       const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
       const xBtn = `<button class="ib" data-c="${i}" aria-label="Batalkan" title="Batalkan">${ic('close')}</button>`;
       if (active(j)) {
@@ -1509,7 +1509,7 @@ export function startDrive(root, { onLogout }) {
       if (j.retry) return `<div>${head}<em class="bad">${esc(j.msg || 'Gagal')}</em><span class="acts"><button class="btn" data-dr="${i}">Coba lagi</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
       const openBtn = j.st === 'ok' && j.uri ? `<span class="acts"><button class="btn" data-o="${i}">Buka</button></span>` : '';
       return `<div>${head}<em class="${j.st === 'ok' ? 'ok' : ''}">${esc(j.msg || '')}</em>${openBtn}</div>`;
-    }).join('');
+    }));
     $('#up').hidden = !jobs.length;
     $('#upl').hidden = upMin;
     $('#upt').innerHTML = ic(upMin ? 'chevu' : 'chevd');
@@ -1529,6 +1529,28 @@ export function startDrive(root, { onLogout }) {
     $('#upc').hidden = !cancellable().length;
     $('#upc').onclick = cancelAll;
     notify();
+  }
+  // Baris transfer diperbarui di tempat: dulu seluruh daftar dibangun ulang tiap ~300 ms selama progres
+  // berjalan, jadi ketukan Jeda/Batalkan sering hilang (tombolnya diganti di tengah ketukan) dan fokus lepas.
+  function patchRows(box, rowsH) {
+    const tmp = document.createElement('div');
+    const keyOf = (h) => h.replace(/style="width:[^"]*"/g, '').replace(/<em([^>]*)>[\s\S]*?<\/em>/, '<em$1></em>');
+    rowsH.forEach((h, i) => {
+      const k = keyOf(h);
+      const el = box.children[i];
+      tmp.innerHTML = h;
+      const n = tmp.firstElementChild;
+      if (el && el._k === k) {
+        const bi = el.querySelector('.pb i'), nb = n.querySelector('.pb i');
+        if (bi && nb && bi.style.width !== nb.style.width) bi.style.width = nb.style.width;
+        const em = el.querySelector('em'), ne = n.querySelector('em');
+        if (em && ne && em.textContent !== ne.textContent) em.textContent = ne.textContent;
+        return;
+      }
+      n._k = k;
+      if (el) el.replaceWith(n); else box.append(n);
+    });
+    while (box.children.length > rowsH.length) box.lastElementChild.remove();
   }
   let showT = 0;
   const showSoon = () => { if (!showT) showT = setTimeout(() => { showT = 0; showJobs(); }, 300); };
