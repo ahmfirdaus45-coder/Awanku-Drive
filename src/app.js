@@ -2408,6 +2408,8 @@ export function startDrive(root, { onLogout }) {
     }
     if (cur) clearPv();
     cur = it;
+    // Video dibuka saat lagu diputar: lagu dijeda supaya dua suara tidak bertumpuk (seperti Drive/OneDrive)
+    if (kind(it) === 'video') music?.pause?.();
     pvAbort = new AbortController();
     const sig = pvAbort.signal;
     $('#pvn').textContent = it.n;

@@ -501,6 +501,8 @@ export function initMusic(d) {
     },
     isOpen: () => open,
     current: () => it,
+    /** Jeda tanpa menutup pemutar (misalnya saat video mulai diputar). */
+    pause: () => { if (!audio.paused) audio.pause(); },
     stop,
   };
 }
