@@ -177,7 +177,7 @@ export function startDrive(root, { onLogout }) {
       syncCfg({
         onRestore: (keys) => {
           if (keys.includes('set')) applyTheme(readPrefs().theme);
-          if (keys.includes('pref')) { const p = LS.get('awk_pref') || {}; st.view = p.view || st.view; st.sort = p.sort || st.sort; st.rev = !!p.rev; }
+          if (keys.includes('pref')) { const p = LS.get('awk_pref') || {}; st.view = p.view || st.view; st.sort = p.sort || st.sort; st.rev = !!p.rev; if ($('#sort')) $('#sort').value = st.sort; }
           if (keys.includes('tkey')) srvWatch();
           render();
         },
