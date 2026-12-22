@@ -2,8 +2,10 @@ import { quickPicks, quickWorth, quickWhen, noteOpened } from './quick.js';
 import { initPull } from './pull.js';
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
-import { hasNativePlayer, playNative } from './nplayer.js';
+import { hasNativePlayer, playNative, addNativeSub } from './nplayer.js';
 import { findSubs, toVtt } from './subs.js';
+import { pickSource, targetName } from './subtr.js';
+import { translateSub, trErrText } from './autosub.js';
 import { attachZoom } from './zoom.js';
 import { openNote, canEditText } from './note.js';
 import { videoMime } from './mime.js';
@@ -2047,6 +2049,45 @@ export function startDrive(root, { onLogout }) {
     })();
     return Promise.race([read, new Promise((r) => setTimeout(() => r([]), 10000))]);
   }
+  /**
+   * Subtitel asing (Inggris, dll.) tanpa versi Indonesia: diterjemahkan otomatis dengan bahasa santai, disimpan
+   * sebagai "<nama video>.id.srt" (atau .id.ass) di folder yang sama, lalu langsung ditampilkan di pemutar yang
+   * masih memutar video itu. Berikutnya file itu langsung dipakai, jadi tiap video cukup sekali diterjemahkan.
+   * show(sub): tampilkan di pemutar yang sedang terbuka (web atau APK).
+   */
+  const subTrBusy = new Set();
+  const subTrWarned = new Set();
+  const subTrDone = new Set(); // file terjemahan yang sudah dibuat sesi ini (upload-nya mungkin belum selesai)
+  async function autoSub(it, L, show) {
+    if (!readPrefs().subTr || !L?.length || subTrBusy.has(it.id)) return;
+    const src = pickSource(L);
+    if (!src) return;
+    const p = pid(it);
+    const name = targetName(it.n, src.ext);
+    if (subTrDone.has(p + '/' + name.toLowerCase())) return;
+    if ([...items.values()].some((x) => pid(x) === p && !x.t && x.n.toLowerCase() === name.toLowerCase())) return;
+    subTrBusy.add(it.id);
+    toast('Menerjemahkan subtitle ke bahasa Indonesia…');
+    try {
+      const text = await translateSub(src, { title: it.n.replace(/\.[^.]+$/, '') });
+      const now = items.get(it.id);
+      if (!now || now.t) return;
+      // Dicek lagi: selama menerjemahkan, file yang sama bisa sudah dibuat dari HP/web lain
+      if ([...items.values()].some((x) => pid(x) === pid(now) && !x.t && x.n.toLowerCase() === name.toLowerCase())) return;
+      enqueueUp([new File([text], name, { type: 'text/plain' })], pid(now), null);
+      subTrDone.add(pid(now) + '/' + name.toLowerCase());
+      const ext = name.slice(name.lastIndexOf('.') + 1);
+      const shown = await Promise.resolve(show?.({ ext, lang: 'id', label: 'Indonesia (otomatis)', text: text.replace(/^\uFEFF/, '') })).catch(() => false);
+      toast(shown ? `Subtitle Indonesia siap dan disimpan sebagai "${name}"` : `Subtitle Indonesia disimpan sebagai "${name}"`);
+    } catch (e) {
+      if (e?.message === 'CANCELLED') return;
+      console.warn('terjemah subtitel', e);
+      const msg = trErrText(e);
+      if (!subTrWarned.has(msg)) { subTrWarned.add(msg); toast(msg); }
+    } finally {
+      subTrBusy.delete(it.id);
+    }
+  }
   /** Pasang subtitel di pemutar browser (<track> WebVTT). */
   function addTracks(vid, L) {
     L.forEach((s, i) => {
@@ -2202,7 +2243,9 @@ export function startDrive(root, { onLogout }) {
         if (cur !== it || id !== it.id) return;
         const nx = next && nextVideo(it);
         if (nx) preview(nx); else closePv();
-      }, nextVideo(it), (await subsP) || []);
+      }, nextVideo(it), (await subsP) || []).then(() => {
+        subsP?.then((L) => autoSub(it, L, (sub) => addNativeSub(it.id, sub)));
+      });
       b.innerHTML = `<div class="nopv">${ic('video')}<p>${esc(it.n)}</p><button class="btn p" id="pvplay">${ic('play')} Putar</button><button class="btn" id="pvd2">Unduh ke perangkat</button></div>`;
       $('#pvd2').onclick = () => download(it);
       $('#pvplay').onclick = () => play().catch((e) => toast('Pemutar gagal dibuka: ' + (e?.message || e)));
@@ -2223,7 +2266,16 @@ export function startDrive(root, { onLogout }) {
         : `<div class="nopv">${ic('audio')}<p>${esc(it.n)}</p><audio src="${esc(url)}" controls autoplay></audio></div>`;
       const vid = b.querySelector('video');
       if (vid) {
-        subsP?.then((L) => { if (cur === it && vid.isConnected) addTracks(vid, L); });
+        subsP?.then((L) => {
+          if (cur === it && vid.isConnected) addTracks(vid, L);
+          autoSub(it, L, (sub) => {
+            if (cur !== it || !vid.isConnected) return false;
+            addTracks(vid, [sub]);
+            const n = vid.textTracks.length;
+            for (let i = 0; i < n; i++) vid.textTracks[i].mode = i === n - 1 ? 'showing' : 'disabled';
+            return true;
+          });
+        });
         resumeWeb(vid, it);
         // Selesai: putar video berikutnya di folder yang sama (bisa dimatikan di Pengaturan)
         vid.addEventListener('ended', () => {

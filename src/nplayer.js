@@ -61,3 +61,15 @@ export async function playNative(it, closed, nextItem = null, subs = []) {
     ...(subs.length ? { subs: subs.map((x) => ({ data: x.text, mime: subMime(x.ext), label: x.label, lang: x.lang })) } : {}),
   });
 }
+
+/**
+ * Tambahkan subtitel ke video yang sedang diputar di pemutar bawaan dan langsung tampilkan.
+ * Hasil true kalau berhasil (false kalau pemutar sudah ditutup / sedang memutar video lain).
+ */
+export async function addNativeSub(id, s) {
+  if (!NP) return false;
+  try {
+    const r = await NP.addSub({ id, data: s.text, mime: subMime(s.ext), label: s.label, lang: s.lang });
+    return !!r?.added;
+  } catch { return false; }
+}
