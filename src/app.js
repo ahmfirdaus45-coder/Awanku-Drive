@@ -2467,7 +2467,7 @@ export function startDrive(root, { onLogout }) {
         indexBlob(it, blob);
         b.classList.add('doc');
         if (dt === 'pdf') await renderPdf(b, blob, { signal: sig });
-        else await renderDocx(b, blob);
+        else await renderDocx(b, blob, { signal: sig });
       } catch (e) {
         if (cur !== it || e.message === 'CANCELLED') return;
         console.error(e);
@@ -2553,7 +2553,7 @@ export function startDrive(root, { onLogout }) {
         if (cur !== it) return;
         b.classList.add('doc');
         if (dt === 'pdf') await renderPdf(b, blob, { signal: pvAbort?.signal });
-        else await renderDocx(b, blob);
+        else await renderDocx(b, blob, { signal: pvAbort?.signal });
       } catch (e) {
         if (cur !== it || e?.message === 'CANCELLED') return;
         b.classList.remove('doc');
