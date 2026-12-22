@@ -15,7 +15,7 @@ export function splitLinks(text, max = 20) {
 
 /**
  * Jenis link -> { kind, url, label }.
- * kind: gdrive | gdrive-folder | mega | direct (Dropbox & Pixeldrain diubah jadi link langsung)
+ * kind: gdrive | gdrive-folder | onedrive | mega | direct (Dropbox & Pixeldrain diubah jadi link langsung)
  */
 export function classify(input) {
   let u;
@@ -29,6 +29,9 @@ export function classify(input) {
     const id = /\/d\/([\w-]{10,})/.exec(u.pathname)?.[1] || u.searchParams.get('id');
     if (id && /^[\w-]{10,}$/.test(id)) return { kind: 'gdrive', url: `https://drive.google.com/uc?id=${id}`, label: 'Google Drive' };
     return null;
+  }
+  if (host === '1drv.ms' || host === 'onedrive.live.com' || host === 'my.microsoftpersonalcontent.com') {
+    return { kind: 'onedrive', url: u.href, label: 'OneDrive' };
   }
   if (host === 'mega.nz' || host === 'mega.co.nz') {
     // Kunci ada di bagian # (tidak pernah dikirim ke server Mega oleh browser, tapi dipakai megadl)

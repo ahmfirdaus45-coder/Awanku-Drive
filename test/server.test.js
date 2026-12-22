@@ -398,3 +398,10 @@ test('akun kedua: mulai dari batas awal, naik pelan saat lancar, turun saat jeda
   assert.equal(drive.upCap, 9);
   assert.ok(logs.some((m) => /dikurangi jadi 9/.test(m)));
 });
+
+test('link OneDrive dikenali', async () => {
+  assert.equal(classify('https://1drv.ms/f/s!AbcDEF123').kind, 'onedrive');
+  assert.equal(classify('https://onedrive.live.com/?id=ABC&cid=DEF').kind, 'onedrive');
+  const { oneShareId } = await import('../server/sources.js');
+  assert.equal(oneShareId('https://1drv.ms/f/s!Ab'), 'u!aHR0cHM6Ly8xZHJ2Lm1zL2YvcyFBYg');
+});

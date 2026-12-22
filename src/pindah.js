@@ -207,7 +207,7 @@ export function openPindah(h) {
     body().innerHTML = `
       ${serverLine()}
       <form class="pform" id="pf">
-        <label for="plk">Tempel link Google Drive, Mega, Dropbox, Pixeldrain, atau link unduhan langsung. Link folder ikut dengan semua subfoldernya.</label>
+        <label for="plk">Tempel link Google Drive, OneDrive, Mega, Dropbox, Pixeldrain, atau link unduhan langsung. Link folder ikut dengan semua subfoldernya.</label>
         <textarea id="plk" rows="3" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false">${esc(draft)}</textarea>
         <div id="pchips" class="pchips"></div>
         <input id="pnm" placeholder="Nama baru (opsional)" maxlength="120" value="${esc(nm)}">
