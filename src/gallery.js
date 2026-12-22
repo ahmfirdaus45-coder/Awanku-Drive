@@ -42,7 +42,8 @@ export function initGallery(h) {
   let pending = false;
 
   const set = (patch) => { cfg = { ...cfg, ...patch }; save(cfg); };
-  const activeBk = () => jobs.filter((j) => j.bk && (j.st === 'go' || j.st === 'wait'));
+  // Yang dijeda pengguna ikut dihitung: selama dijeda, galeri tidak mengantrekan foto berikutnya
+  const activeBk = () => jobs.filter((j) => j.bk && (j.st === 'go' || j.st === 'wait' || j.st === 'pause'));
   const waitingWifi = () => cfg.wifi && !net.wifi;
 
   async function refresh() {

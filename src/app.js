@@ -17,7 +17,7 @@ import { initGallery, gallerySupported } from './gallery.js';
 import { openLockSettings, skipLockOnce, lockSummary, isLocked } from './lock.js';
 import { openShare, openShareSettings, shareSummary, stopSharesOf } from './sharelink.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
-import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut, upRec, fromUpRec } from './live.js';
+import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut, upRec, fromUpRec, parseCmd, cmdText } from './live.js';
 import { esc, ic, kind, look, typeName, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats, findDupes } from './stats.js';
@@ -92,7 +92,7 @@ export function startDrive(root, { onLogout }) {
 <div class="pv" id="pv" role="dialog" aria-modal="true" aria-labelledby="pvn" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
   <button id="pvs" aria-label="Beri bintang" aria-pressed="false">${ic('star')}</button><button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
   <button class="pvnav prev" id="pvp" aria-label="Sebelumnya" hidden>${ic('back')}</button><button class="pvnav next" id="pvnx" aria-label="Berikutnya" hidden>${ic('fwd')}</button></div>
-<div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
+<div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upp" hidden></button><button class="ib" id="upc" aria-label="Batalkan semua" title="Batalkan semua" hidden>${ic('stopall')}</button><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
   const $ = (s) => root.querySelector(s);
   // Seret-lepas antar folder hanya di perangkat bermouse (di HP tekan lama dipakai untuk memilih)
@@ -1167,6 +1167,7 @@ export function startDrive(root, { onLogout }) {
   const me = newId();
   const JKEY = K.jobs + me;
   const active = (j) => j.st === 'go' || j.st === 'wait';
+  const paused = (j) => j.st === 'pause';
   let upMin = false;
   let gal = null; // cadangan galeri (gallery.js), diisi setelah semua fungsi siap
   // Fitur tambahan yang tampil di Pengaturan > Cadangan dan keamanan
@@ -1330,9 +1331,13 @@ export function startDrive(root, { onLogout }) {
     const ids = LS.get(K.cmd + me);
     if (!Array.isArray(ids) || !ids.length) return;
     LS.del(K.cmd + me);
-    for (const id of ids) {
-      const j = jobs.find((x) => !x.remote && x.jobId === id && active(x));
-      if (j) cancelJob(j);
+    for (const c of ids) {
+      const cmd = parseCmd(c);
+      const j = cmd && jobs.find((x) => !x.remote && x.jobId === cmd.id && (active(x) || paused(x)));
+      if (!j) continue;
+      if (cmd.a === 'pause') pauseJob(j);
+      else if (cmd.a === 'resume') resumeJob(j);
+      else cancelJob(j);
     }
   }
   window.addEventListener('storage', (e) => {
@@ -1340,18 +1345,127 @@ export function startDrive(root, { onLogout }) {
     else if (remotes.size && e.key?.startsWith(K.live)) syncRemotes();
   });
   setInterval(() => { if (beating || LS.get(K.cmd + me)) beat(); }, 15000);
+  /** Kirim perintah (batal/jeda/lanjutkan) ke halaman lain yang memegang transfer ini. */
+  function sendCmd(j, a) {
+    const k = K.cmd + j.remote;
+    const ids = LS.get(k);
+    LS.set(k, [...(Array.isArray(ids) ? ids : []), cmdText(a, j.jobId)]);
+  }
   function cancelJob(j) {
     if (j.remote) {
-      const k = K.cmd + j.remote;
-      const ids = LS.get(k);
-      LS.set(k, [...(Array.isArray(ids) ? ids : []), j.jobId]);
+      sendCmd(j, 'cancel');
       j.msg = 'Membatalkan…';
       return;
     }
     if (j.type === 'dl') return j.ac?.abort();
     j.cancelled = true;
-    if (j.st === 'wait') { j.st = 'cancel'; j.msg = 'Dibatalkan'; saveRecs(); showJobs(); }
-    else tg.cancelUpload(j.jobId);
+    if (j.st === 'go') return tg.cancelUpload(j.jobId);
+    // Belum/tidak sedang dikirim (antre, dijeda, terputus, gagal): langsung selesai dibatalkan
+    endCancel(j);
+    saveRecs();
+    showJobs();
+    pumpUp();
+  }
+  /** Tutup upload yang dibatalkan (dipakai juga saat pengiriman yang sedang jalan berhenti karena batal). */
+  function endCancel(j) {
+    j.st = 'cancel';
+    j.msg = 'Dibatalkan';
+    j.pausing = false;
+    if (j.resume?.piecesDone) load();
+    if (j.srcFor && !j.resume?.piecesDone) srcSet(j.srcFor, null);
+    j.resume = null;
+    if (j.f?.shared) clearShared([j.f]);
+    j.f = null;
+    if (j.bk) gal?.ended(j);
+  }
+  /**
+   * Jeda upload: yang antre langsung ditahan; yang sedang dikirim dihentikan tapi posisinya disimpan,
+   * jadi saat dilanjutkan bagian yang sudah terkirim tidak diulang.
+   */
+  function pauseJob(j) {
+    if (j.type !== 'up') return;
+    if (j.remote) {
+      if (!active(j)) return;
+      sendCmd(j, 'pause');
+      j.msg = 'Menjeda…';
+      return showSoon();
+    }
+    if (j.st === 'wait') {
+      j.st = 'pause';
+      j.msg = '';
+      saveRecs();
+      showJobs();
+      if (j.bk) gal?.ended(j);
+    } else if (j.st === 'go' && !j.pausing) {
+      j.pausing = true;
+      tg.cancelUpload(j.jobId);
+      showJobs();
+    }
+  }
+  function resumeJob(j) {
+    if (j.type !== 'up') return;
+    if (j.remote) {
+      if (!paused(j)) return;
+      sendCmd(j, 'resume');
+      j.msg = 'Melanjutkan…';
+      return showSoon();
+    }
+    if (!paused(j)) return;
+    j.pausing = false;
+    j.cancelled = false;
+    // Id baru: permintaan jeda lama yang telat sampai ke pengunggah tidak ikut menghentikan kiriman berikutnya
+    j.jobId = newId();
+    if (j.f) {
+      j.st = 'wait';
+      j.msg = '';
+      saveRecs();
+      showJobs();
+      pumpUp();
+      return;
+    }
+    // Dijeda sebelum aplikasi ditutup: file sumbernya harus dibuka lagi dulu
+    j.st = 'lost';
+    j.tried = false;
+    continueUp(j);
+  }
+  function pauseAll() {
+    const list = jobs.filter((j) => j.type === 'up' && active(j));
+    // Yang antre dulu, supaya tidak ada yang langsung mulai saat yang berjalan berhenti
+    list.filter((j) => j.st === 'wait').forEach(pauseJob);
+    list.filter((j) => j.st === 'go').forEach(pauseJob);
+    if (list.length) toast(list.length === 1 ? 'Upload dijeda' : `${list.length} upload dijeda`);
+  }
+  function resumeAll() {
+    const list = jobs.filter((j) => j.type === 'up' && paused(j));
+    let reopen = false;
+    for (const j of list) {
+      if (j.remote) { resumeJob(j); continue; }
+      j.pausing = false;
+      j.cancelled = false;
+      j.jobId = newId();
+      if (j.f) { j.st = 'wait'; j.msg = ''; }
+      else { j.st = 'lost'; j.tried = false; reopen = true; }
+    }
+    saveRecs();
+    showJobs();
+    pumpUp();
+    // Yang filenya perlu dibuka lagi: semua sekaligus, sama seperti setelah aplikasi dibuka kembali
+    if (reopen) autoResume();
+  }
+  /** Semua transfer yang belum selesai, termasuk yang dijeda/terputus, bisa dibatalkan sekaligus. */
+  const cancellable = () => jobs.filter((j) => active(j) || (j.type === 'up' && (paused(j) || (!j.remote && (j.st === 'bad' || j.st === 'lost')))));
+  function cancelAll() {
+    const list = cancellable();
+    if (!list.length) return;
+    const n = list.length;
+    const part = list.some((j) => j.resume?.piecesDone);
+    confirmD(n === 1 ? 'Batalkan transfer ini?' : `Batalkan ${n} transfer?`,
+      `Semua upload dan unduhan yang belum selesai akan dihentikan.${part ? ' Bagian file besar yang sudah terkirim tetap ada di Drive sebagai "Upload belum selesai" dan bisa dihapus dari menunya.' : ''}`,
+      'Batalkan semua', () => {
+        // Yang antre dulu, supaya tidak ada yang sempat mulai saat yang berjalan dihentikan
+        const order = [...list.filter((j) => j.st !== 'go'), ...list.filter((j) => j.st === 'go')];
+        for (const j of order) if (jobs.includes(j)) cancelJob(j);
+      });
   }
 
   function showJobs() {
@@ -1360,7 +1474,8 @@ export function startDrive(root, { onLogout }) {
     const sum = overall(run);
     // Judul satu baris; ringkasan angka di baris kedua hanya kalau daftar dikecilkan atau ada lebih dari satu
     // transfer, supaya tidak dobel dengan baris file di bawahnya.
-    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : wifiOnlyWait(run) ? 'Menunggu Wi-Fi…' : runLabel(run)) : left ? `${left} belum selesai` : 'Selesai';
+    const pz = jobs.filter(paused).length;
+    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : wifiOnlyWait(run) ? 'Menunggu Wi-Fi…' : runLabel(run)) : pz ? `${pz} upload dijeda` : left ? `${left} belum selesai` : 'Selesai';
     const detail = run.length && (upMin || run.length > 1 || netWait) ? overallText(sum, fmt) : '';
     $('#uph').innerHTML = `<b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}`;
     $('#up').classList.toggle('min', upMin);
@@ -1368,8 +1483,17 @@ export function startDrive(root, { onLogout }) {
     $('#up').style.setProperty('--pct', `${run.length ? sum.pct : 0}%`);
     $('#upl').innerHTML = jobs.map((j, i) => {
       const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
+      const xBtn = `<button class="ib" data-c="${i}" aria-label="Batalkan" title="Batalkan">${ic('close')}</button>`;
       if (active(j)) {
-        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${j.st === 'wait' ? (j.type === 'up' && holdWifi() ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`}</em><button class="ib" data-c="${i}" aria-label="Batalkan">${ic('close')}</button></div>`;
+        const busy = j.pausing || (j.remote && /^Menjeda|^Membatalkan/.test(j.msg || ''));
+        const line = j.pausing ? 'Menjeda…' : j.st === 'wait' ? (j.type === 'up' && holdWifi() ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`;
+        const pzBtn = j.type === 'up' && !busy ? `<button class="ib" data-pz="${i}" aria-label="Jeda" title="Jeda">${ic('pause')}</button>` : '';
+        return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${esc(line)}</em><span class="acts run">${pzBtn}${xBtn}</span></div>`;
+      }
+      if (paused(j)) {
+        const at = j.size ? ` · ${Math.floor((j.p || 0) * 100)}% · ${fmt((j.p || 0) * j.size)} / ${fmt(j.size)}` : '';
+        const line = j.remote && j.msg === 'Melanjutkan…' ? j.msg : `Dijeda${at}`;
+        return `<div class="pz">${head}<div class="pb"><i style="width:${((j.p || 0) * 100).toFixed(1)}%"></i></div><em>${esc(line)}</em><span class="acts run"><button class="ib" data-rs="${i}" aria-label="Lanjutkan" title="Lanjutkan">${ic('play')}</button>${xBtn}</span></div>`;
       }
       if (j.remote && (j.st === 'bad' || j.st === 'lost')) return `<div>${head}<em class="bad">${esc(j.msg || 'Belum selesai')}</em></div>`;
       if (j.st === 'bad' || j.st === 'lost') {
@@ -1389,6 +1513,16 @@ export function startDrive(root, { onLogout }) {
     // X membuang yang sudah selesai. Kalau semuanya masih berjalan dan daftar sudah kecil, X tidak ada gunanya.
     $('#upx').hidden = upMin && !jobs.some((j) => j.st === 'ok' || j.st === 'cancel');
     $('#upx').onclick = closeUp;
+    // Jeda/lanjutkan semua dan batalkan semua (seperti Google Drive). Tetap ada saat daftar dikecilkan.
+    const canPause = jobs.some((j) => j.type === 'up' && active(j) && !j.pausing);
+    const canResume = !canPause && pz > 0;
+    $('#upp').hidden = !canPause && !canResume;
+    $('#upp').innerHTML = ic(canPause ? 'pause' : 'play');
+    $('#upp').setAttribute('aria-label', canPause ? 'Jeda semua' : 'Lanjutkan semua');
+    $('#upp').title = canPause ? 'Jeda semua' : 'Lanjutkan semua';
+    $('#upp').onclick = canPause ? pauseAll : resumeAll;
+    $('#upc').hidden = !cancellable().length;
+    $('#upc').onclick = cancelAll;
     notify();
   }
   let showT = 0;
@@ -1464,6 +1598,10 @@ export function startDrive(root, { onLogout }) {
       if (j?.retry) { jobs.splice(i, 1); j.retry(); }
       return;
     }
+    const pzB = e.target.closest('[data-pz]');
+    const rsB = e.target.closest('[data-rs]');
+    if (pzB) { const j = jobs[+pzB.dataset.pz]; if (j) pauseJob(j); return; }
+    if (rsB) { const j = jobs[+rsB.dataset.rs]; if (j) resumeJob(j); return; }
     if (c) {
       const j = jobs[+c.dataset.c];
       if (j) cancelJob(j);
@@ -1604,25 +1742,27 @@ export function startDrive(root, { onLogout }) {
       render();
     } catch (e) {
       console.error(e);
-      if (j.cancelled || e.message === 'CANCELLED') {
-        j.st = 'cancel';
-        j.msg = 'Dibatalkan';
-        if (j.resume?.piecesDone) load();
-        if (j.srcFor && !j.resume?.piecesDone) srcSet(j.srcFor, null);
-        j.resume = null;
-      } else {
+      if (j.cancelled) endCancel(j);
+      else if (j.pausing) {
+        // Dijeda: posisi kiriman (j.resume) dan file sumber tetap disimpan untuk dilanjutkan
+        j.st = 'pause';
+        j.pausing = false;
+        j.msg = '';
+      } else if (e.message === 'CANCELLED') endCancel(j);
+      else {
         j.st = 'bad';
         j.msg = `${tg.errText(e)}. Bisa dilanjutkan.`;
       }
     }
-    if (j.st !== 'bad') {
+    j.pausing = false;
+    if (j.st !== 'bad' && j.st !== 'pause') {
       if (j.f?.shared) clearShared([j.f]);
       j.f = null;
     }
     saveRecs();
     showJobs();
     pumpUp();
-    if (j.bk) gal?.ended(j);
+    if (j.bk && j.st !== 'cancel') gal?.ended(j); // yang dibatalkan sudah dilaporkan endCancel
   }
   // Pindah antara Wi-Fi dan data seluler: mulai upload yang menunggu Wi-Fi
   navigator.connection?.addEventListener?.('change', () => { pumpUp(); showSoon(); });

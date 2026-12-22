@@ -159,6 +159,10 @@ dl.info dt{color:var(--mut)}dl.info dd{margin:0;overflow-wrap:anywhere}
 .toast{bottom:calc(84px + var(--sb))}
 .upl .acts{grid-column:3;grid-row:1/span 2;display:flex;align-items:center;gap:2px}
 .upl .acts .btn{min-height:36px;padding:0 10px;font-size:13px}
+/* baris transfer berjalan/dijeda: tombol jeda/lanjutkan + batal di sebelah kanan setinggi 3 baris */
+.upl .acts.run{grid-row:1/span 3}
+.upl .pz .pb i{background:var(--mut)!important;opacity:.55}
+.upl .pz em{color:var(--mut)}
 .uph span{cursor:pointer}
 
 /* pilih banyak */
