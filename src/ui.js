@@ -43,6 +43,8 @@ const P = {
   home: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   play: '<path d="M8 5v14l11-7z"/>',
+  pause: '<path d="M9 5v14M15 5v14"/>',
+  stopall: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
   warn: '<path d="M12 3 2 20h20zM12 10v4M12 17h.01"/>',
   offline: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v7M8.8 11.5 12 14.7l3.2-3.2M8.5 17h7"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',

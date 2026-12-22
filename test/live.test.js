@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { otherIds, keysOf, alive, snapshot, mergeRemote, matchReopened, HB_LIMIT, upRec, fromUpRec } from '../src/live.js';
+import { otherIds, keysOf, alive, snapshot, mergeRemote, matchReopened, HB_LIMIT, upRec, fromUpRec, parseCmd, cmdText } from '../src/live.js';
 
 test('otherIds mengumpulkan halaman lain, termasuk catatan lama', () => {
   const ids = otherIds(['awk_list', 'awk_jobs', 'awk_jobs:a', 'awk_hb:a', 'awk_live:b', 'awk_hb:me', 'awk_jobs:me', 'awk_cmd:'], 'me');
@@ -83,4 +83,27 @@ test('upRec/fromUpRec: tanda cadangan galeri ikut tersimpan supaya tidak diantre
   assert.equal(plain.bk, undefined);
   assert.equal(plain.uri, 'content://x');
   assert.equal(plain.p, 0);
+});
+
+test('perintah antar-halaman: batal (bentuk lama), jeda, lanjutkan', () => {
+  assert.deepEqual(parseCmd('abc'), { a: 'cancel', id: 'abc' });
+  assert.deepEqual(parseCmd('p:abc'), { a: 'pause', id: 'abc' });
+  assert.deepEqual(parseCmd('r:abc'), { a: 'resume', id: 'abc' });
+  assert.equal(parseCmd(''), null);
+  assert.equal(parseCmd(null), null);
+  for (const a of ['cancel', 'pause', 'resume']) assert.deepEqual(parseCmd(cmdText(a, 'k1')), { a, id: 'k1' });
+});
+
+test('upload yang dijeda tetap dijeda setelah aplikasi dibuka lagi (tidak dilanjutkan otomatis)', () => {
+  const resume = { itemId: 'i1', cr: 1, piecesDone: 0, cur: { piece: 0, fileId: '5', done: 'AA' } };
+  const r = upRec({ jobId: 'j', name: 'a.mp4', size: 100, dest: 'root', st: 'pause', resume, uri: 'content://x', f: { uri: 'content://x' } });
+  assert.equal(r.pz, 1);
+  const j = fromUpRec(JSON.parse(JSON.stringify(r)));
+  assert.equal(j.st, 'pause');
+  assert.equal(j.uri, 'content://x');
+  assert.deepEqual(j.resume, resume);
+  // yang tidak dijeda tetap "Terputus" seperti dulu, jadi tetap dilanjutkan otomatis
+  const r2 = upRec({ jobId: 'k', name: 'b', size: 1, dest: 'root', st: 'go', resume: null, uri: 'content://y' });
+  assert.equal(r2.pz, undefined);
+  assert.equal(fromUpRec(r2).st, 'lost');
 });
