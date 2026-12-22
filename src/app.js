@@ -510,7 +510,7 @@ export function startDrive(root, { onLogout }) {
     const list = selItems();
     const B = (id, icon, label, bad) => `<button class="ib${bad ? ' bad' : ''}" id="${id}" aria-label="${label}" title="${label}">${ic(icon)}</button>`;
     let acts;
-    if (st.tab === 'trash' && !st.q) acts = B('sR', 'restore', 'Pulihkan') + B('sP', 'trash', 'Hapus permanen', 1);
+    if (st.tab === 'trash') acts = B('sR', 'restore', 'Pulihkan') + B('sP', 'trash', 'Hapus permanen', 1);
     else {
       const allStar = list.every((x) => x.st);
       acts = B('sS', 'star', allStar ? 'Hapus bintang' : 'Beri bintang') + B('sM', 'move', 'Pindahkan')
@@ -677,7 +677,7 @@ export function startDrive(root, { onLogout }) {
       if (L.length) { e.preventDefault(); L.forEach((x) => sel.add(x.id)); render(); }
       return;
     }
-    if (free && e.key === 'F2' && sel.size === 1 && !(st.tab === 'trash' && !st.q)) {
+    if (free && e.key === 'F2' && sel.size === 1 && st.tab !== 'trash') {
       e.preventDefault();
       const it = selItems()[0];
       if (it && !it.t) { clearSel(); renameDlg(it); }
@@ -691,7 +691,7 @@ export function startDrive(root, { onLogout }) {
     // + / - / 0 di pratinjau foto: perbesar, perkecil, ukuran asli
     else if (zoomer && ov.hidden && !$('#pv').hidden && ['+', '=', '-', '0'].includes(e.key) && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); if (e.key === '0') zoomer.reset(); else zoomer.zoomBy(e.key === '-' ? 1 / 1.5 : 1.5); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !zoomer?.zoomed() && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
-    else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && !(st.tab === 'trash' && !st.q) && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
+    else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && st.tab !== 'trash' && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
   });
   /** Daftar pintasan keyboard (tekan ? seperti di Google Drive). */
   function keysHelp() {
