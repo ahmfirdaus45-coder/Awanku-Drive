@@ -47,6 +47,26 @@ async function trim() {
     });
   } catch {}
 }
+/** Jumlah thumbnail tersimpan dan ukurannya (byte), untuk Pengaturan > Data di perangkat ini. */
+export async function thumbStats() {
+  try {
+    return await db().then((d) => new Promise((res, rej) => {
+      let count = 0, bytes = 0;
+      const t = d.transaction(STORE, 'readonly');
+      const c = t.objectStore(STORE).openCursor();
+      c.onsuccess = () => {
+        const cur = c.result;
+        if (!cur) return;
+        const v = cur.value;
+        count++;
+        bytes += v?.byteLength ?? v?.size ?? v?.length ?? 0;
+        cur.continue();
+      };
+      t.oncomplete = () => res({ count, bytes });
+      t.onerror = () => rej(t.error);
+    }));
+  } catch { return null; }
+}
 export async function clearThumbs() {
   try { await tx('readwrite', (s) => s.clear()); } catch {}
 }

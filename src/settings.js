@@ -5,7 +5,7 @@ import { readPrefs, writePrefs, applyTheme, knowsNetType, UP_CHOICES } from './p
 import { cfgChanged } from './cfgsync.js';
 import { bgSupported, bgStatus, askBattery, askNotif } from './bg.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
-import { clearThumbs } from './thumbcache.js';
+import { clearThumbs, thumbStats } from './thumbcache.js';
 import { clearPos } from './nplayer.js';
 
 /** Nama tampilan akun Telegram. */
@@ -38,6 +38,12 @@ const row = (i, t, d, ctl) => `<div class="srow">${ic(i)}${txt(t, d)}${ctl ? `<s
 const rowWide = (i, t, d, ctl) => `<div class="srow wide">${ic(i)}${txt(t, d)}<span class="sctl">${ctl}</span></div>`;
 const sw = (key, i, t, d, on) => `<button class="srow" role="switch" aria-checked="${!!on}" data-a="${key}">${ic(i)}${txt(t, d)}<span class="sw" aria-hidden="true"><i></i></span></button>`;
 const link = (key, i, t, d, right = '', bad = false) => `<button class="srow${bad ? ' bad' : ''}" data-a="${key}">${ic(i)}${txt(t, d)}<span class="sval">${esc(right)}</span>${ic('fwd', 'go')}</button>`;
+/** Keterangan baris Cache thumbnail dari { count, bytes } (null = belum terbaca). */
+export function cacheText(th) {
+  if (!th) return 'Gambar kecil file disimpan di perangkat ini supaya Drive cepat terbuka.';
+  if (!th.count) return 'Belum ada thumbnail yang tersimpan di perangkat ini.';
+  return `${th.count.toLocaleString('id-ID')} thumbnail tersimpan supaya Drive cepat terbuka. Ketuk untuk menghapus.`;
+}
 const group = (title, body) => (body ? `<h3 class="sh">${esc(title)}</h3><div class="sgrp">${body}</div>` : '');
 
 /**
@@ -46,7 +52,7 @@ const group = (title, body) => (body ? `<h3 class="sh">${esc(title)}</h3><div cl
  * extras() = fitur tambahan [{key, i, t, d, right, open}] untuk grup "Cadangan dan keamanan"
  */
 export function mountSettings(el, h) {
-  const live = { bg: null, ver: null, est: null, busy: '' };
+  const live = { bg: null, ver: null, th: null, busy: '' };
   const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
 
   function html() {
@@ -87,7 +93,7 @@ export function mountSettings(el, h) {
     + link('clearpos', 'clock', 'Hapus riwayat tontonan', 'Semua video mulai lagi dari awal.'))}
   ${group('Penyimpanan',
     link('storage', 'cloud', 'Pemakaian Drive', `${fmt(u.used)} terpakai · ${u.files} file · kapasitas tanpa batas`)
-    + link('cache', 'db', 'Data di perangkat ini', live.est == null ? 'Thumbnail dan daftar file yang disimpan supaya Drive cepat terbuka.' : `Sekitar ${fmt(live.est)} dipakai di perangkat ini. Ketuk untuk menghapus cache.`, live.busy === 'cache' ? 'Menghapus…' : ''))}
+    + link('cache', 'db', 'Cache thumbnail', cacheText(live.th), live.busy === 'cache' ? 'Menghapus…' : live.th?.count ? fmt(live.th.bytes) : ''))}
   ${group('Aplikasi', ver + row('info', 'Tentang Awanku Drive', 'File disimpan di channel privat "Awanku Drive" di akun Telegram kamu, tanpa batas kapasitas.', ''))}
   <button class="btn sout" data-a="logout">${ic('logout')}Keluar dari akun</button>
 </div>`;
@@ -107,12 +113,12 @@ export function mountSettings(el, h) {
   }
 
   async function refresh() {
-    const [bg, ver, est] = await Promise.all([
+    const [bg, ver, th] = await Promise.all([
       bgStatus(),
       updateSupported && !live.ver ? versionName() : live.ver,
-      navigator.storage?.estimate ? navigator.storage.estimate().then((e) => e.usage ?? null).catch(() => null) : null,
+      thumbStats(),
     ]);
-    Object.assign(live, { bg, ver, est });
+    Object.assign(live, { bg, ver, th });
     if (!el.hidden) paint();
   }
 
@@ -138,12 +144,14 @@ export function mountSettings(el, h) {
     if (a === 'clearpos') return h.confirm('Hapus riwayat tontonan?', 'Posisi terakhir semua video dilupakan, jadi video diputar dari awal.', 'Hapus', () => { clearPos(); h.toast('Riwayat tontonan dihapus'); });
     if (a === 'storage') return h.openStorage();
     if (a === 'cache') {
-      return h.confirm('Hapus cache di perangkat ini?', 'Thumbnail akan diunduh lagi dari Telegram saat dibutuhkan. File kamu di Drive tidak terhapus.', 'Hapus cache', async () => {
+      if (live.th && !live.th.count) return h.toast('Belum ada thumbnail yang tersimpan');
+      return h.confirm('Hapus cache thumbnail?', 'Gambar kecil file akan diunduh lagi dari Telegram saat dibutuhkan. File kamu di Drive dan file offline tidak terhapus.', 'Hapus cache', async () => {
+        const before = live.th;
         live.busy = 'cache'; paint();
         await clearThumbs();
-        live.busy = ''; live.est = null;
-        h.toast('Cache dihapus');
-        refresh();
+        live.busy = '';
+        await refresh();
+        h.toast(before?.bytes ? `Cache dihapus, ${fmt(before.bytes)} dibebaskan` : 'Cache dihapus');
       });
     }
     if (a === 'upd') {
