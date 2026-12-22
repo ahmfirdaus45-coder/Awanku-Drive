@@ -412,8 +412,9 @@ async function main() {
   // Sesi dibuat di aplikasi (WebSocket). Di runner dipakai TCP ke alamat IP pusat data yang sama.
   const DC = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
   if (DC[ss.dcId]) ss.setDC(ss.dcId, DC[ss.dcId], 443);
+  // Jeda singkat dari Telegram saat membaca isi Drive/antrean (ribuan pesan) ditunggu otomatis, bukan menghentikan server
   const client = new TelegramClient(ss, Number(env.TG_API_ID), env.TG_API_HASH, {
-    connectionRetries: 10, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 0,
+    connectionRetries: 10, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 300,
     deviceModel: 'Awanku Drive Server', systemVersion: 'GitHub Actions', appVersion: '1.0',
   });
   client.setLogLevel('error');
@@ -680,5 +681,13 @@ async function uji() {
 
 (env.AWK_UJI === 'true' ? uji() : main()).then(
   () => process.exit(0),
-  (e) => { if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e?.errorMessage || '')) output('fatal', '1'); console.log(`AWK_FATAL ${String(e?.errorMessage || e?.message || e).slice(0, 300)}`); console.error(e); process.exit(1); },
+  (e) => {
+    if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e?.errorMessage || '')) output('fatal', '1');
+    const msg = e?.seconds
+      ? `Telegram minta jeda ${e.seconds} detik karena akun utama terlalu sering membaca isi Drive. Server dicoba lagi otomatis.`
+      : String(e?.errorMessage || e?.message || e);
+    console.log(`AWK_FATAL ${msg.slice(0, 300)}`);
+    console.error(e);
+    process.exit(1);
+  },
 );

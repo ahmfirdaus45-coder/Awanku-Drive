@@ -296,6 +296,7 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
     }
     return { title: name || 'File Google Drive', folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, cred, dir, o) }] };
   }
+  if (c.kind === 'onedrive') return oneDrive(link, { signal, log });
   if (c.kind === 'mega') {
     const isFolder = /\/folder\//.test(c.url) || /^#F!/.test(new URL(c.url).hash);
     return {
@@ -338,4 +339,87 @@ async function gfetch(id, name, cred, dir, o = {}) {
 export function safeName(n) {
   const s = String(n || 'file').replace(/[/\x00]+/g, '_').trim() || 'file';
   return Buffer.byteLength(s) > 240 ? s.slice(0, 120) : s;
+}
+
+
+// ---------- OneDrive (link berbagi "siapa saja yang punya link") ----------
+// OneDrive pribadi membaca link berbagi lewat API resmi dengan token tamu ("Badger"), seperti yang dipakai
+// halaman web OneDrive sendiri. Kalau gagal, dicoba API lama tanpa token. Link tidak pernah dicatat ke log.
+const OD_APP = '5cbed6ac-a083-4e14-b191-b4ba07653de2';
+const OD_API = 'https://my.microsoftpersonalcontent.com/_api/v2.0';
+
+export function oneShareId(link) {
+  return 'u!' + Buffer.from(String(link).trim()).toString('base64').replace(/=+$/, '').replace(/\//g, '_').replace(/\+/g, '-');
+}
+
+async function odToken(f = fetch) {
+  const r = await f('https://api-badgerp.svc.ms/v1.0/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', AppId: OD_APP }, body: JSON.stringify({ appId: OD_APP }),
+  });
+  if (!r.ok) throw new Error(`token tamu OneDrive ditolak (HTTP ${r.status})`);
+  const j = await r.json();
+  if (!j.token) throw new Error('token tamu OneDrive kosong');
+  return j.token;
+}
+
+function odClient(f = fetch) {
+  let tok = null;
+  const get = async (url, { signal } = {}) => {
+    for (let a = 0; ; a++) {
+      tok ||= await odToken(f);
+      const r = await f(url, { signal, headers: { Authorization: `Badger ${tok}`, Prefer: 'autoredeem', Accept: 'application/json' } });
+      if (r.status === 401 && a < 1) { tok = null; continue; }
+      if (r.status === 429 || r.status >= 500) { if (a < 5) { await new Promise((ok) => setTimeout(ok, 3000 * (a + 1))); continue; } }
+      if (!r.ok) {
+        const t = await r.text().catch(() => '');
+        const code = /"code"\s*:\s*"([^"]+)"/.exec(t)?.[1] || '';
+        throw Object.assign(new Error(r.status === 404 || code === 'itemNotFound' ? 'Link OneDrive tidak ditemukan atau tidak dibagikan untuk siapa saja' : r.status === 403 ? 'Link OneDrive tidak bisa dibuka tanpa login (atur berbagi ke "Siapa saja yang punya link")' : `OneDrive menolak (HTTP ${r.status}${code ? ` ${code}` : ''})`), { http: r.status });
+      }
+      return r.json();
+    }
+  };
+  return { get };
+}
+
+/** Isi folder OneDrive (rekursif). */
+export async function odList(od, driveId, itemId, { signal, rel = [], depth = 0 } = {}) {
+  const out = [];
+  let url = `${OD_API}/drives/${driveId}/items/${itemId}/children?$top=500&$select=id,name,size,folder,file,parentReference`;
+  while (url) {
+    const j = await od.get(url, { signal });
+    for (const it of j.value || []) {
+      if (it.folder) {
+        if (depth < 30) out.push(...await odList(od, driveId, it.id, { signal, rel: [...rel, it.name], depth: depth + 1 }));
+      } else out.push({ id: it.id, driveId, name: it.name, size: it.size ?? null, rel });
+    }
+    url = j['@odata.nextLink'] || null;
+  }
+  return out;
+}
+
+async function odFetch(od, f, dir, o = {}) {
+  // Alamat unduhan OneDrive cuma berlaku sebentar: diambil baru tepat sebelum mengunduh
+  const it = await od.get(`${OD_API}/drives/${f.driveId}/items/${f.id}?$select=id,name,size,@content.downloadUrl`, o);
+  const url = it['@content.downloadUrl'];
+  if (!url) throw new Error('OneDrive tidak memberi alamat unduhan untuk file ini');
+  await aria2(url, dir, { ...o, name: safeName(f.name || it.name || f.id) });
+  return walk(dir);
+}
+
+async function oneDrive(link, { signal, log = console.log, f = fetch } = {}) {
+  const od = odClient(f);
+  const root = await od.get(`${OD_API}/shares/${oneShareId(link)}/driveitem?$select=id,name,size,folder,file,parentReference`, { signal });
+  const driveId = root.parentReference?.driveId;
+  if (!driveId) throw new Error('OneDrive tidak memberi data folder untuk link ini');
+  if (root.folder) {
+    const files = await odList(od, driveId, root.id, { signal });
+    log(`Folder OneDrive "${root.name}": ${files.length} file`);
+    return {
+      title: root.name || 'Folder OneDrive',
+      folder: true,
+      entries: files.map((x) => ({ key: `o:${x.id}`, rel: x.rel, name: x.name, size: x.size, fetch: (dir, o) => odFetch(od, x, dir, o) })),
+    };
+  }
+  const x = { id: root.id, driveId, name: root.name, size: root.size ?? null, rel: [] };
+  return { title: root.name || 'File OneDrive', folder: false, entries: [{ key: `o:${root.id}`, rel: [], name: x.name, size: x.size, fetch: (dir, o) => odFetch(od, x, dir, o) }] };
 }
