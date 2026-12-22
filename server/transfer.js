@@ -333,7 +333,7 @@ async function processJob(drive, d) {
           await job.save(true);
           const t1 = Date.now();
           try {
-            await drive.uploadFile(f.abs, {
+            await uploadVia(drive, f.abs, {
               name, parent: fid, mime, thumb, itemId, workers: UP_WORKERS, signal: hard.signal,
               onProg: (b) => { if (d.cur) { d.cur.b = b; d.cur.v = Math.round(b / Math.max(1, (Date.now() - t1) / 1000)); } job.save(); },
             });
@@ -447,6 +447,9 @@ async function main() {
   if (gauth) await gauth().catch((e) => log('Login Google belum bisa dicek:', e.message));
   log(gauth?.dead() ? 'Login Google tidak berlaku lagi, Google Drive diunduh tanpa login sampai disambungkan ulang dari aplikasi' : gauth ? 'Google Drive diunduh pakai login Google yang disambungkan' : env.GDRIVE_API_KEY ? 'Google Drive diunduh pakai kunci API (tanpa login Google)' : 'Google Drive diunduh tanpa login (lebih cepat kena batas Google)');
   await drive.open(env.AWK_CHANNEL || '');
+  // Akun pengunggah kedua (opsional): batas kecepatan unggah Telegram dihitung per akun, jadi file diunggah
+  // lewat akun ini, sedangkan folder, catatan antrean, dan perapian tetap lewat akun utama.
+  helper = await openHelper(drive.peer.channelId.toString()).catch((e) => { log('Akun pengunggah kedua tidak dipakai:', e.errorMessage || e.message); return null; });
   await drive.load();
   const swept = await drive.sweepBroken().catch(() => 0);
   if (swept) log(`${swept} sisa upload belum utuh dihapus (versi utuhnya sudah ada)`);
@@ -499,7 +502,72 @@ async function main() {
     }
   }
   await Promise.all(extra.map((c) => c.disconnect().catch(() => {})));
+  if (helper) await Promise.all(helper.clients.map((c) => c.disconnect().catch(() => {})));
   await client.disconnect().catch(() => {});
+}
+
+let helper = null; // { drive, clients } akun pengunggah kedua
+
+function tgClient(sess) {
+  const c = new TelegramClient(sess, Number(env.TG_API_ID), env.TG_API_HASH, {
+    connectionRetries: 5, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 0,
+    deviceModel: 'Awanku Drive Server', systemVersion: 'GitHub Actions', appVersion: '1.0',
+  });
+  c.setLogLevel('error');
+  return c;
+}
+
+async function openHelper(channelId) {
+  if (!env.AWK_TG_SESSION2) return null;
+  const DC = { 1: '149.154.175.53', 2: '149.154.167.51', 3: '149.154.175.100', 4: '149.154.167.91', 5: '91.108.56.130' };
+  const ss = new StringSession(env.AWK_TG_SESSION2);
+  if (DC[ss.dcId]) ss.setDC(ss.dcId, DC[ss.dcId], 443);
+  const main = tgClient(ss);
+  await main.connect();
+  const clients = [main];
+  try {
+    await main.getMe();
+    const d2 = new Drive(main, { log });
+    await d2.openAs(channelId);
+    // Sesi tambahan dibuat SETELAH klien utama tersambung (kunci login baru terbaca saat connect)
+    const extra = [];
+    const n = Math.max(0, Math.min(12, Number(env.AWK_UP_CONNS ?? 4)));
+    await Promise.all(Array.from({ length: n }, async () => {
+      const c = tgClient(new StringSession(ss.save()));
+      try { await Promise.race([c.connect(), sleep(30000).then(() => { throw new Error('waktu habis'); })]); extra.push(c); clients.push(c); }
+      catch { c.disconnect().catch(() => {}); }
+    }));
+    d2.useUploaders(extra);
+    log(`File diunggah lewat akun pengunggah kedua (${extra.length + 1} sambungan)`);
+    return { drive: d2, clients };
+  } catch (e) {
+    await Promise.all(clients.map((c) => c.disconnect().catch(() => {})));
+    throw e;
+  }
+}
+
+/**
+ * Unggah satu file: lewat akun kedua kalau ada, hasilnya dicatat juga di Drive akun utama supaya dikenali
+ * sebagai sudah ada. Kalau akun kedua ditolak Telegram (dicabut, bukan admin lagi), server kembali ke akun utama.
+ */
+async function uploadVia(drive, file, opts) {
+  if (helper) {
+    try {
+      const item = await helper.drive.uploadFile(file, opts);
+      drive.files.set(item.id, item);
+      return item;
+    } catch (e) {
+      // Bagian yang sempat terkirim dicatat di Drive akun utama supaya bisa dibersihkan (pemilik channel boleh menghapusnya)
+      const part = helper.drive.files.get(opts.itemId);
+      if (part) drive.files.set(opts.itemId, part);
+      if (opts.signal?.aborted || !/^(AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED|CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|USER_BANNED)/.test(e.errorMessage || '')) throw e;
+      log(`Akun pengunggah kedua ditolak Telegram (${e.errorMessage}), lanjut pakai akun utama`);
+      await Promise.all(helper.clients.map((c) => c.disconnect().catch(() => {})));
+      helper = null;
+      await drive.removeItem(opts.itemId).catch(() => {});
+    }
+  }
+  return drive.uploadFile(file, opts);
 }
 
 const TIDY_MAX = Number(env.AWK_TIDY_MIN || 45) * 60 * 1000;

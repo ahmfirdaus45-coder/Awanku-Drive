@@ -103,6 +103,101 @@ export async function linkServerPassword(pw) {
 
 export const cancelLinkServer = drop;
 
+// ---------- akun pengunggah kedua ----------
+// Akun Telegram lain milik pengguna, admin di channel Drive. Telegram membatasi kecepatan unggah per akun,
+// jadi server mengunggah lewat akun ini. Login dibuat di sini dengan nomor HP + kode dari Telegram, lalu
+// string loginnya langsung dikirim ke endpoint (tersimpan terkunci di GitHub), tidak pernah ke UI.
+let hp = null; // { c3, base, key, phone, hash }
+
+async function helperDrop() {
+  if (!hp) return;
+  const { c3 } = hp;
+  hp = null;
+  await c3.disconnect().catch(() => {});
+}
+
+export async function helperStart({ base, key, phone }) {
+  await helperDrop();
+  const { API_ID, API_HASH } = live();
+  const c3 = new TelegramClient(new StringSession(''), API_ID, API_HASH, {
+    connectionRetries: 5, useWSS: true, deviceModel: 'Awanku Drive Server', appVersion: '1.0', systemVersion: 'GitHub Actions',
+  });
+  c3.setLogLevel('error');
+  await c3.connect();
+  try {
+    const r = await c3.sendCode({ apiId: API_ID, apiHash: API_HASH }, String(phone).replace(/[^\d+]/g, ''));
+    hp = { c3, base, key, phone, hash: r.phoneCodeHash };
+    return r.isCodeViaApp ? 'app' : 'sms';
+  } catch (e) {
+    await c3.disconnect().catch(() => {});
+    throw e;
+  }
+}
+
+async function helperFinish() {
+  const { c3, base, key } = hp;
+  const { peer } = live();
+  const want = peer?.channelId?.toString();
+  // Pastikan akun ini admin di channel Drive yang sama, supaya server tidak gagal diam-diam nanti
+  let ok = false;
+  for (const d of await c3.getDialogs({ limit: 200 })) {
+    const c = d.entity;
+    if (c instanceof Api.Channel && c.id.toString() === want) { ok = !!(c.creator || c.adminRights?.postMessages); break; }
+  }
+  if (!ok) {
+    await helperLogout();
+    throw new Error('Akun kedua belum jadi admin di channel Awanku Drive (perlu izin kirim postingan). Jadikan admin dulu, lalu coba lagi.');
+  }
+  try {
+    await sendSetup(base, key, { session2: c3.session.save() });
+  } catch (e) {
+    await helperLogout();
+    throw e;
+  }
+  hp = null;
+  await c3.disconnect().catch(() => {});
+  return 'ok';
+}
+
+async function helperLogout() {
+  if (!hp) return;
+  const { c3 } = hp;
+  hp = null;
+  await c3.invoke(new Api.auth.LogOut()).catch(() => {});
+  await c3.disconnect().catch(() => {});
+}
+
+export async function helperCode(code) {
+  if (!hp) throw new Error('Mulai lagi dari tombol Sambungkan akun kedua');
+  const { c3, phone, hash } = hp;
+  try {
+    const r = await c3.invoke(new Api.auth.SignIn({ phoneNumber: String(phone).replace(/[^\d+]/g, ''), phoneCodeHash: hash, phoneCode: String(code).trim() }));
+    if (r instanceof Api.auth.AuthorizationSignUpRequired) { await helperDrop(); throw new Error('Nomor ini belum punya akun Telegram'); }
+  } catch (e) {
+    if (e?.errorMessage === 'SESSION_PASSWORD_NEEDED') return 'password';
+    if (e?.errorMessage === 'PHONE_CODE_INVALID') throw e; // boleh coba lagi
+    await helperDrop();
+    throw e;
+  }
+  return helperFinish();
+}
+
+export async function helperPassword(pw) {
+  if (!hp) throw new Error('Mulai lagi dari tombol Sambungkan akun kedua');
+  const { c3 } = hp;
+  try {
+    const info = await c3.invoke(new Api.account.GetPassword());
+    await c3.invoke(new Api.auth.CheckPassword({ password: await computeCheck(info, pw) }));
+  } catch (e) {
+    if (e?.errorMessage === 'PASSWORD_HASH_INVALID') throw e;
+    await helperDrop();
+    throw e;
+  }
+  return helperFinish();
+}
+
+export const helperCancel = helperDrop;
+
 // ---------- catatan pemindahan ----------
 function need() {
   const { client, peer } = live();
