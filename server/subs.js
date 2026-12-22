@@ -12,6 +12,7 @@ import bigIntMod from 'big-integer';
 import { findSubs, SUB_MAX } from '../src/subs.js';
 import { pickSource, targetName, translateCues } from '../src/subtr.js';
 import { embeddedSub } from '../src/mkvsub.js';
+export { makeGemini } from '../api/_gemini.js';
 
 const { Api } = tg;
 const bigInt = bigIntMod;

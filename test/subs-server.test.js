@@ -78,3 +78,30 @@ test('token OIDC GitHub: hanya repo ini, branch main, audience benar, belum keda
   assert.equal(await githubOk(`${t[0]}.${enc({ ...good, ref: 'refs/heads/main', repository: 'x/y' })}.${t[2]}`, { keys: [jwk], now }), false); // isi diubah
   assert.equal(await githubOk('bukan.token', { keys: [jwk], now }), false);
 });
+
+import { makeGemini, rankModels } from '../api/_gemini.js';
+
+test('Gemini: pilih Flash terbaru, tunggu saat jatah per menit, berhenti saat jatah harian habis', async () => {
+  assert.deepEqual(rankModels(['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-pro', 'gemini-2.5-flash-image']), ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite']);
+  const calls = [];
+  let n = 0;
+  const fetchFn = async (url, init) => {
+    calls.push(url);
+    if (url.includes('/models?')) return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }] }));
+    n++;
+    if (n === 1) return new Response(JSON.stringify({ error: { message: 'Resource exhausted per minute', details: [{ retryDelay: '3s' }] } }), { status: 429 });
+    const body = JSON.parse(init.body);
+    assert.match(body.systemInstruction.parts[0].text, /fansub/);
+    const lines = JSON.parse(body.contents[0].parts[0].text).lines;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ t: lines.map((l) => 'ID ' + l) }) }] } }] }));
+  };
+  const waits = [];
+  const g = makeGemini({ key: 'k', fetchFn, wait: async (ms) => { waits.push(ms); } });
+  const r = await g({ lines: ['Hi', 'Bye'], ctx: [], after: ['Next'] });
+  assert.deepEqual(r, { t: ['ID Hi', 'ID Bye'], model: 'gemini-3.5-flash' });
+  assert.deepEqual(waits, [5000]);
+  const quota = makeGemini({ key: 'k', model: 'gemini-3.5-flash', fetchFn: async () => new Response(JSON.stringify({ error: { message: 'Quota exceeded for GenerateRequestsPerDayPerProjectPerModel' } }), { status: 429 }), wait: async () => {} });
+  await assert.rejects(quota({ lines: ['a'] }), (e) => e.stop && e.quota);
+  const bad = makeGemini({ key: 'salah', model: 'gemini-3.5-flash', fetchFn: async () => new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 400 }), wait: async () => {} });
+  await assert.rejects(bad({ lines: ['a'] }), (e) => e.stop && /kunci tidak berlaku/.test(e.message));
+});
