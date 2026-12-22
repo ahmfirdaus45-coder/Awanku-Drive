@@ -117,9 +117,11 @@ export async function renderPdf(box, blob, { signal } = {}) {
 }
 
 /** Tampilkan dokumen Word (.docx) di `box`. */
-export async function renderDocx(box, blob) {
+export async function renderDocx(box, blob, { signal } = {}) {
   const mammoth = await loadMammoth();
   const r = await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() });
+  // Sudah pindah ke file lain selagi dokumen dibuka: jangan timpa pratinjau file itu
+  if (signal?.aborted) throw new Error('CANCELLED');
   const tpl = document.createElement('template');
   tpl.innerHTML = r.value || '';
   // Bersihkan: tanpa skrip/atribut on*, tautan hanya http(s)/mailto dan dibuka di luar
