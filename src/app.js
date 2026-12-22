@@ -149,6 +149,11 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- data ----------
   let loadP = null;
+  function reuse(o, v) {
+    if (!o || o === v) return v;
+    for (const key of Object.keys(o)) if (!(key in v)) delete o[key];
+    return Object.assign(o, v);
+  }
   function load() { return (loadP ||= loadInner().finally(() => { loadP = null; st.lastLoad = Date.now(); })); }
   async function loadInner() {
     let fresh = false;
@@ -157,8 +162,12 @@ export function startDrive(root, { onLogout }) {
     if (items.size) msg('Menyinkronkan dengan Telegram…');
     try {
       const all = await tg.loadAll((n) => msg(`Memuat… ${n} item dibaca`));
+      // Objek lama dipakai ulang (isinya diganti yang terbaru), bukan dibuang. Pratinjau, panel Detail dan
+      // tombol Urungkan masih memegang objek lama: kalau dibuang, bintang/ganti nama dari sana tersimpan
+      // di Telegram tapi tidak tampil di daftar sampai sinkron berikutnya.
+      const old = new Map(items);
       items.clear();
-      for (const [k, v] of all) items.set(k, v);
+      for (const [k, v] of all) items.set(k, reuse(old.get(k), v));
       msg('');
       fresh = true;
     } catch (e) {
