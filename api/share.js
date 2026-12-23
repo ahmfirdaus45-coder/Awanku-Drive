@@ -70,6 +70,11 @@ const sendPage = (res, code, title, body) => {
   return res.status(code).send(page(title, body));
 };
 const gone = (res, text) => sendPage(res, 404, 'Link tidak berlaku', `<h1>Link tidak berlaku</h1><p class="m">${esc(text || 'File ini sudah tidak dibagikan lagi, atau linknya salah.')}</p>`);
+/** Telegram sedang sibuk atau tidak terjangkau: jangan bilang link-nya mati. */
+const busy = (res) => {
+  res.setHeader('Retry-After', '15');
+  return sendPage(res, 503, 'Sedang sibuk', '<h1>Sedang sibuk</h1><p class="m">Link ini masih berlaku, tapi Telegram sedang membatasi permintaan. Muat ulang halaman sekitar 15 detik lagi.</p>');
+};
 
 /** Jenis file yang aman ditampilkan langsung di browser (tidak bisa menjalankan skrip). */
 export const safeInline = (t) => /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/(mp4|webm|ogg|quicktime)|audio\/[\w.+-]+|application\/pdf)$/i.test(String(t || '').split(';')[0].trim());
@@ -92,21 +97,34 @@ export function rememberFile(key, v, now = Date.now()) {
 }
 export const forgetFile = (key) => files.delete(key);
 
-/** Lokasi file Telegram untuk link ini: { path, mime } atau { gone: teks } kalau tidak bisa. */
-async function locate(info) {
+/** Galat Bot API yang sementara (batas laju, server Telegram bermasalah): link-nya sendiri masih berlaku. */
+export const isBusy = (r) => !r?.ok && (r?.error_code === 429 || r?.error_code >= 500 || !r?.error_code || /Too Many|retry after/i.test(r?.description || ''));
+
+// Pemutar video membuka beberapa permintaan sekaligus: semuanya menunggu satu pencarian lokasi yang sama,
+// bukan masing-masing meneruskan pesan (Telegram membatasi sekitar 20 pesan/menit per channel).
+const inflight = new Map();
+/** Lokasi file Telegram untuk link ini: { path, mime }, { gone: teks } kalau tidak bisa, atau { busy: true }. */
+function locate(info) {
   const key = `${info.c}:${info.m}`;
   const hit = cachedFile(key);
-  if (hit) return hit;
+  if (hit) return Promise.resolve(hit);
+  if (inflight.has(key)) return inflight.get(key);
+  const p = find(info, key).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+async function find(info, key) {
   // Bot hanya bisa mengambil file dari pesan yang dia "lihat": teruskan pesan ke channel yang sama,
   // ambil file_id-nya, lalu hapus lagi terusannya.
   const f = await tg('forwardMessage', { chat_id: info.c, from_chat_id: info.c, message_id: info.m, disable_notification: true });
-  if (!f.ok) return { gone: '' };
+  if (!f.ok) return isBusy(f) ? { busy: true } : { gone: '' };
   const msg = f.result || {};
   await tg('deleteMessage', { chat_id: info.c, message_id: msg.message_id }).catch(() => {});
   const doc = msg.document || msg.video || msg.audio || msg.animation || msg.voice || (msg.photo || []).slice(-1)[0];
   if (!doc?.file_id) return { gone: '' };
   if ((doc.file_size || 0) > BOT_MAX) return { gone: 'File ini lebih dari 20 MB, terlalu besar untuk link bot.' };
   const g = await tg('getFile', { file_id: doc.file_id });
+  if (isBusy(g)) return { busy: true };
   if (!g.ok || !g.result?.file_path) return { gone: /too big/i.test(g.description || '') ? 'File ini lebih dari 20 MB, terlalu besar untuk link bot.' : 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.' };
   const v = { path: g.result.file_path, mime: doc.mime_type || '' };
   rememberFile(key, v);
@@ -115,12 +133,13 @@ async function locate(info) {
 
 async function stream(req, res, info, tok, inline) {
   const loc = await locate(info);
+  if (loc.busy) return busy(res);
   if (loc.gone != null) return gone(res, loc.gone);
   const range = req.headers.range;
   const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: range ? { Range: range } : {} });
   // Lokasi lama sudah tidak berlaku: buang dari simpanan supaya permintaan berikutnya mengambil ulang
   if (!up.ok && up.status !== 206) forgetFile(`${info.c}:${info.m}`);
-  if (!up.ok && up.status !== 206) return gone(res, 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  if (!up.ok && up.status !== 206) return busy(res);
   res.statusCode = up.status;
   // Hanya gambar/video/audio/PDF yang ditampilkan langsung. Jenis lain (HTML, SVG, dll.) selalu diunduh:
   // halaman ini satu alamat dengan aplikasi web, jadi skrip di dalam file tidak boleh ikut jalan.
@@ -159,7 +178,7 @@ export default async function handler(req, res) {
   try {
     if (q.dl) return await stream(req, res, info, tok, q.dl === 'lihat');
   } catch (e) {
-    if (!res.headersSent) return gone(res, 'File tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+    if (!res.headersSent) return busy(res);
     return res.destroy();
   }
   const base = `/s/${encodeURIComponent(tok)}`;

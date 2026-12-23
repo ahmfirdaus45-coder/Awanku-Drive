@@ -17,6 +17,7 @@ import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
+import { samar, bersih } from './samar.js';
 import { translateAll, makeTranslator, makeGemini } from './subs.js';
 
 const { TelegramClient } = tg;
@@ -35,7 +36,8 @@ const QUOTA_ROUNDS = 4;
 const UP_WORKERS = Number(env.AWK_UP_WORKERS || 16);
 const HELPER_WORKERS = Number(env.AWK_UP_WORKERS2 || 48); // batas atas untuk akun pengunggah kedua (naik bertahap) // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+// Log repo publik terbuka untuk umum: nama file ditulis lewat samar(), sisanya disaring bersih()
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a.map((x) => bersih(x)));
 const elapsed = () => Date.now() - T0;
 
 // Dibatalkan dari GitHub: keluar segera supaya log tetap tersimpan (bukan dipaksa berhenti)
@@ -168,7 +170,7 @@ const gauth = googleAuth(env.AWK_GOOGLE_AUTH || '', { log: (...a) => log(...a) }
 
 setInterval(() => {
   const c = beatJob?.cur;
-  if (c) log(`… ${c.ph === 'unduh' ? 'mengambil' : c.ph === 'unggah' ? 'mengunggah' : 'menunggu'} ${c.n || ''}${c.s ? ` ${fmtB(c.b || 0)}/${fmtB(c.s)}` : ''} · total ${beatJob.fd || 0}/${beatJob.ft || 0} file`);
+  if (c) log(`… ${c.ph === 'unduh' ? 'mengambil' : c.ph === 'unggah' ? 'mengunggah' : 'menunggu'}${c.ph === 'unduh' || c.ph === 'unggah' ? ` ${samar(c.n)}` : ''}${c.s ? ` ${fmtB(c.b || 0)}/${fmtB(c.s)}` : ''} · total ${beatJob.fd || 0}/${beatJob.ft || 0} file`);
 }, 60000).unref();
 
 async function processJob(drive, d) {
@@ -269,7 +271,7 @@ async function processJob(drive, d) {
         }
 
         d.cur = { k, n: e.name || shortLink(link), ph: 'unduh', b: 0, s: e.size || 0 };
-        log(`Mengambil ${d.cur.n}${e.size ? ` (${fmtB(e.size)})` : ''}`);
+        log(`Mengambil ${samar(d.cur.n)}${e.size ? ` (${fmtB(e.size)})` : ''}`);
         await job.save();
         let files;
         const dir = dlDir(k);
@@ -309,7 +311,7 @@ async function processJob(drive, d) {
           tally();
           d.fd = done; d.sk = skipped;
           job.save();
-          log('Gagal:', e.name || link, '-', err.message);
+          log('Gagal:', samar(e.name || link), '-', err.message);
           continue;
         }
 
@@ -322,14 +324,14 @@ async function processJob(drive, d) {
           if (!hasKnownExt(name)) {
             // Nama tanpa ekstensi (umum dari Google Drive): beri ekstensi dari isi file, misalnya .mkv atau .jpg
             const fixed = nameWithExt(name, await readHead(f.abs));
-            if (fixed !== name) { log(`Ekstensi ditambahkan: ${name} -> ${fixed}`); name = fixed; }
+            if (fixed !== name) { log(`Ekstensi ditambahkan: ${samar(name)} -> ${samar(fixed)}`); name = fixed; }
           }
           const size = (await fs.stat(f.abs)).size;
           if (drive.existing(fid, name, size)) { done++; doneB += size; continue; }
           const mime = guessMime(name);
           d.cur = { k, n: name, ph: 'unggah', b: 0, s: size };
           const thumb = await makeThumb(f.abs, mime, dir);
-          log(`Mengunggah ${name} (${fmtB(size)})${thumb ? ' + gambar kecil' : ''}`);
+          log(`Mengunggah ${samar(name)} (${fmtB(size)})${thumb ? ' + gambar kecil' : ''}`);
           const itemId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
           d.it = itemId;
           await job.save(true);
@@ -343,9 +345,9 @@ async function processJob(drive, d) {
             done++;
             doneB += size;
             job.up += size;
-            log(`Selesai: ${name} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk, ${speedText(size, Date.now() - t1)})`);
+            log(`Selesai: ${samar(name)} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk, ${speedText(size, Date.now() - t1)})`);
             const gone = await drive.dropBroken(fid, name, itemId).catch(() => 0);
-            if (gone) log(`Sisa upload ${name} yang belum utuh dihapus (${gone})`);
+            if (gone) log(`Sisa upload ${samar(name)} yang belum utuh dihapus (${gone})`);
           } catch (err) {
             if (hard.signal.aborted) return 'waktu';
             if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(err.errorMessage || '')) throw err;
@@ -353,7 +355,7 @@ async function processJob(drive, d) {
             d.it = null;
             failures.push({ n: name, e: err.errorMessage || err.message });
             tally();
-            log('Gagal unggah:', name, '-', err.errorMessage || err.message);
+            log('Gagal unggah:', samar(name), '-', err.errorMessage || err.message);
           }
           d.fd = done; d.bd = doneB;
           await job.save();
@@ -473,7 +475,7 @@ async function main() {
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
     }).then((r) => {
-      console.log(`AWK_SUBS ${JSON.stringify(r)}`);
+      console.log(`AWK_SUBS ${bersih(JSON.stringify(r))}`);
       log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
       // Sisa (juga yang berhenti karena jatah/kartu) dicoba lagi otomatis oleh jadwal berkala tiap 6 jam
       if (r.left > 0) output('subpending', '1');
@@ -494,11 +496,11 @@ async function main() {
     if (gauth && !gauth.dead() && !d.qg && (d.rr || d.qr)) {
       // Ditahan waktu masih tanpa login Google: mulai lagi sekarang dengan jatah coba ulang yang baru
       d.qr = 0; d.rr = null; d.ra = null;
-      log(`File yang tertahan di "${d.n}" dicoba lagi sekarang pakai login Google`);
+      log(`File yang tertahan di ${samar(d.n, 'pemindahan')} dicoba lagi sekarang pakai login Google`);
     }
-    log(`Mulai pemindahan "${d.n}" (${(d.links || []).length} link)`);
+    log(`Mulai ${samar(d.n, 'pemindahan')} (${(d.links || []).length} link)`);
     const r = await processJob(drive, d);
-    log(`Pemindahan "${d.n}": ${r}`);
+    log(`Hasil ${samar(d.n, 'pemindahan')}: ${r}`);
     if (r === 'waktu') {
       d.cur = { n: 'Melanjutkan di sesi server berikutnya…', ph: 'tunggu' };
       d.st = 'jalan';
@@ -622,7 +624,7 @@ async function tidy(drive, budget) {
       await drive.headTo(f, head, SNIFF_BYTES);
       const fixed = nameWithExt(f.n, await readHead(head));
       if (fixed !== f.n) {
-        log(`Ekstensi ditambahkan: ${f.n} -> ${fixed}`);
+        log(`Ekstensi ditambahkan: ${samar(f.n)} -> ${samar(fixed)}`);
         await drive.setMeta(f, { n: fixed, m: guessMime(fixed) });
         renamed++;
       } else {
@@ -631,7 +633,7 @@ async function tidy(drive, budget) {
       await sleep(TIDY_GAP); // jarak antar-edit supaya catatan progres tetap bisa diperbarui tanpa kena batas Telegram
     } catch (e) {
       failed++;
-      log('Gagal memeriksa jenis', f.n, '-', e.errorMessage || e.message);
+      log('Gagal memeriksa jenis', samar(f.n), '-', e.errorMessage || e.message);
     }
   }
 
@@ -649,15 +651,15 @@ async function tidy(drive, budget) {
       if (th) {
         await drive.attachThumb(f, th.path);
         thumbs++;
-        log(`Gambar kecil dibuat: ${f.n}`);
+        log(`Gambar kecil dibuat: ${samar(f.n)}`);
       } else {
         await drive.setMeta(f, { tt: 1 });
-        log(`Gambar kecil tidak bisa dibuat dari awal file: ${f.n}`);
+        log(`Gambar kecil tidak bisa dibuat dari awal file: ${samar(f.n)}`);
       }
       await sleep(TIDY_GAP);
     } catch (e) {
       failed++;
-      log('Gagal membuat gambar kecil', f.n, '-', e.errorMessage || e.message);
+      log('Gagal membuat gambar kecil', samar(f.n), '-', e.errorMessage || e.message);
     } finally {
       await fs.rm(head, { force: true });
     }
@@ -674,7 +676,7 @@ function output(k, v) {
 
 function fatal(msg) {
   output('fatal', '1');
-  console.log(`AWK_FATAL ${msg}`);
+  console.log(`AWK_FATAL ${bersih(msg)}`);
   process.exit(2);
 }
 
@@ -683,7 +685,7 @@ async function uji() {
   const { splitLinks } = await import('./links.js');
   for (const link of splitLinks(env.AWK_LINKS || '')) {
     const src = await resolveLink(link, { gkey: env.GDRIVE_API_KEY || '', tmp: path.join(WORK, 'meta'), log });
-    log(`${shortLink(link)}: "${src.title}", ${src.entries.length} entri${src.note ? ` (${src.note})` : ''}`);
+    log(`${samar(link, 'link')}: ${samar(src.title, 'folder')}, ${src.entries.length} entri${src.note ? ` (${src.note})` : ''}`);
     const e = src.entries.find((x) => !x.skip);
     if (!e) continue;
     const dir = path.join(WORK, 'uji');
@@ -691,7 +693,7 @@ async function uji() {
     const files = await e.fetch(dir, { signal: hard.signal });
     for (const f of files) {
       const s = (await fs.stat(f.abs)).size;
-      console.log(`AWK_OK ${JSON.stringify({ n: [...f.rel, f.name].join('/'), s, dtk: Math.round((Date.now() - t) / 1000) })}`);
+      console.log(`AWK_OK ${JSON.stringify({ n: samar(f.name), s, dtk: Math.round((Date.now() - t) / 1000) })}`);
     }
     const th = files[0] && (await makeThumb(files[0].abs, guessMime(files[0].name), dir));
     log('Thumbnail:', th ? `${th.w}x${th.h}` : 'tidak ada');
@@ -706,8 +708,8 @@ async function uji() {
     const msg = e?.seconds
       ? `Telegram minta jeda ${e.seconds} detik karena akun utama terlalu sering membaca isi Drive. Server dicoba lagi otomatis.`
       : String(e?.errorMessage || e?.message || e);
-    console.log(`AWK_FATAL ${msg.slice(0, 300)}`);
-    console.error(e);
+    console.log(`AWK_FATAL ${bersih(msg).slice(0, 300)}`);
+    console.error(bersih(e?.stack || e));
     process.exit(1);
   },
 );

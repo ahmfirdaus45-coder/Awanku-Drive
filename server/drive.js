@@ -1,5 +1,6 @@
 // Drive Awanku di Telegram, versi Node (dipakai runner GitHub Actions).
 // Membaca isi channel, membuat folder, dan mengunggah file dengan format yang sama dengan aplikasi.
+import { samar } from './samar.js';
 import fs from 'node:fs/promises';
 import tg from 'telegram';
 import Helpers from 'telegram/Helpers.js';
@@ -381,7 +382,7 @@ export class Drive {
           if (e.errorMessage === 'RANDOM_ID_DUPLICATE') { msg = await this.findSent(id, pc.i); if (msg) break; }
           const miss = /FILE_PART_(\d+)_MISSING/.exec(e.errorMessage || '');
           // Gambar kecil ditolak: kirim file tanpa gambar kecil daripada gagal
-          if (!miss && thumb && !opts.signal?.aborted) { this.log(`Gambar kecil ${name} ditolak (${e.errorMessage || e.message}), dikirim tanpa gambar kecil`); thumb = undefined; continue; }
+          if (!miss && thumb && !opts.signal?.aborted) { this.log(`Gambar kecil ${samar(name)} ditolak (${e.errorMessage || e.message}), dikirim tanpa gambar kecil`); thumb = undefined; continue; }
           if (!miss || a > 50) throw e;
           await input.sendPart(Number(miss[1]));
         }
@@ -398,7 +399,7 @@ export class Drive {
           signal: opts.signal,
           onProg: (b) => opts.onProg?.(base + b),
         });
-        if (plan.length > 1) this.log(`Bagian ${pc.i + 1}/${plan.length} ${name} terkirim (${speedText(len, Date.now() - t0)})`);
+        if (plan.length > 1) this.log(`Bagian ${pc.i + 1}/${plan.length} ${samar(name)} terkirim (${speedText(len, Date.now() - t0)})`);
         base += len;
         opts.onProg?.(base);
         chain = chain.then(() => (chainErr ? null : sendPiece(pc, input, len)));
