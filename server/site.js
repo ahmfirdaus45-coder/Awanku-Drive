@@ -127,7 +127,8 @@ export function cacheHeaders(path) {
   const edge = html ? 60 : 600;
   return {
     'Cache-Control': `public, max-age=${html ? 0 : 300}, must-revalidate`,
-    'CDN-Cache-Control': `public, s-maxage=${edge}, stale-while-revalidate=86400`,
+    // Salinan basi hanya sebentar: situs yang dihentikan atau habis masa berlakunya tidak tersaji lama dari CDN
+    'CDN-Cache-Control': `public, s-maxage=${edge}, stale-while-revalidate=60`,
   };
 }
 

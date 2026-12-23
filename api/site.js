@@ -6,7 +6,7 @@
 // Disajikan lewat CDN Vercel dengan cache singkat (halaman 1 menit, aset 10 menit, diperbarui di latar),
 // jadi pengunjung berikutnya di wilayah yang sama tidak menunggu Telegram.
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { sameKey } from './transfer.js';
 import { sigEncode, expired } from '../server/sharelink.js';
 import {
@@ -46,15 +46,28 @@ const mans = new Map();
 const paths = new Map();
 const trim = (m, max) => { if (m.size > max) for (const k of m.keys()) { m.delete(k); if (m.size <= max) break; } };
 
-async function manifest(info) {
+// Kunjungan pertama memuat HTML, CSS, JS, dan gambar bersamaan: semua menunggu satu pembacaan manifest yang sama,
+// bukan masing-masing meneruskan pesan (Telegram membatasi sekitar 20 pesan/menit per channel).
+const inflight = new Map();
+const BUSY = Symbol('busy');
+function manifest(info) {
   const key = `${info.c}:${info.m}`;
   const hit = mans.get(key);
-  if (hit && hit.exp > Date.now()) return hit.man;
+  if (hit && hit.exp > Date.now()) return Promise.resolve(hit.man);
+  if (inflight.has(key)) return inflight.get(key);
+  const p = readManifest(info, key, hit).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+async function readManifest(info, key, hit) {
   // Bot hanya bisa membaca pesan yang dia "lihat": teruskan pesan manifest ke channel yang sama sebentar
   const f = await tg('forwardMessage', { chat_id: info.c, from_chat_id: info.c, message_id: info.m, disable_notification: true });
   if (!f.ok) {
     // Telegram sibuk: pakai salinan terakhir sampai 1 jam; pesan sudah dihapus: situs berhenti
-    if (hit && /retry|Too Many/i.test(f.description || '') && Date.now() - hit.exp < 3600e3) return hit.man;
+    const busy = /retry|Too Many/i.test(f.description || '');
+    if (hit && busy && Date.now() - hit.exp < 3600e3) return hit.man;
+    // Sibuk tanpa salinan: situs masih terbit, jangan dibilang "tidak dipublikasikan"
+    if (busy) return BUSY;
     mans.delete(key);
     return null;
   }
@@ -111,9 +124,10 @@ function send(res, code, html, extra = {}) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Robots-Tag', 'noindex');
   for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
-  if (!extra['Cache-Control']) res.setHeader('Cache-Control', 'no-store');
+  if (!extra['Cache-Control']) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('CDN-Cache-Control', 'no-store'); }
   return res.status(code).send(html);
 }
+const busyPage = (res) => { res.setHeader('Retry-After', '15'); res.setHeader('CDN-Cache-Control', 'no-store'); return send(res, 503, shell('Sedang sibuk', '<h1>Sedang ramai</h1><p class="m">Situs ini sedang banyak dibuka. Muat ulang halaman sebentar lagi.</p>')); };
 const notFound = (res, t) => send(res, 404, shell('Tidak ditemukan', `<h1>Tidak ditemukan</h1><p class="m">${esc(t || 'Situs ini sudah tidak dipublikasikan, atau alamatnya salah.')}</p>`));
 
 function listPage(res, man, tok, dir) {
@@ -149,7 +163,8 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   res.statusCode = up.status === 206 ? 206 : status;
   res.setHeader('Content-Type', type);
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', SANDBOX_CSP);
+  // Sandbox hanya untuk jenis yang bisa menjalankan skrip; PDF di sandbox ditolak penampil PDF Chrome
+  if (html || /html|svg|xml/i.test(type)) res.setHeader('Content-Security-Policy', SANDBOX_CSP);
   // Halaman di sandbox punya asal "null": modul JS, font, dan fetch ke situs sendiri butuh izin CORS
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Accept-Ranges', html ? 'none' : 'bytes');
@@ -166,8 +181,9 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
     return res.end(req.method === 'HEAD' ? undefined : text);
   }
   for (const h of ['content-length', 'content-range']) { const v = up.headers.get(h); if (v) res.setHeader(h, v); }
-  if (req.method === 'HEAD' || !up.body) return res.end();
-  Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
+  if (req.method === 'HEAD' || !up.body) { up.body?.cancel().catch(() => {}); return res.end(); }
+  // pipeline: kalau pengunjung memutus (geser video, tutup tab), unduhan dari Telegram ikut berhenti
+  pipeline(Readable.fromWeb(up.body), res, () => {});
 }
 
 // ---------- file_id untuk aplikasi ----------
@@ -226,7 +242,7 @@ export default async function handler(req, res) {
       const b = await readBody(req);
       const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
       if (!/^-100\d{5,20}$/.test(String(b.c || '')) || !ids.length) return res.status(400).json({ error: 'permintaan_salah' });
-      return res.status(200).json({ fid: await collectIds(String(b.c), ids, { forwardMax: Number(b.fw) || 10 }) });
+      return res.status(200).json({ fid: await collectIds(String(b.c), ids, { forwardMax: Math.min(20, Math.max(0, Number(b.fw) || 10)) }) });
     }
     return res.status(400).json({ error: 'permintaan_salah' });
   }
@@ -238,6 +254,7 @@ export default async function handler(req, res) {
   try { p = decodeURIComponent(p); } catch {}
   try {
     const man = await manifest(info);
+    if (man === BUSY) return busyPage(res);
     if (!man) return notFound(res);
     const r = resolve(man, p);
     if (r.file) return await serveFile(req, res, man, tok, r.file, { index: !!r.index });

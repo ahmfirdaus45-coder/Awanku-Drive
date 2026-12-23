@@ -162,3 +162,26 @@ test('collectIds: dari antrean kabar bot dulu, sisanya diteruskan', async () => 
   assert.deepEqual(fid, { 5: 'U5', 8: 'FW8' });
   assert.equal(calls.filter((c) => c.endsWith('/forwardMessage')).length, 1);
 });
+
+test('kunjungan serentak berbagi satu pembacaan manifest; Telegram sibuk tanpa salinan = 503, bukan 404', async () => {
+  process.env.AWK_TRANSFER_KEY = KEY;
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  const manText = JSON.stringify({ v: 1, n: 'S', md: 'site', f: { 'index.html': ['FI2', 5], 'app.js': ['FJ2', 3] } });
+  const calls = fakeTg({ FW88: manText, FI2: '<p>x</p>', FJ2: 'a=1' });
+  const p = encodeSite({ c: '-1001234567890', m: 88 });
+  const tok = `${p}.${signSite(p, KEY)}`;
+  const rs = [fakeRes(), fakeRes(), fakeRes()];
+  await Promise.all(rs.map((r, i) => handler({ query: { t: tok, p: i ? 'app.js' : '' }, headers: {}, method: 'GET' }, r)));
+  assert.equal(calls.filter((c) => c.endsWith('/forwardMessage')).length, 1);
+  assert.equal(rs[0].statusCode, 200);
+  assert.equal(rs[1].headers['content-security-policy'], undefined);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, opt) => (String(url).endsWith('/forwardMessage')
+    ? { ok: true, status: 200, json: async () => ({ ok: false, description: 'Too Many Requests: retry after 9' }) }
+    : real(url, opt));
+  const p2 = encodeSite({ c: '-1001234567890', m: 89 });
+  const busy = fakeRes();
+  await handler({ query: { t: `${p2}.${signSite(p2, KEY)}`, p: '' }, headers: {}, method: 'GET' }, busy);
+  assert.equal(busy.statusCode, 503);
+  assert.equal(busy.headers['retry-after'], '15');
+});
