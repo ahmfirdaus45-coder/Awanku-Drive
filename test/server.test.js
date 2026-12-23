@@ -450,7 +450,8 @@ test('Acefile, MediaFire, dan resourcekey Google Drive dikenali', () => {
 });
 
 test('unpack membuka kode padat Acefile dan acefileDrive membaca ID Drive', async () => {
-  const { unpack, acefileDrive, mediafireUrl, aria2Err } = await import('../server/sources.js');
+  const { acefileDrive, mediafireUrl, aria2Err } = await import('../server/sources.js');
+  const { unpack } = await import('../server/links.js');
   const code = Buffer.from('1AbCdEfGhIjKlMnOpQ').toString('base64');
   const packed = `eval(function(p,a,c,k,e,d){return p}('0 1={"2":"${code}"};',3,3,'var|cfg|code'.split('|'),0,{}))`;
   assert.match(unpack(packed), /var cfg=\{"code":"/);

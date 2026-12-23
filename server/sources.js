@@ -3,7 +3,7 @@ import { samar } from './samar.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { classify, nameFromUrl } from './links.js';
+import { classify, nameFromUrl, acefileFromHtml } from './links.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GAPI = 'https://www.googleapis.com/drive/v3';
@@ -365,34 +365,19 @@ async function page(url, { signal, f = fetch } = {}) {
   return { r, text };
 }
 
-/** Buka kode JavaScript yang dipadatkan "eval(function(p,a,c,k,e,d)...)" (dipakai Acefile untuk menyimpan ID Drive). */
-export function unpack(js) {
-  const m = /\}\s*\(\s*'((?:\\'|[^'])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\'|[^'])*)'\.split\('\|'\)/s.exec(js);
-  if (!m) return '';
-  const p = m[1].replace(/\\'/g, "'"), a = Number(m[2]), k = m[4].split('|');
-  const digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const dec = (w) => { let n = 0; for (const ch of w) { const v = digits.indexOf(ch); if (v < 0 || v >= a) return -1; n = n * a + v; } return n; };
-  return p.replace(/\b\w+\b/g, (w) => { const i = dec(w); return i >= 0 && k[i] ? k[i] : w; });
-}
-
 /** ID file Google Drive di balik link Acefile. */
 export async function acefileDrive(link, { signal, f = fetch } = {}) {
   const id = /\/f\/(\w+)/.exec(link)?.[1];
   const { r, text } = await page(link, { signal, f });
   if (r.status === 404 || /file (?:not found|has been removed|tidak ditemukan)/i.test(text)) throw new Error('File Acefile tidak ditemukan atau sudah dihapus');
-  for (const ev of text.match(/eval\(function\(p,a,c,k,e,[dr]\)[\s\S]*?\.split\('\|'\)[^)]*\)\)/g) || []) {
-    const code = /"code"\s*:\s*"([\w+/=]+)"/.exec(unpack(ev))?.[1];
-    if (code) {
-      const g = Buffer.from(code, 'base64').toString('utf8');
-      if (/^[\w-]{10,}$/.test(g)) return g;
-    }
-  }
+  const g = acefileFromHtml(text);
+  if (g) return g;
   if (/^\d+$/.test(id || '')) {
     const r2 = await f(`https://acefile.co/service/resource_check/${id}/`, { signal, headers: { 'User-Agent': UA, Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Referer: link } });
     const j = await r2.json().catch(() => null);
     if (typeof j?.data === 'string' && /^[\w-]{10,}$/.test(j.data)) return j.data;
   }
-  if (r.status === 403 || /cf-chl|challenge-platform|Just a moment/i.test(text)) throw new Error('Acefile menolak server pemindahan (pemeriksaan anti-bot). Coba lagi nanti, atau unduh dari HP.');
+  if (r.status === 403 || /cf-chl|challenge-platform|Just a moment/i.test(text)) throw new Error('Acefile menahan server pemindahan dengan pemeriksaan anti-bot. Tempel link Acefile dari aplikasi Awanku Drive di HP (versi terbaru): HP akan mengambil link Google Drive di baliknya lebih dulu.');
   throw new Error('Halaman Acefile tidak memuat file Google Drive yang bisa dibaca (mungkin file dihapus atau formatnya berubah)');
 }
 

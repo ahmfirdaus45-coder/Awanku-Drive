@@ -104,3 +104,25 @@ export function nameFromUrl(input) {
     return '';
   }
 }
+
+/** Buka kode JavaScript yang dipadatkan "eval(function(p,a,c,k,e,d)...)" (dipakai Acefile untuk menyimpan ID Drive). */
+export function unpack(js) {
+  const m = /\}\s*\(\s*'((?:\\'|[^'])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\'|[^'])*)'\.split\('\|'\)/s.exec(js);
+  if (!m) return '';
+  const p = m[1].replace(/\\'/g, "'"), a = Number(m[2]), k = m[4].split('|');
+  const digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const dec = (w) => { let n = 0; for (const ch of w) { const v = digits.indexOf(ch); if (v < 0 || v >= a) return -1; n = n * a + v; } return n; };
+  return p.replace(/\b\w+\b/g, (w) => { const i = dec(w); return i >= 0 && k[i] ? k[i] : w; });
+}
+
+/** ID file Google Drive dari isi halaman Acefile (disimpan dalam kode padat sebagai "code":"<base64>"), atau ''. */
+export function acefileFromHtml(html) {
+  for (const ev of String(html || '').match(/eval\(function\(p,a,c,k,e,[dr]\)[\s\S]*?\.split\('\|'\)[^)]*\)\)/g) || []) {
+    const code = /"code"\s*:\s*"([\w+/=]+)"/.exec(unpack(ev))?.[1];
+    if (!code) continue;
+    let g = '';
+    try { g = atob(code); } catch {}
+    if (/^[\w-]{10,}$/.test(g)) return g;
+  }
+  return '';
+}
