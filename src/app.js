@@ -417,6 +417,15 @@ export function startDrive(root, { onLogout }) {
   };
   function render() {
     treeC = null;
+    // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
+    // karena file yang diunggah ke sana langsung masuk sampah. Pindah ke folder induk terdekat yang masih ada.
+    if (st.folder !== 'root' && !st.loading && items.size) {
+      const cur = items.get(st.folder);
+      if (!cur || !alive(cur)) {
+        const up = cur ? path(st.folder).filter((x) => x.id !== st.folder && alive(x)) : [];
+        st.folder = up.length ? up[up.length - 1].id : 'root';
+      }
+    }
     root.querySelectorAll('#nav button').forEach((b) => (b.dataset.t === st.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
     const cr = $('#crumbs');
     if (st.q) cr.innerHTML = `<button>${st.tab === 'trash' ? 'Hasil pencarian di Sampah' : 'Hasil pencarian'}</button>`;
