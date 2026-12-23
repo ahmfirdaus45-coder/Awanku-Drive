@@ -691,7 +691,7 @@ export function startDrive(root, { onLogout }) {
   const close = () => {
     const guarded = !!ov._guard;
     ov._guard = null;
-    ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov';
+    ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov'; delete ov.dataset.dlg;
     if (ovRet?.isConnected && ovRet.offsetParent !== null) ovRet.focus?.();
     else if (!$('#pv').hidden) $('#pvx').focus();
     ovRet = null;
@@ -925,7 +925,7 @@ export function startDrive(root, { onLogout }) {
         await tg.editMeta(it, trashPatch());
         render();
         toast(`"${it.n}" dipindahkan ke sampah`, 'Urungkan', () => act(() => tg.editMeta(it, untrashPatch())));
-        dupesDlg();
+        if (b.isConnected) dupesDlg(); // dialog sudah ditutup: jangan muncul lagi menutupi layar lain
       } catch (e) { b.disabled = false; toast('Gagal: ' + tg.errText(e)); }
     }));
     ov.querySelector('.dpall').onclick = () => confirmD('Buang semua salinan?', `${extra.length} file (${fmt(waste)}) dipindahkan ke sampah. Satu file dari tiap grup tetap disimpan. Masih bisa dipulihkan dari Sampah selama 30 hari.`, 'Buang', async () => {
@@ -983,14 +983,15 @@ export function startDrive(root, { onLogout }) {
     ov.querySelector('.detx').onclick = close;
     if (dbox) descBox(it, ov.querySelector('.ddv'), canDesc);
     if (big) {
+      const box = ov.querySelector('.dprev'); // diambil sekarang: Detail file lain bisa sudah terbuka saat thumbnail selesai
       tg.thumbUrl(it).then((u) => {
-        const box = ov.querySelector('.dprev');
-        if (!u || !box) { box?.remove(); return; }
+        if (!box.isConnected) return;
+        if (!u) { box.remove(); return; }
         const img = new Image(); img.alt = ''; img.src = u;
         box.replaceChildren(img);
         if (kind(it) === 'video') box.insertAdjacentHTML('beforeend', `<span class="play">${ic('play')}</span>`);
-      }).catch(() => ov.querySelector('.dprev')?.remove());
-      ov.querySelector('.dprev').onclick = () => { close(); openItem(it); };
+      }).catch(() => box.remove());
+      box.onclick = () => { close(); openItem(it); };
     }
     const lb = ov.querySelector('.dloc');
     // Lokasi bisa diketuk: buka folder tempat item ini (seperti "Tampilkan lokasi file" di Drive)

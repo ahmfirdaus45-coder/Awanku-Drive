@@ -112,7 +112,11 @@ export function openShare(it, h) {
   let busy = '';
   let done = null; // rekaman yang baru dibuat
   let exp = ''; // masa berlaku link privat (kosong = selamanya)
+  // Penanda dialog ini: hasil yang selesai belakangan tidak boleh menimpa dialog lain (pengaturan, publikasi, file lain)
+  const tok = `shr${Date.now()}${Math.random()}`;
+  const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr');
   const paint = () => {
+    ov.dataset.dlg = tok;
     const cfg = shareCfg();
     const cur = sharesOf(it.id);
     const tooBig = (it.s || 0) > BOT_MAX || (it.pieces || 1) > 1;
@@ -191,7 +195,7 @@ export function openShare(it, h) {
       toast(`Gagal membagikan: ${tg.errText(e)}`);
     }
     busy = '';
-    if (ov.querySelector('.shr')) paint();
+    if (live()) paint();
   }
   paint();
 }
