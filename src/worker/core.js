@@ -801,7 +801,11 @@ async function refreshPart(part) {
 }
 async function fetchChunk(part, offset) {
   for (let a = 0; ; a++) {
+    // File yang baru diunggah kadang tercatat tanpa data dokumen (balasan Telegram tidak membawanya):
+    // ambil dari pesannya dulu, supaya bisa langsung dibuka tanpa memuat ulang daftar
+    if (!part.doc) await refreshPart(part).catch(() => {});
     const d = part.doc;
+    if (!d) { if (a >= 2) throw new Error('File belum siap di Telegram. Coba lagi sebentar lagi.'); await sleep(800 * (a + 1)); continue; }
     try {
       const sender = await client.getSender(d.dcId);
       const r = await client.invokeWithSender(new Api.upload.GetFile({
