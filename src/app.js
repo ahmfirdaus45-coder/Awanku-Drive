@@ -2132,19 +2132,33 @@ export function startDrive(root, { onLogout }) {
       pickFor = null;
       const f = files[0];
       if (!f) return;
+      // Upload dibatalkan atau sudah jalan lagi selama pemilih file terbuka: jangan dimulai ulang dari awal
+      if (!jobs.includes(j) || !['lost', 'bad'].includes(j.st) || j.f) {
+        if (f.shared) clearShared([f]);
+        return;
+      }
       if (f.size !== j.size) {
         if (f.shared) clearShared([f]);
         toast(`File berbeda: ukurannya harus ${fmt(j.size)} seperti "${j.name}"`);
         return;
       }
-      if (j.uri && j.uri !== f.uri) releaseUris([j.uri]);
-      j.f = f;
-      j.uri = f.uri || null;
-      j.st = 'wait';
-      j.cancelled = false;
-      saveRecs();
-      showJobs();
-      pumpUp();
+      const go = () => {
+        if (!jobs.includes(j) || !['lost', 'bad'].includes(j.st) || j.f) return;
+        if (j.uri && j.uri !== f.uri) releaseUris([j.uri]);
+        j.f = f;
+        j.uri = f.uri || null;
+        j.st = 'wait';
+        j.cancelled = false;
+        saveRecs();
+        showJobs();
+        pumpUp();
+      };
+      // Ukuran sama tapi nama lain: bisa file berbeda, dan menyambungnya ke bagian yang sudah terkirim merusak hasilnya
+      if (f.name && j.name && f.name.toLowerCase() !== j.name.toLowerCase()) {
+        confirmD('Nama file berbeda', `File yang dipilih bernama "${f.name}", sedangkan upload ini "${j.name}". Lanjutkan hanya kalau isinya benar-benar sama, supaya hasilnya tidak rusak.`, 'Tetap lanjutkan', go);
+        return;
+      }
+      go();
       return;
     }
     if (files.length) uploadFiles(files);
