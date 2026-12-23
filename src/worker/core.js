@@ -865,8 +865,16 @@ export async function thumb(id) {
     const buf = await client.downloadMedia(m, {});
     return buf ? new Uint8Array(buf) : null;
   }
-  const sizes = (item.parts[0]?.doc?.thumbs || []).filter((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
-  if (!sizes.length) return null;
-  const buf = await client.downloadMedia(item.parts[0].msg, { thumb: sizes[sizes.length - 1] });
-  return buf ? new Uint8Array(buf) : null;
+  for (let a = 0; ; a++) {
+    const sizes = (item.parts[0]?.doc?.thumbs || []).filter((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
+    if (!sizes.length) return null;
+    try {
+      const buf = await client.downloadMedia(item.parts[0].msg, { thumb: sizes[sizes.length - 1] });
+      return buf ? new Uint8Array(buf) : null;
+    } catch (e) {
+      // Aplikasi sudah lama terbuka: izin unduh dari Telegram kedaluwarsa, minta yang baru lalu coba sekali lagi
+      if (a > 0 || !/^FILE_REFERENCE_/.test(e?.errorMessage || '')) throw e;
+      await refreshPart(item.parts[0]);
+    }
+  }
 }
