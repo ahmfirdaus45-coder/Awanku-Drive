@@ -613,14 +613,21 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
   onProg?.(sent);
   // Baca bagian berikutnya selagi bagian sekarang dikirim, supaya jaringan tidak menunggu pembacaan file.
   const read = (i) => blob.slice(i * UP_PART, (i + 1) * UP_PART).arrayBuffer().then((b) => Buffer.from(b));
-  // Satu jalur gagal: jalur lain berhenti juga, supaya tidak terus mengirim bagian file yang sudah gagal
+  // Satu jalur gagal: jalur lain berhenti juga, supaya tidak terus mengirim bagian file yang sudah gagal.
+  // Jalur yang sedang menunggu jawaban/percobaan ulang (bisa sampai ~20 menit) ikut dihentikan lewat sinyal lokal:
+  // dulu jalur itu tetap jalan sesudah upload dinyatakan gagal, tanda "Menunggu koneksi" tidak hilang, dan
+  // "Coba lagi" membuat rombongan jalur kedua di file yang sama.
   let stop = false;
+  const lac = new AbortController();
+  const onOuter = () => lac.abort();
+  if (signal?.aborted) lac.abort(); else signal?.addEventListener('abort', onOuter, { once: true });
   const worker = async (slot) => {
     try {
       await lane(slot);
     } catch (e) {
       stop = true;
       queue.length = 0;
+      lac.abort();
       throw e;
     }
   };
@@ -628,13 +635,13 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
     let next = queue.length ? queue.shift() : -1;
     let nextBytes = next >= 0 ? read(next) : null;
     while (next >= 0 && !stop) {
-      if (signal?.aborted) throw new Error('CANCELLED');
+      if (lac.signal.aborted) throw new Error('CANCELLED');
       const i = next;
       const bytes = await nextBytes;
       next = queue.length ? queue.shift() : -1;
       nextBytes = next >= 0 ? read(next) : null;
       nextBytes?.catch(() => {});
-      await retry(() => send(make(i, bytes), slot), signal);
+      await retry(() => send(make(i, bytes), slot), lac.signal);
       if (stop) return;
       bits[i] = 1;
       sent += partLen(i);
@@ -646,8 +653,10 @@ async function uploadBlob(blob, name, { fileId, done, onProg, onPart, signal } =
   try {
     await Promise.all(Array.from({ length: Math.min(lanes, Math.max(1, queue.length)) }, (_, k) => worker(k)));
   } finally {
+    signal?.removeEventListener('abort', onOuter);
     if (pooled) releaseUpSenders();
   }
+  if (signal?.aborted) throw new Error('CANCELLED');
   const input = big
     ? new Api.InputFileBig({ id: fileId, parts: total, name })
     : new Api.InputFile({ id: fileId, parts: total, name, md5Checksum: '' });
@@ -688,7 +697,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
     const blob = file.slice(start, Math.min(size, start + PART_SIZE));
     const pname = count > 1 ? `${name}.part${String(i + 1).padStart(3, '0')}` : name;
     const totalParts = Math.max(1, Math.ceil(blob.size / UP_PART));
-    if (!st.cur || st.cur.piece !== i) st.cur = { piece: i, fileId: generateRandomLong().toString(), done: '' };
+    if (!st.cur || st.cur.piece !== i) st.cur = { piece: i, fileId: generateRandomLong().toString(), done: '', rnd: generateRandomLong().toString() };
     const { input, sendPart } = await uploadBlob(blob, pname, {
       fileId: bigInt(st.cur.fileId),
       done: decodeBits(st.cur.done, totalParts),
@@ -716,8 +725,11 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
     }
     let r, msg;
     // randomId tetap sama di setiap percobaan ulang: Telegram mengabaikan kiriman kembar,
-    // jadi koneksi putus setelah terkirim tidak membuat bagian dobel.
-    const randomId = generateRandomLong();
+    // jadi koneksi putus setelah terkirim tidak membuat bagian dobel. Disimpan di keadaan upload sebelum dikirim,
+    // supaya Jeda/Batal tepat saat kiriman akhir lalu Lanjutkan juga tidak menggandakan pesan.
+    if (!st.cur.rnd) st.cur.rnd = generateRandomLong().toString();
+    onState(st);
+    const randomId = bigInt(st.cur.rnd);
     let restart = false;
     for (let a = 0; ; a++) {
       try {
@@ -751,7 +763,7 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
     }
     if (restart) {
       if (++restarts > 2) throw new Error('Bagian file di Telegram hilang terus, coba unggah ulang');
-      st.cur = { piece: i, fileId: generateRandomLong().toString(), done: '' };
+      st.cur = { piece: i, fileId: generateRandomLong().toString(), done: '', rnd: generateRandomLong().toString() };
       onState(st);
       i--;
       continue;
@@ -777,10 +789,12 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
 
 /** Cari pesan bagian `i` dari item `id` di antara pesan terbaru channel. */
 async function findSent(id, i) {
-  for await (const m of client.iterMessages(peer, { limit: 50 })) {
-    const meta = parseMeta(m.message);
-    if (meta?.id === id && (meta.i || 0) === i && m.media?.document) return m;
-  }
+  const hit = (m) => { const meta = parseMeta(m.message); return meta?.id === id && (meta.i || 0) === i && m.media?.document; };
+  // Lanjutan upload bisa terjadi lama sesudahnya (pesan lain sudah menumpuk): cari menurut id dulu, lalu pesan terbaru
+  try {
+    for await (const m of client.iterMessages(peer, { search: id, limit: 50 })) if (hit(m)) return m;
+  } catch {}
+  for await (const m of client.iterMessages(peer, { limit: 200 })) if (hit(m)) return m;
   return null;
 }
 
