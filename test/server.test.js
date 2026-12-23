@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { classify, splitLinks, shortLink, nameFromUrl } from '../server/links.js';
+import { classify, splitLinks, shortLink, nameFromUrl, takeBatch } from '../server/links.js';
 import { caption, parseMeta, pieces, fileMeta, clipName, PART_SIZE } from '../server/meta.js';
 import { Drive, jobText, parseJob, JOB_TAG } from '../server/drive.js';
 import { walk, safeName } from '../server/sources.js';
@@ -419,4 +419,22 @@ test('link SharePoint dikenali; halaman web tidak dianggap file', async () => {
   await fs.writeFile(g, Buffer.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70]));
   await notWebPage([{ abs: g, name: 'video.mp4', rel: [] }], c);
   await fs.rm(d, { recursive: true, force: true });
+});
+
+test('takeBatch: paling banyak 20 link, muat di catatan, sisanya tidak dibuang', async () => {
+  const { jobText, newJob } = await import('../src/jobs.js');
+  const many = Array.from({ length: 25 }, (_, i) => `https://drive.google.com/file/d/${i}/view`);
+  const a = takeBatch(many);
+  assert.equal(a.take.length, 20);
+  assert.equal(a.rest.length, 5);
+  const long = Array.from({ length: 20 }, (_, i) => `https://kampus-my.sharepoint.com/:v:/g/personal/x/${'E'.repeat(280)}${i}`);
+  const b = takeBatch(long);
+  assert.ok(b.take.length < 20 && b.take.length > 0);
+  assert.equal(b.take.length + b.rest.length, 20);
+  const j = newJob({ links: b.take, name: 'n', parent: 'root', where: 'Drive' });
+  j.cur = { n: 'x'.repeat(200) };
+  j.er = Array.from({ length: 30 }, () => 'galat panjang '.repeat(5));
+  const kept = JSON.parse(jobText(j).split('#awkjob ')[1]).links;
+  assert.equal(kept.length, b.take.length);
+  assert.ok(jobText(j).length <= 4000);
 });
