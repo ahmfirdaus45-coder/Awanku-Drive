@@ -18,7 +18,8 @@ import { clipName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 import { samar, bersih } from './samar.js';
-import { translateAll, makeTranslator, makeGemini } from './subs.js';
+import { serveRange, thumbTimes } from './rangesrv.js';
+import { telegramReader, translateAll, makeTranslator, makeGemini } from './subs.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -103,7 +104,7 @@ async function makeThumb(abs, mime, dir, ats = null) {
     const out = path.join(dir, 'awk-thumb.jpg');
     const vf = w >= h ? 'scale=320:-2' : 'scale=-2:320';
     // ats: titik waktu yang dicoba berurutan (dipakai saat hanya potongan awal file yang ada)
-    for (const t of video ? ats || [Math.min(dur * 0.2, 20) || 1] : [0]) {
+    for (const t of video ? ats || thumbTimes(dur) : [0]) {
       await fs.rm(out, { force: true });
       const r = await sh('ffmpeg', ['-y', '-v', 'error', ...(video && t ? ['-ss', String(t)] : []), '-i', abs, '-frames:v', '1', '-vf', vf, '-q:v', '6', out], { signal, quiet: true });
       const st = await fs.stat(out).catch(() => null);
@@ -639,22 +640,27 @@ async function tidy(drive, budget) {
 
   for (const f of live) {
     if (left() <= 60 * 1000 || hard.signal.aborted) break;
-    if (f.thumb || f.meta.tt) continue;
+    if (f.thumb || f.meta.tt >= 2 || (f.meta.tt && !(f.m || guessMime(f.n)).startsWith('video/') && !guessMime(f.n).startsWith('video/'))) continue; // tt 1 = gagal dengan cara lama (hanya awal file), dicoba sekali lagi
     const mime = f.m && f.m !== 'application/octet-stream' ? f.m : guessMime(f.n);
     const video = mime.startsWith('video/');
     if (!video && !/^image\/(jpeg|png|webp|gif)$/.test(mime)) continue;
     if (!video && f.s > HEAD_IMAGE) continue;
     const head = path.join(dir, `kepala.${(f.n.split('.').pop() || 'bin').toLowerCase()}`);
     try {
-      await drive.headTo(f, head, video ? HEAD_VIDEO : f.s);
-      const th = await makeThumb(head, mime, dir, [15, 4, 0]);
+      if (!f.meta.tt) await drive.headTo(f, head, video ? HEAD_VIDEO : f.s);
+      let th = f.meta.tt ? null : await makeThumb(head, mime, dir, [15, 4, 0]);
+      if (!th && video) {
+        // Info video ada di akhir file, atau pembukanya hitam: biarkan ffmpeg membaca bagian yang dia perlukan saja
+        const srv = await serveRange(telegramReader(drive, f), f.s);
+        try { th = await makeThumb(srv.url, mime, dir); } finally { await srv.close(); }
+      }
       if (th) {
         await drive.attachThumb(f, th.path);
         thumbs++;
         log(`Gambar kecil dibuat: ${samar(f.n)}`);
       } else {
-        await drive.setMeta(f, { tt: 1 });
-        log(`Gambar kecil tidak bisa dibuat dari awal file: ${samar(f.n)}`);
+        await drive.setMeta(f, { tt: 2 });
+        log(`Gambar kecil tidak bisa dibuat: ${samar(f.n)}`);
       }
       await sleep(TIDY_GAP);
     } catch (e) {

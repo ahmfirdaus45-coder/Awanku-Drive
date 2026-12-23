@@ -147,3 +147,11 @@ export async function renderDocx(box, blob, { signal } = {}) {
   art.append(tpl.content);
   if (!art.textContent.trim() && !art.querySelector('img')) art.innerHTML = '<p class="dvx">Dokumen ini kosong atau isinya tidak bisa dibaca.</p>';
 }
+
+/** Pesan yang mudah dimengerti untuk dokumen terkunci atau rusak; '' kalau sebabnya lain (mis. koneksi). */
+export function docError(e) {
+  const t = `${e?.name || ''} ${e?.message || ''}`;
+  if (/password/i.test(t)) return 'PDF ini dikunci kata sandi.';
+  if (/central directory|zip file|corrupted|InvalidPDF|Invalid PDF|Missing PDF|Could not find (main document|the body)/i.test(t)) return 'File ini rusak atau tidak lengkap, jadi tidak bisa ditampilkan.';
+  return '';
+}
