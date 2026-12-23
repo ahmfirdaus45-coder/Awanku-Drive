@@ -1,3 +1,4 @@
+import './fonts.css';
 import './style.css';
 import './premium.css';
 import * as tg from './tg.js';
@@ -30,15 +31,29 @@ tg.on('authLost', async () => {
   location.reload();
 });
 
+// Login, channel, dan daftar Drive sudah tersimpan di perangkat: Drive langsung dibuka dari cache, lalu Telegram
+// tersambung & disinkronkan di belakang (seperti Google Drive yang tampil dulu baru menyegarkan). Dulu layar
+// "Menghubungkan ke Telegram…" menunggu tiga kali bolak-balik ke server sebelum satu file pun tampil.
+const hasListCache = () => { try { return (localStorage.getItem('awk_list') || '').length > 2; } catch { return false; } };
+let driveShown = false;
+const onLogout = async () => { await tg.logout(); clearLock(); location.reload(); };
+function showDrive() {
+  if (driveShown) return;
+  driveShown = true;
+  startDrive(app, { onLogout });
+}
+
 async function boot() {
   // APK: cek versi baru saat dibuka (juga di layar masuk), tidak menunggu Telegram tersambung
   startAutoUpdate();
   if (!tg.configured) {
     return bootMsg('API Telegram belum diatur. Isi VITE_TG_API_ID dan VITE_TG_API_HASH (secret TG_API_ID & TG_API_HASH) lalu build ulang.', true);
   }
-  bootMsg('Menghubungkan ke Telegram…');
+  const fast = hasListCache() && await tg.resumable();
+  if (fast) showDrive();
+  else bootMsg('Menghubungkan ke Telegram…');
   // Klien terus mencoba tersambung; kalau lama, beri tahu supaya tidak terlihat macet.
-  const slow = setTimeout(() => {
+  const slow = fast ? 0 : setTimeout(() => {
     bootMsg(navigator.onLine === false
       ? 'Tidak ada koneksi internet. Awanku Drive akan tersambung otomatis begitu internet kembali.'
       : 'Masih mencoba terhubung ke Telegram… Pastikan internet kamu aktif.', true);
@@ -47,6 +62,7 @@ async function boot() {
   try {
     state = await tg.connect();
   } catch (e) {
+    if (fast) { console.error(e); setTimeout(() => location.reload(), 5000); return; }
     return bootMsg('Gagal terhubung ke Telegram. Periksa koneksi internet kamu.', true);
   } finally {
     clearTimeout(slow);
@@ -56,18 +72,24 @@ async function boot() {
     await tg.forgetLogin();
     try { sessionStorage.setItem('awk_authlost', '1'); } catch {}
   }
-  if (needLogin(state)) return login();
+  if (needLogin(state)) {
+    // Drive dari cache sempat tampil: muat ulang supaya layar masuk tampil bersih
+    if (driveShown) return location.reload();
+    return login();
+  }
   await enterDrive();
 }
 
 async function enterDrive() {
-  bootMsg('Menyiapkan penyimpanan…');
+  if (!driveShown) bootMsg('Menyiapkan penyimpanan…');
   try {
     await tg.openStorage();
   } catch (e) {
+    if (driveShown) { console.error(e); tg.setReady(); return; }
     return bootMsg('Gagal membuka channel penyimpanan: ' + tg.errText(e), true);
   }
-  startDrive(app, { onLogout: async () => { await tg.logout(); clearLock(); location.reload(); } });
+  tg.setReady();
+  showDrive();
 }
 
 function login() {
