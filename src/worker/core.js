@@ -456,9 +456,12 @@ function findMsgId(updates) {
 const FATAL = /^(FILE_PARTS_INVALID|FILE_PART_SIZE_INVALID|FILE_PART_TOO_BIG|FILE_PART_EMPTY|FILE_PART_INVALID|AUTH_KEY_UNREGISTERED|USER_DEACTIVATED|SESSION_REVOKED|CHANNEL_INVALID|CHAT_WRITE_FORBIDDEN|CHANNEL_PRIVATE|RANDOM_ID_DUPLICATE)/;
 
 /** Jalankan fungsi Telegram dengan percobaan ulang: tahan sinyal putus sampai ~20 menit. */
+// Banyak jalur unggah/unduh berjalan bersamaan: tanda "Menunggu koneksi" hanya tampil selama ada jalur yang benar-benar menunggu,
+// dan baru hilang setelah semua jalur pulih (dulu satu jalur lambat menyalakannya walau jalur lain lancar, atau sebaliknya)
+let netWaiters = 0;
 async function retry(fn, signal) {
   let waiting = false;
-  const done = () => { if (waiting) { waiting = false; emit('netWait', false); } };
+  const done = () => { if (waiting) { waiting = false; netWaiters = Math.max(0, netWaiters - 1); if (!netWaiters) emit('netWait', false); } };
   for (let a = 0; ; a++) {
     try {
       if (signal?.aborted) throw new Error('CANCELLED');
@@ -472,7 +475,7 @@ async function retry(fn, signal) {
       const fatal = signal?.aborted || e.message === 'CANCELLED' || badReq || (e.errorMessage && FATAL.test(e.errorMessage)) || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= 45;
       if (fatal) { done(); throw signal?.aborted ? new Error('CANCELLED') : e; }
       if (e.seconds) { await sleep(e.seconds * 1000 + 500); continue; }
-      if (a >= 1 && !waiting) { waiting = true; emit('netWait', true); }
+      if (a >= 1 && !waiting) { waiting = true; if (!netWaiters++) emit('netWait', true); }
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
     }
   }
