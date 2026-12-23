@@ -14,8 +14,11 @@ const hasCaches = () => typeof caches !== 'undefined';
 const webUrl = (id) => `/__offline/${encodeURIComponent(id)}`;
 const fname = (id) => `offline/${String(id).replace(/[^\w.-]/g, '_')}`;
 
-const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
-const write = (m) => { try { localStorage.setItem(KEY, JSON.stringify(m)); } catch {} };
+// Daftar offline diingat di memori: isOffline() dipanggil untuk setiap kartu di setiap render
+let memo = null;
+const read = () => { if (memo) return memo; try { memo = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { memo = {}; } return memo; };
+const write = (m) => { memo = m; try { localStorage.setItem(KEY, JSON.stringify(m)); } catch {} };
+if (typeof window !== 'undefined') window.addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) memo = null; });
 const subs = new Set();
 const emit = () => subs.forEach((f) => { try { f(); } catch {} });
 

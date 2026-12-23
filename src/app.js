@@ -25,7 +25,7 @@ import { openShare, openShareSettings, shareSummary, stopSharesOf } from './shar
 import { openSite, siteOf, SITE_LIMIT } from './site.js';
 import { offlineSupported, isOffline, makeOffline, removeOffline, forgetOffline, offlineSrc, openOfflineExternal, openOfflineList, onOffline, offlineList, offlineBytes } from './offline.js';
 import { K, LEGACY, otherIds, keysOf, alive as pageAlive, snapshot, mergeRemote, matchReopened, srcPut, upRec, fromUpRec, parseCmd, cmdText } from './live.js';
-import { esc, ic, kind, look, typeName, fmt, day, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
+import { esc, ic, kind, look, typeName, fmt, day, monthYear, cmpName, group, GROUPS, typesFor, typeFor, nextOf } from './ui.js';
 import { makeTree } from './tree.js';
 import { summarize, folderStats, findDupes } from './stats.js';
 import { uniqueName, copyName } from './names.js';
@@ -68,7 +68,9 @@ export function startDrive(root, { onLogout }) {
   const CKEY = 'awk_list';
   for (const it of LS.get(CKEY) || []) if (it?.id) items.set(it.id, it);
   let cacheT = 0;
-  const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => LS.set(CKEY, [...items.values()]), 800); };
+  // Menyimpan daftar (bisa ribuan item) itu berat: tunggu jeda, lalu kerjakan saat HP sedang senggang supaya tidak tersendat
+  const idle = (f) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 0));
+  const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => idle(() => LS.set(CKEY, [...items.values()])), 1500); };
   const sel = new Set(); // item yang sedang dipilih
   const scrollMem = new Map(); // posisi gulir folder induk, dipulihkan saat kembali
   const pref = LS.get('awk_pref') || {};
@@ -286,6 +288,9 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- render ----------
   let qHits = new Map();
+  // Nama yang sudah dilipat (huruf kecil tanpa aksen) diingat, supaya mengetik di kotak cari tidak menormalisasi ulang semua nama
+  const foldMemo = new Map();
+  const foldC = (t) => { let v = foldMemo.get(t); if (v === undefined) { if (foldMemo.size > 20000) foldMemo.clear(); v = fold(t); foldMemo.set(t, v); } return v; };
   function rows() {
     const q = st.q.trim().toLowerCase();
     // Versi lama file tidak tampil di daftar mana pun (dibuka lewat menu Versi lama)
@@ -298,16 +303,17 @@ export function startDrive(root, { onLogout }) {
       const inTrash = st.tab === 'trash';
       L = L.filter((it) => {
         if (inTrash ? !(it.t && !par(it)?.t) : !alive(it)) return false;
-        if (it.n.toLowerCase().includes(q) || fold(it.n).includes(fq)) return true;
+        if (it.n.toLowerCase().includes(q) || foldC(it.n).includes(fq)) return true;
         // Deskripsi juga dicari (seperti Google Drive)
-        if (it.ds && fold(it.ds).includes(fq)) { qHits.set(it.id, it.ds.length > 90 ? it.ds.slice(0, 89) + '…' : it.ds); return true; }
+        if (it.ds && foldC(it.ds).includes(fq)) { qHits.set(it.id, it.ds.length > 90 ? it.ds.slice(0, 89) + '…' : it.ds); return true; }
         const h = it.k === 'file' ? contentHit(it, ws) : null;
         if (h === null) return false;
         qHits.set(it.id, h);
         return true;
       });
     }
-    else if (st.tab === 'home') L = L.filter((it) => alive(it) && pid(it) === st.folder);
+    // pid dulu: murah, sedangkan alive() menelusuri rantai induk untuk setiap item di Drive
+    else if (st.tab === 'home') L = L.filter((it) => pid(it) === st.folder && alive(it));
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
     else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type) && inDateFilter(it.e, st.when)).sort((a, b) => b.e - a.e).slice(0, 60);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
@@ -315,9 +321,10 @@ export function startDrive(root, { onLogout }) {
     else if (st.tab === 'photos') return L.filter((it) => it.k === 'file' && !it.broken && alive(it) && isPhoto(it)).sort((a, b) => (b.e || 0) - (a.e || 0));
     if (st.type) L = L.filter((it) => group(it) === st.type);
     if (st.when && st.q) L = L.filter((it) => inDateFilter(it.e, st.when));
-    const by = { name: (a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }), date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0), type: (a, b) => extKey(a).localeCompare(extKey(b)) }[st.sort] || ((a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }));
+    const byName = (a, b) => cmpName(a.n, b.n);
+    const by = { name: byName, date: (a, b) => b.e - a.e, size: (a, b) => (b.s || 0) - (a.s || 0), type: (a, b) => cmpName(extKey(a), extKey(b)) }[st.sort] || byName;
     const d = st.rev ? -1 : 1;
-    return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || a.n.localeCompare(b.n, 'id', { numeric: true }));
+    return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || byName(a, b));
   }
   const isPhoto = (it) => { const g = group(it); return g === 'image' || g === 'video'; };
   /** Petak foto: gambar kecil persegi, video diberi tanda putar dan durasi tidak perlu. */
@@ -335,7 +342,7 @@ export function startDrive(root, { onLogout }) {
     for (const it of L) {
       const d = new Date(it.e || 0);
       const label = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? 'Bulan ini'
-        : d.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+        : monthYear(d);
       if (!out.length || out[out.length - 1].label !== label) out.push({ label, items: [] });
       out[out.length - 1].items.push(it);
     }
@@ -1142,7 +1149,10 @@ export function startDrive(root, { onLogout }) {
   function folderPicker({ title, exclude = new Set(), initial = 'root', ok, extra = '', onOk, onCancel }) {
     const F = [...items.values()].filter((x) => x.k === 'folder' && alive(x) && !exclude.has(x.id));
     const tree = [];
-    const walk = (to, d) => F.filter((x) => pid(x) === to).sort((a, b) => a.n.localeCompare(b.n)).forEach((x) => { tree.push([x, d]); walk(x.id, d + 1); });
+    const kidsOf = new Map();
+    for (const x of F) { const k = pid(x); if (!kidsOf.has(k)) kidsOf.set(k, []); kidsOf.get(k).push(x); }
+    const seenW = new Set();
+    const walk = (to, d) => (kidsOf.get(to) || []).sort((a, b) => cmpName(a.n, b.n)).forEach((x) => { if (seenW.has(x.id)) return; seenW.add(x.id); tree.push([x, d]); walk(x.id, d + 1); });
     walk('root', 1);
     let sel = items.has(initial) || initial === 'root' ? initial : 'root';
     ov.className = 'ov c';
@@ -1961,7 +1971,7 @@ export function startDrive(root, { onLogout }) {
       if (x.k === 'folder') {
         const p = `${pre}${uniqueIn(usedIn(pre), zipSafe(x.n), true)}/`;
         entries.push({ path: p, dir: true, item: x });
-        for (const c of (kids.get(x.id) || []).sort((a, b) => a.n.localeCompare(b.n, 'id', { numeric: true }))) add(c, p);
+        for (const c of (kids.get(x.id) || []).sort((a, b) => cmpName(a.n, b.n))) add(c, p);
       } else if (x.broken) skipped++;
       else entries.push({ path: pre + uniqueIn(usedIn(pre), zipSafe(x.n)), item: x });
     };
@@ -2998,7 +3008,13 @@ export function startDrive(root, { onLogout }) {
   $('#vw').onclick = () => { st.view = st.view === 'grid' ? 'list' : 'grid'; savePref(); render(); };
   $('#sort').onchange = (e) => { st.sort = e.target.value; st.rev = false; savePref(); render(); };
   $('#dir').onclick = () => { st.rev = !st.rev; savePref(); render(); };
-  $('#q').oninput = (e) => { st.q = e.target.value; if (!st.q) st.when = ''; $('#qx').hidden = !st.q; showQh(); render(); };
+  // Render ditunda sebentar selama mengetik (seperti Drive), supaya tiap huruf tidak menyusun ulang seluruh daftar
+  let qT = 0;
+  $('#q').oninput = (e) => {
+    st.q = e.target.value; if (!st.q) st.when = ''; $('#qx').hidden = !st.q; showQh();
+    clearTimeout(qT);
+    if (!st.q) render(); else qT = setTimeout(render, 140);
+  };
   // ---------- riwayat pencarian (kotak cari kosong diketuk: kata kunci terakhir) ----------
   function rememberQ(q) { writeQ(addQuery(readQ(), q)); }
   function showQh() {
