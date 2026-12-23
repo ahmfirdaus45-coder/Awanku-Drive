@@ -29,6 +29,8 @@ import { uniqueName, copyName } from './names.js';
 import { tick, rateText, overall, overallText } from './rate.js';
 import { backStep, exitGate } from './back.js';
 import { initMusic } from './music.js';
+import { openScan } from './scan.js';
+import './scan.css';
 import { coverScore } from './cover.js';
 import { groupByWhen, DATE_FILTERS, inDateFilter } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
@@ -1198,6 +1200,11 @@ export function startDrive(root, { onLogout }) {
       onOk: (sel) => uploadFiles(files, sel),
       onCancel: () => clearShared(files),
     });
+  }
+  /** Pindai kertas dengan kamera menjadi PDF di folder yang sedang dibuka. */
+  function scanDoc() {
+    const dest = st.tab === 'home' && !st.q ? st.folder : 'root';
+    openScan({ ov, showOv, close, toast, skipLock: skipLockOnce, onSave: (file) => { uploadFiles([file], dest); toast(`Menyimpan "${file.name}"…`); } });
   }
   /** Catatan teks baru di folder yang sedang dibuka (disimpan sebagai .txt). */
   function newNote() {
@@ -3020,6 +3027,7 @@ export function startDrive(root, { onLogout }) {
     { i: 'image', t: 'Foto & video', c: 'img', f: () => pickFiles('image/*,video/*') },
     ...(canFolder ? [{ i: 'move', t: 'Upload folder', c: 'fold', f: pickFolder }] : []),
     { i: 'text', t: 'Catatan', c: 'note', f: newNote },
+    { i: 'scan', t: 'Pindai dokumen', c: 'scan', f: scanDoc },
     { i: 'link', t: 'Dari link', c: 'link', f: pindah },
   ], '', { tiles: true, head: '<h3>Buat baru</h3>' });
   gal = initGallery({
