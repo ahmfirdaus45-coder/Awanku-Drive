@@ -132,12 +132,14 @@ function flac(b) {
     const len = (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
     const s = o + 4;
     if (type === 4 && s + len <= b.length) {
-      const le = (p) => b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24);
+      // >>> 0: panjang selalu positif; file rusak tidak boleh membuat penunjuk mundur dan pemutar macet
+      const le = (p) => (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
       let p = s + 4 + le(s);
       const n = le(p);
       p += 4;
       for (let i = 0; i < n && p + 4 <= s + len; i++) {
         const l = le(p);
+        if (p + 4 + l > s + len) break;
         const kv = dec(3, b.subarray(p + 4, p + 4 + l));
         p += 4 + l;
         const eq = kv.indexOf('=');

@@ -74,3 +74,12 @@ test('nama file sampul', () => {
   assert.equal(coverScore('liburan.jpg'), 0);
   assert.equal(coverScore('cover.mp3'), 0);
 });
+
+test('FLAC rusak (panjang komentar raksasa) tidak membuat pembaca macet', () => {
+  const le32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  const body = [...le32(0), ...le32(0x7fffffff), ...le32(0x80000000), 0, 0, 0, 0];
+  const b = new Uint8Array([...enc('fLaC'), 0x84, 0, 0, body.length, ...body]);
+  const t0 = Date.now();
+  parseTags(b);
+  assert.ok(Date.now() - t0 < 500);
+});
