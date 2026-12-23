@@ -492,8 +492,10 @@ async function main() {
     }).then((r) => {
       console.log(`AWK_SUBS ${bersih(JSON.stringify(r))}`);
       log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
+      const im = r.img || {};
+      if (im.done || im.none || im.failed || im.left) log(`Subtitle gambar: ${im.done} dibaca jadi subtitle Indonesia, ${im.none} tanpa subtitle gambar${im.failed ? `, ${im.failed} gagal` : ''}, ${im.left} tersisa (${im.ocr} permintaan baca gambar)`);
       // Sisa (juga yang berhenti karena jatah/kartu) dicoba lagi otomatis oleh jadwal berkala tiap 6 jam
-      if (r.left > 0) output('subpending', '1');
+      if (r.left > 0 || im.left > 0) output('subpending', '1');
     }, (e) => log('Terjemahan subtitle berhenti:', e.errorMessage || e.message))
     : Promise.resolve();
 

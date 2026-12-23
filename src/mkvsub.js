@@ -20,6 +20,8 @@ const ID = {
 };
 const TOP = new Set([ID.SeekHead, ID.Info, ID.Tracks, ID.Cues, ID.Cluster, 0x1043a770, 0x1941a469, 0x1254c367, 0xec]);
 const TEXT_CODECS = { 'S_TEXT/UTF8': 'srt', 'S_TEXT/ASCII': 'srt', 'S_TEXT/ASS': 'ass', 'S_TEXT/SSA': 'ass', S_ASS: 'ass', S_SSA: 'ass', 'S_TEXT/WEBVTT': 'vtt' };
+/** Subtitel gambar (Blu-ray PGS, DVD VobSub): isinya gambar, dibaca dengan OCR di server (lihat server/imgsub.js). */
+export const IMAGE_CODECS = { 'S_HDMV/PGS': 'pgs', S_VOBSUB: 'vobsub' };
 
 /** Angka panjang variabel EBML di b[p]. { len, val } atau null. unknown = semua bit 1 (ukuran tidak diketahui). */
 export function vint(b, p, keepMarker = false) {
@@ -105,6 +107,20 @@ export function chooseTrack(tracks) {
   const score = (t) => (t.forced || /sign|song|forced/i.test(t.name) ? 0 : 4) + (/^en/.test(t.lang) ? 2 : 0) + (t.def ? 1 : 0);
   return subs.slice().sort((a, b) => score(b) - score(a))[0];
 }
+
+/**
+ * Trek subtitel gambar yang paling cocok dibaca. Trek Indonesia didahulukan (cukup dibaca, tanpa diterjemahkan).
+ * null kalau tidak ada, atau kalau sudah ada trek subtitel teks Indonesia (pemutar memilihnya sendiri).
+ */
+export function chooseImageTrack(tracks) {
+  const all = tracks.filter((t) => t.type === 0x11);
+  if (all.some((t) => TEXT_CODECS[t.codec] && isIndo(t))) return null;
+  const subs = all.filter((t) => IMAGE_CODECS[t.codec]);
+  if (!subs.length) return null;
+  const score = (t) => (isIndo(t) ? 16 : 0) + (t.forced || /sign|song|forced/i.test(t.name) ? 0 : 4) + (/^en/.test(t.lang) ? 2 : 0) + (t.def ? 1 : 0);
+  return subs.slice().sort((a, b) => score(b) - score(a))[0];
+}
+export const isIndoTrack = isIndo;
 
 async function inflate(data) {
   if (typeof DecompressionStream !== 'function') throw new Error('zlib tidak didukung');
@@ -201,10 +217,10 @@ export function buildSubFile(track, cues) {
 }
 
 /**
- * Subtitel teks bawaan MKV. Hasil { text, ext ('ass'|'srt'), label, lang } atau null kalau tidak ada / sudah ada
- * trek Indonesia. read(off, len): baca byte file. size: ukuran file. onProg(selesai, total) opsional.
+ * Blok satu trek subtitel bawaan MKV. choose(tracks) memilih treknya. Hasil { tr, out: [{ a, b (ms), data, dur }] }
+ * (data sudah dibuka kompresinya; dur false = durasi tidak tercatat, b hanya perkiraan 3 detik) atau null.
  */
-export async function embeddedSub(read, size, { onProg, signal, walkMax = WALK_MAX } = {}) {
+async function extract(read, size, choose, { onProg, signal, walkMax = WALK_MAX } = {}) {
   const rd = windowed(read, size);
   const cancelled = () => { if (signal?.aborted) throw new Error('CANCELLED'); };
   const b = await rd(0, Math.min(1024, size));
@@ -242,7 +258,7 @@ export async function embeddedSub(read, size, { onProg, signal, walkMax = WALK_M
   }
   if (!tracks && pos[ID.Tracks] != null) { const r = await readEl(rd, pos[ID.Tracks]); if (r) tracks = parseTracks(r.b, r.el); }
   if (!tracks) return null;
-  const tr = chooseTrack(tracks);
+  const tr = choose(tracks);
   if (!tr) return null;
   cuesAt = pos[ID.Cues] ?? null;
   const ms = (ticks) => (ticks * scale) / 1e6;
@@ -278,9 +294,9 @@ export async function embeddedSub(read, size, { onProg, signal, walkMax = WALK_M
               const r2 = await readEl(rd, data0 + p.rel, 1024 * 1024);
               const blk = r2 && parseBlock(r2.b, r2.el);
               if (blk && blk.track === tr.num) {
-                const text = new TextDecoder().decode(await decode(tr, blk.data));
-                const dur = p.dur ?? blk.dur ?? 3000 * 1e6 / scale;
-                out.push({ a: ms(p.t), b: ms(p.t + dur), text, order: out.length });
+                const data = await decode(tr, blk.data);
+                const d = p.dur ?? blk.dur;
+                out.push({ a: ms(p.t), b: ms(p.t + (d ?? 3000 * 1e6 / scale)), data, dur: d != null, order: out.length });
               }
             }
             onProg?.(++done, pts.length);
@@ -317,9 +333,9 @@ export async function embeddedSub(read, size, { onProg, signal, walkMax = WALK_M
             const r2 = await readEl(rd, q, 1024 * 1024);
             const blk = r2 && parseBlock(r2.b, r2.el);
             if (blk) {
-              const text = new TextDecoder().decode(await decode(tr, blk.data));
+              const data = await decode(tr, blk.data);
               const t = base + blk.rel;
-              out.push({ a: ms(t), b: ms(t + (blk.dur ?? 3000 * 1e6 / scale)), text, order: out.length });
+              out.push({ a: ms(t), b: ms(t + (blk.dur ?? 3000 * 1e6 / scale)), data, dur: blk.dur != null, order: out.length });
             }
           }
         }
@@ -329,7 +345,28 @@ export async function embeddedSub(read, size, { onProg, signal, walkMax = WALK_M
       p = h.unknown ? q : cEnd;
     }
   }
-  if (out.length < 3) return null;
-  const f = buildSubFile(tr, out);
-  return { ...f, lang: tr.lang, label: tr.name || 'Subtitle bawaan' };
+  return { tr, out };
+}
+
+/**
+ * Subtitel teks bawaan MKV. Hasil { text, ext ('ass'|'srt'), label, lang } atau null kalau tidak ada / sudah ada
+ * trek Indonesia. read(off, len): baca byte file. size: ukuran file. onProg(selesai, total) opsional.
+ */
+export async function embeddedSub(read, size, opts = {}) {
+  const r = await extract(read, size, chooseTrack, opts);
+  if (!r || r.out.length < 3) return null;
+  const dec = new TextDecoder();
+  const f = buildSubFile(r.tr, r.out.map((c) => ({ ...c, text: dec.decode(c.data) })));
+  return { ...f, lang: r.tr.lang, label: r.tr.name || 'Subtitle bawaan' };
+}
+
+/**
+ * Subtitel gambar bawaan MKV (PGS/VobSub), masih berupa blok mentah: { track, blocks: [{ a, b, data, dur }] }
+ * urut waktu, atau null kalau tidak ada / sudah ada subtitel teks Indonesia.
+ */
+export async function embeddedImageSub(read, size, opts = {}) {
+  const r = await extract(read, size, chooseImageTrack, opts);
+  if (!r || !r.out.length) return null;
+  const blocks = r.out.slice().sort((x, y) => x.a - y.a || x.order - y.order);
+  return { track: r.tr, kind: IMAGE_CODECS[r.tr.codec], blocks };
 }

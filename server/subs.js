@@ -4,15 +4,19 @@
 //   - subtitel terpisah bahasa asing (.srt/.vtt/.ass bernama sama) diterjemahkan;
 //   - kalau tidak ada, subtitel teks bawaan MKV diambil (lihat src/mkvsub.js);
 //   - video yang sudah punya subtitel Indonesia dilewati; video tanpa subtitel teks ditandai (meta sb) supaya
-//     tidak diperiksa ulang tiap run.
+//     tidak diperiksa ulang tiap run;
+//   - MKV tanpa subtitel teks tapi punya subtitel gambar (PGS/VobSub) dibaca dengan OCR Gemini (server/imgsub.js),
+//     lalu diterjemahkan kalau bukan bahasa Indonesia. Ini bergiliran dengan terjemahan teks (lihat IMG_SHARE)
+//     supaya jatah gratis harian Gemini tetap didahulukan untuk subtitel teks.
 import { samar } from './samar.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import tg from 'telegram';
 import bigIntMod from 'big-integer';
 import { findSubs, SUB_MAX } from '../src/subs.js';
-import { pickSource, targetName, translateCues } from '../src/subtr.js';
+import { pickSource, targetName, translateCues, buildFile } from '../src/subtr.js';
 import { embeddedSub } from '../src/mkvsub.js';
+import { readImageSub } from './imgsub.js';
 export { makeGemini } from '../api/_gemini.js';
 
 const { Api } = tg;
@@ -42,6 +46,25 @@ export function plan(files) {
     out.push({ f, subs });
   }
   return out.sort((a, b) => String(a.f.p).localeCompare(String(b.f.p)) || a.f.n.localeCompare(b.f.n, undefined, { numeric: true }));
+}
+
+/** Bagian waktu tiap run untuk subtitel gambar kalau masih ada antrean subtitel teks. */
+export const IMG_SHARE = 0.25;
+/** Video yang OCR-nya gagal sebanyak ini tidak dicoba lagi otomatis. */
+const IMG_TRIES = 3;
+
+/**
+ * Daftar video untuk subtitel gambar: MKV yang sudah dicek tidak punya subtitel teks (meta sb 1), belum dicek
+ * subtitel gambarnya (meta si), belum gagal berkali-kali, dan belum punya subtitel Indonesia.
+ */
+export function planImages(files) {
+  const live = files.filter((f) => !f.broken && !f.t && f.n);
+  const byParent = new Map();
+  for (const f of live) { const l = byParent.get(f.p) || []; l.push(asItem(f)); byParent.set(f.p, l); }
+  return live
+    .filter((f) => /\.mkv$/i.test(f.n) && f.meta?.sb === 1 && !f.meta?.si && (f.meta?.sf || 0) < IMG_TRIES)
+    .filter((f) => !findSubs(asItem(f), byParent.get(f.p) || []).some((x) => x.lang === 'id'))
+    .sort((a, b) => String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
 }
 
 /** Pembaca byte file Drive di Telegram (potongan 512 KB, menyeberangi bagian file 1,95 GB). */
@@ -109,17 +132,29 @@ async function readText(drive, f) {
 }
 
 /**
- * Terjemahkan sebanyak mungkin dalam `budget` ms. translate(body) -> { t } memanggil /api/translate.
- * Hasil { done, none, failed, left, stopped }. Berhenti lebih awal kalau penerjemah menolak (mis. kredit AI habis).
+ * Terjemahkan sebanyak mungkin dalam `budget` ms. translate(body) -> { t } memanggil /api/translate atau Gemini;
+ * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
+ * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE }) {
   const t0 = Date.now();
+  const left = () => budget - (Date.now() - t0);
+  const ocrOn = typeof translate.ocr === 'function';
   const jobs = plan([...drive.files.values()]);
-  log(`Subtitle: ${jobs.length} video belum punya subtitle Indonesia`);
+  const imgCount = ocrOn ? planImages([...drive.files.values()]).length : 0;
+  log(`Subtitle: ${jobs.length} video belum punya subtitle Indonesia${imgCount ? `, ${imgCount} video dengan subtitle gambar menunggu dibaca` : ''}`);
+  // Subtitel teks didahulukan; kalau subtitel gambar juga mengantre, teks memakai sebagian waktu run saja
+  const textBudget = imgCount ? budget * (1 - imgShare) : budget;
   await fs.mkdir(work, { recursive: true });
+  const exists = (f, name) => [...drive.files.values()].some((x) => x.p === f.p && !x.t && x.n?.toLowerCase() === name.toLowerCase());
+  const upload = async (f, name, ext, text) => {
+    const file = path.join(work, 'sub.' + ext);
+    await fs.writeFile(file, text);
+    await drive.uploadFile(file, { name, parent: f.p, mime: 'text/plain', signal });
+  };
   let done = 0, none = 0, failed = 0, k = 0, stopped = '';
   for (; k < jobs.length; k++) {
-    if (Date.now() - t0 > budget || signal?.aborted) break;
+    if (Date.now() - t0 > textBudget || signal?.aborted) break;
     const { f, subs } = jobs[k];
     try {
       let src = null;
@@ -136,11 +171,9 @@ export async function translateAll(drive, { budget, translate, log = console.log
         if (!src) { await drive.setMeta(f, { sb: 1 }); none++; log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
       const name = targetName(f.n, src.ext);
-      if ([...drive.files.values()].some((x) => x.p === f.p && !x.t && x.n?.toLowerCase() === name.toLowerCase())) continue;
+      if (exists(f, name)) continue;
       const text = await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
-      const file = path.join(work, 'sub.' + src.ext);
-      await fs.writeFile(file, text);
-      await drive.uploadFile(file, { name, parent: f.p, mime: 'text/plain', signal });
+      await upload(f, name, src.ext, text);
       done++;
       log(`Subtitle Indonesia dibuat: ${samar(name)}`);
       await sleep(gap);
@@ -151,8 +184,45 @@ export async function translateAll(drive, { budget, translate, log = console.log
       if (e.stop) { stopped = e.message; break; } // penerjemah menolak: tidak ada gunanya lanjut di run ini
     }
   }
+  const img = { done: 0, none: 0, failed: 0, left: 0, ocr: 0 };
+  if (ocrOn) {
+    const ij = planImages([...drive.files.values()]); // termasuk yang baru ditandai tanpa subtitel teks di run ini
+    let i = 0;
+    for (; i < ij.length; i++) {
+      if (stopped || left() <= 0 || signal?.aborted) break;
+      const f = ij[i];
+      const name = targetName(f.n, 'srt');
+      if (exists(f, name)) continue;
+      try {
+        const r = await readImageSub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal });
+        if (r) img.ocr += r.requests;
+        if (!r || r.lines < 3) {
+          await drive.setMeta(f, { si: 1 });
+          img.none++;
+          log(`Subtitle: tidak ada subtitle gambar yang terbaca di ${samar(f.n)}`);
+          await sleep(gap);
+          continue;
+        }
+        const text = r.lang === 'id'
+          ? buildFile(r.text, 'srt', []) // sudah bahasa Indonesia: cukup dikeluarkan, tidak diterjemahkan ulang
+          : await translateCues({ text: r.text, ext: 'srt' }, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
+        await upload(f, name, 'srt', text);
+        await drive.setMeta(f, { si: 2 }).catch(() => {});
+        img.done++;
+        log(`Subtitle Indonesia dari subtitle gambar dibuat${r.lang === 'id' ? ' (sudah Indonesia, tanpa terjemahan)' : ''}: ${samar(name)}`);
+        await sleep(gap);
+      } catch (e) {
+        if (signal?.aborted || e.message === 'CANCELLED') break;
+        img.failed++;
+        log(`Subtitle gambar gagal untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
+        if (e.stop) { stopped = e.message; break; }
+        await drive.setMeta(f, { sf: (f.meta?.sf || 0) + 1 }).catch(() => {});
+      }
+    }
+    img.left = ij.length - i;
+  }
   await fs.rm(work, { recursive: true, force: true });
-  return { done, none, failed, left: jobs.length - k, stopped };
+  return { done, none, failed, left: jobs.length - k, stopped, img };
 }
 
 /**
