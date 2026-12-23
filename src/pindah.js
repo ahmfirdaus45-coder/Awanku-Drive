@@ -3,7 +3,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { remote, errText } from './tg.js';
 import { get as savedGet } from './session.js';
-import { splitLinks, classify } from '../server/links.js';
+import { splitLinks, classify, takeBatch } from '../server/links.js';
 import { jobView, etaText, overdueWait } from './jobs.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
@@ -330,7 +330,9 @@ export function openPindah(h) {
 
   async function start() {
     const ta = body().querySelector('#plk');
-    const links = splitLinks(ta.value);
+    // Lebih dari 20 link (atau link yang sangat panjang): sebagian dikirim sekarang, sisanya tetap di kotak.
+    // Dulu sisanya dibuang diam-diam, dan catatan yang terlalu panjang dipangkas jadi 5 link di tengah jalan.
+    const { take: links, rest } = takeBatch(splitLinks(ta.value, 500));
     if (!links.length) return toast('Tempel minimal satu link');
     const bad = links.filter((u) => !classify(u));
     if (bad.length) return toast(bad.length === 1 ? 'Ada link yang belum didukung. Mega perlu link lengkap dengan kuncinya (#…).' : `${bad.length} link belum didukung`);
@@ -339,9 +341,10 @@ export function openPindah(h) {
     try {
       const j = await remote('addJob', { links, name: body().querySelector('#pnm').value.trim(), parent: h.folder.id, where: h.folder.name });
       jobs.unshift(j);
-      ta.value = '';
+      ta.value = rest.join('\n');
       body().querySelector('#pnm').value = '';
-      try { await kick(j.msgId); toast('Pemindahan masuk antrean server'); }
+      if (rest.length) { ta.dispatchEvent(new Event('input')); toast(`${links.length} link masuk antrean. ${rest.length} link lainnya masih di kotak, tekan Mulai pindahkan lagi untuk mengirimnya.`); }
+      try { await kick(j.msgId); if (!rest.length) toast('Pemindahan masuk antrean server'); }
       catch (e) { toast('Tersimpan di antrean, tapi server belum bisa dijalankan: ' + eText(e)); }
       await refreshSrv();
     } catch (e) {

@@ -1,6 +1,21 @@
 // Kenali jenis link yang ditempel, dan cara mengunduhnya di server.
 // Dipakai di workflow GitHub Actions (server/transfer.js) dan di api/transfer.js (cek sebelum dikirim).
 
+/**
+ * Ambil link untuk satu pemindahan: paling banyak `max`, dan totalnya muat di catatan Telegram (batas 4096 karakter,
+ * ada ruang untuk kemajuan). Sisanya dikembalikan supaya bisa dikirim sebagai pemindahan berikutnya, bukan dibuang.
+ */
+export function takeBatch(links, { max = 20, chars = 2600 } = {}) {
+  const take = [];
+  let len = 0;
+  for (const u of links) {
+    if (take.length >= max || (take.length && len + u.length + 3 > chars)) break;
+    take.push(u);
+    len += u.length + 3;
+  }
+  return { take, rest: links.slice(take.length) };
+}
+
 /** Pecah teks tempelan jadi daftar link unik (satu per baris / dipisah spasi). */
 export function splitLinks(text, max = 20) {
   const out = [];
