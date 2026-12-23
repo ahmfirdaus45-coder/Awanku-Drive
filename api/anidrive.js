@@ -8,7 +8,9 @@
 // jadi tidak ada rahasia baru yang keluar. Hanya domain AniDrive yang diizinkan (CORS), dan tidak ada login, sesi,
 // atau token apa pun yang dikirim lewat sini.
 
-const ALLOW = [/^https:\/\/layarku-mocha\.vercel\.app$/, /^https:\/\/layarku-[a-z0-9-]+-ani-drive\.vercel\.app$/];
+// Domain produksi AniDrive sejak 23 Des 2026 (layarku-mocha.vercel.app sudah dilepas dari project AniDrive, jadi tidak diizinkan lagi)
+// + alamat preview Vercel project AniDrive.
+const ALLOW = [/^https:\/\/layarku-ani-drive\.vercel\.app$/, /^https:\/\/layarku-[a-z0-9-]+-ani-drive\.vercel\.app$/];
 
 /** Origin AniDrive yang boleh membaca konfigurasi. */
 export function allowedOrigin(o) {

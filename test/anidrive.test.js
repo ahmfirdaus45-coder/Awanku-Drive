@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import handler, { allowedOrigin, config } from '../api/anidrive.js';
 
 test('hanya domain AniDrive yang diizinkan', () => {
-  assert.ok(allowedOrigin('https://layarku-mocha.vercel.app'));
+  assert.ok(allowedOrigin('https://layarku-ani-drive.vercel.app'));
   assert.ok(allowedOrigin('https://layarku-7tdqmj9bj-ani-drive.vercel.app'));
-  assert.ok(!allowedOrigin('https://layarku-mocha.vercel.app.evil.com'));
+  assert.ok(!allowedOrigin('https://layarku-mocha.vercel.app'), 'domain lama sudah dilepas');
+  assert.ok(!allowedOrigin('https://layarku-ani-drive.vercel.app.evil.com'));
+  assert.ok(!allowedOrigin('https://xlayarku-ani-drive.vercel.app'));
   assert.ok(!allowedOrigin('https://evil-ani-drive.vercel.app'));
-  assert.ok(!allowedOrigin('http://layarku-mocha.vercel.app'));
+  assert.ok(!allowedOrigin('http://layarku-ani-drive.vercel.app'));
   assert.ok(!allowedOrigin(''));
 });
 
@@ -36,7 +38,7 @@ test('origin lain ditolak tanpa header CORS', () => {
 });
 
 test('origin AniDrive dapat header CORS', () => {
-  const r = run('https://layarku-mocha.vercel.app');
-  assert.equal(r.headers['access-control-allow-origin'], 'https://layarku-mocha.vercel.app');
+  const r = run('https://layarku-ani-drive.vercel.app');
+  assert.equal(r.headers['access-control-allow-origin'], 'https://layarku-ani-drive.vercel.app');
   assert.ok(r.code === 200 || r.code === 503);
 });
