@@ -194,6 +194,7 @@ export function openOfflineList(h = {}) {
       else if (confirm('Hapus semua salinan offline di perangkat ini? File di Drive tetap aman.')) go();
     };
   };
-  const off = onOffline(() => { if (host.isConnected && host.querySelector('.offl')) paint(); });
+  // Ditutup lewat Esc, tombol kembali, atau ketuk di luar (tanpa close() di atas): pendengar dilepas sendiri pada perubahan berikutnya
+  const off = onOffline(() => { if (host.isConnected && host.querySelector('.offl')) paint(); else off(); });
   paint();
 }
