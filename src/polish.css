@@ -1,0 +1,32 @@
+/* Lapisan penyempurnaan terakhir (dimuat sesudah theme.css): tampilan lebih rapi dan ringan digulir di HP. */
+
+/* Kartu folder: nama + jumlah isi di bawahnya (seperti Dropbox/OneDrive) */
+.fold .fmeta{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.fold .fmeta small{color:var(--mut);font-size:11.5px;font-weight:500;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Akses cepat: nama panjang dipotong rapi dengan "…" (dulu terpotong mentah di tepi kartu) */
+.qk b{display:block;width:100%}
+.qk small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Tombol putar di thumbnail video: tanpa blur. Blur di setiap kartu dihitung ulang tiap bingkai saat menggulir,
+   jadi folder anime/video terasa patah-patah di HP. Diganti lingkaran gelap bening dengan cincin putih dan bayangan. */
+.thumb .play,.ptile .pvid,.dprev .play{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.thumb .play{background:rgba(8,10,22,.46)!important;border:1.5px solid rgba(255,255,255,.9)!important;box-shadow:0 6px 18px rgba(0,0,0,.28),inset 0 0 0 1px rgba(0,0,0,.06)}
+.ptile .pvid{background:rgba(8,10,22,.55);box-shadow:0 2px 8px rgba(0,0,0,.3)}
+/* Bilah pilih & toast sudah dibuat tidak tembus pandang oleh tema; blurnya hanya membebani */
+.selbar,.toast{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+@media (max-width:899px){.ov{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(6,9,24,.5)}}
+
+/* Daftar panjang: kartu yang jauh di luar layar tidak digambar sampai mendekat */
+.grid>.card,.list>.card{content-visibility:auto;contain-intrinsic-size:auto 64px}
+.grid>.card:not(.fold){contain-intrinsic-size:auto 210px}
+
+/* Pindah folder/tab: daftar baru memudar masuk (dua nama supaya animasinya diulang di setiap perpindahan) */
+@keyframes navin1{from{opacity:.35}to{opacity:1}}
+@keyframes navin2{from{opacity:.35}to{opacity:1}}
+#out.enter1{animation:navin1 .18s ease-out both}
+#out.enter2{animation:navin2 .18s ease-out both}
+
+/* Kartu dipilih: cincin aksen yang tegas, latar sedikit berwarna */
+.card.sel{box-shadow:0 0 0 2px var(--acc),var(--sh1)!important;border-color:transparent!important}
+.card.sel:not(.fold) .thumb{opacity:.92}

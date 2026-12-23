@@ -357,7 +357,7 @@ export function startDrive(root, { onLogout }) {
   function card(it) {
     const k = kind(it);
     let sub = it.t && st.tab === 'trash' ? (it.k === 'folder' ? leftText(it) : `${fmt(it.s)} · ${leftText(it)}`)
-      : it.k === 'folder' ? `Folder · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
+      : it.k === 'folder' ? `${kidText(it.id)} · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
     // Berbintang & hasil pencarian: tunjukkan foldernya, karena isinya datang dari mana saja (seperti Google Drive)
     if ((st.tab === 'star' || st.q) && !(st.tab === 'trash' && it.t)) sub += ` · ${where(it)}`;
     const offB = it.k === 'file' && !it.t && offlineSupported && isOffline(it.id) ? `<span class="offi" title="Tersedia offline" aria-label="Tersedia offline">${ic('offline')}</span>` : '';
@@ -371,7 +371,8 @@ export function startDrive(root, { onLogout }) {
     const on = sel.has(it.id);
     const chk = `<span class="chk">${ic('check')}</span>`;
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}${canDrag && !it.t && !it.broken ? ' draggable="true"' : ''}`;
-    if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
+    // Kartu folder: jumlah isi di bawah nama (seperti Dropbox/OneDrive), supaya tahu folder mana yang kosong
+    if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<span class="fmeta"><b>${esc(it.n)}</b><small>${esc(st.tab === 'trash' && it.t ? leftText(it) : kidText(it.id))}</small></span>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
     return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : look(it)}"${hasThumb ? thA(it) : ''}>${hasThumb ? thImg(it) : ''}${ic(it.broken ? 'warn' : look(it))}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
       <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}${gloc}</div>${st.view === 'list' ? `<span class="flg">${star}</span>${cols(it)}` : ''}${more}</div>`;
@@ -437,6 +438,23 @@ export function startDrive(root, { onLogout }) {
     photos: ['Belum ada foto atau video', 'Foto dan video dari semua folder tampil di sini, dikelompokkan per bulan. Nyalakan Cadangan galeri supaya foto HP tersimpan otomatis.'],
     trash: ['Sampah kosong', 'File yang dihapus disimpan di sini 30 hari, lalu dihapus permanen otomatis.'],
   };
+  // Jumlah isi langsung tiap folder, dihitung sekali per render (bukan per kartu)
+  let kidN = new Map();
+  function countKids() {
+    kidN = new Map();
+    for (const x of items.values()) {
+      if (x.t || x.vh) continue;
+      const k = pid(x);
+      let c = kidN.get(k);
+      if (!c) kidN.set(k, (c = { f: 0, d: 0 }));
+      if (x.k === 'folder') c.d++; else c.f++;
+    }
+  }
+  const kidText = (id) => {
+    const c = kidN.get(id);
+    if (!c || (!c.f && !c.d)) return 'Kosong';
+    return c.d && c.f ? `${c.d + c.f} item` : c.d ? `${c.d} folder` : `${c.f} file`;
+  };
   /** Pil pemakaian (terpakai · jumlah file) di kepala halaman. */
   function paintQuota() {
     let used = 0, count = 0;
@@ -449,6 +467,7 @@ export function startDrive(root, { onLogout }) {
   }
   /** Item baru ini tidak akan terlihat di layar sekarang (folder lain di Drive Saya, tanpa pencarian, bukan di akar). */
   const offScreen = (it) => st.tab === 'home' && !st.q && !st.loading && st.folder !== 'root' && pid(it) !== st.folder && !sel.size;
+  let lastNav = '', navFlip = false;
   function render() {
     treeC = null;
     // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
@@ -494,6 +513,10 @@ export function startDrive(root, { onLogout }) {
     if (st.loading && !items.size) { out.innerHTML = skeleton(st.view); return; }
     renderChips();
     const L = rows();
+    countKids();
+    // Pindah folder/tab: daftar baru muncul dengan transisi halus (hanya opacity/transform, ringan di HP)
+    const navKey = `${st.tab}|${st.folder}|${st.q ? 'q' : ''}`;
+    if (navKey !== lastNav) { lastNav = navKey; navFlip = !navFlip; out.classList.toggle('enter1', navFlip); out.classList.toggle('enter2', !navFlip); }
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
     let top = '';
