@@ -51,6 +51,12 @@ const LS = {
   keys: () => { try { return Object.keys(localStorage); } catch { return []; } },
 };
 
+/** "2026-12-23 07.45.12" untuk nama file tempelan (titik, karena titik dua tidak boleh di nama file Windows). */
+export const pasteStamp = (d) => {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
+};
+
 export function startDrive(root, { onLogout }) {
   const items = new Map();
   // Daftar terakhir disimpan di perangkat, supaya Drive langsung tampil saat dibuka lalu disinkronkan.
@@ -756,6 +762,7 @@ export function startDrive(root, { onLogout }) {
       [['Enter'], 'Buka file atau folder yang dipilih'],
       [['Spasi'], 'Pilih atau batal pilih'],
       [[mod, 'A'], 'Pilih semua'],
+      [[mod, 'V'], 'Tempel gambar atau file untuk diunggah'],
       [['Shift', 'klik'], 'Pilih beberapa sekaligus'],
       [['F2'], 'Ganti nama'],
       [['Delete'], 'Pindahkan ke sampah'],
@@ -2179,6 +2186,24 @@ export function startDrive(root, { onLogout }) {
       return uploadTree(files, dirs);
     }
     if (plain.length) uploadFiles(plain);
+  });
+  // ---------- tempel (Ctrl+V) untuk mengunggah, seperti Google Drive dan Dropbox di komputer ----------
+  // Tangkapan layar atau file yang disalin di penjelajah file langsung diunggah ke folder yang sedang dibuka.
+  document.addEventListener('paste', (e) => {
+    if (isLocked() || !ov.hidden || !$('#pv').hidden || !$('#set').hidden || music?.isOpen() || st.tab === 'trash') return;
+    const t = e.target;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName) || t?.isContentEditable) return;
+    const got = [...(e.clipboardData?.files || [])];
+    if (!got.length) return;
+    e.preventDefault();
+    const stamp = pasteStamp(new Date());
+    const files = got.map((f, i) => {
+      // Gambar dari papan klip selalu bernama "image.png": beri nama bertanggal supaya tidak jadi versi baru satu sama lain
+      if (!/^image\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name || '') && f.name) return f;
+      const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+      return new File([f], `Tempelan ${stamp}${got.length > 1 ? ` (${i + 1})` : ''}.${ext}`, { type: f.type, lastModified: Date.now() });
+    });
+    uploadFiles(files);
   });
   // ---------- seret ke folder (desktop, seperti Google Drive/Dropbox/OneDrive) ----------
   // Seret file/folder (atau semua yang dipilih) ke kartu folder atau ke lokasi di atas daftar untuk memindahkannya.
