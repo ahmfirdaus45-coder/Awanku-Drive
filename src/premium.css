@@ -423,10 +423,15 @@ button.srow:active{background:var(--zone)}
 
 /* Kolom tampilan daftar di layar lebar (Nama · Diubah · Ukuran), seperti Drive/OneDrive/Dropbox di komputer */
 .list .col,.lh{display:none}
+/* Bintang & tanda offline di baris daftar: di HP tidak membentuk kotak sendiri */
+.flg{display:contents}
 @media (min-width:860px){
   .list.cols .card .col{display:block;flex:none;color:var(--mut);font-size:13.5px;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
   .list.cols .col.cd{width:150px}
   .list.cols .col.cs{width:96px;text-align:right}
+  /* Lebar tetap untuk bintang/tanda offline, supaya kolom Diubah dan Ukuran sejajar di semua baris */
+  .list.cols .card .flg{display:flex;align-items:center;justify-content:flex-end;gap:2px;width:44px;flex:none}
+  .list.cols .lh .lhb.cd{margin-left:44px}
   .list.cols .card .meta small:not(.snip){display:none}
   .list.cols .card .meta{justify-content:center}
   .list.cols .lh{display:flex;align-items:center;min-height:44px;padding:0 0 0 4px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--zone) 55%,var(--card))}

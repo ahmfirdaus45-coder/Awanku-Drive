@@ -436,7 +436,7 @@ dl.info dd{font-weight:600;color:var(--ink)}
 .grid .meta small.gloc svg{flex:none;width:13px;height:13px}
 .dupc{display:flex;align-items:center;gap:12px;width:100%;margin:16px 0 4px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--acc) 22%,var(--line));border-radius:16px;background:color-mix(in srgb,var(--acc) 7%,var(--card));color:var(--ink);font:inherit;text-align:left;cursor:pointer}
 .dupc:hover{background:color-mix(in srgb,var(--acc) 11%,var(--card))}
-.dci{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--acc);color:#fff}
+.dci{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--acc);color:var(--on)}
 .dci svg{width:20px;height:20px}
 .dct{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .dct b{font-size:14.5px;font-weight:700}
