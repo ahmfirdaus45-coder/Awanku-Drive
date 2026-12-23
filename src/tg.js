@@ -165,14 +165,31 @@ export async function* iterFile(item, signal, b64 = false) {
 // Alamat blob thumbnail di memori. Drive besar (ribuan foto) dulu menumpuk semua blob sampai aplikasi
 // ditutup; sekarang yang paling lama tidak dipakai dilepas kalau lebih dari THUMB_MAX.
 const thumbs = new Map();
+const thumbDone = new Map(); // id -> alamat yang sudah siap, supaya kartu yang digambar ulang langsung memakai gambarnya
 const THUMB_MAX = 600;
 function trimThumbs() {
   for (const [id, p] of thumbs) {
     if (thumbs.size <= THUMB_MAX) break;
     thumbs.delete(id);
+    thumbDone.delete(id);
     p.then((u) => u && URL.revokeObjectURL(u));
   }
 }
+// Unduhan thumbnail dari Telegram dibatasi 6 sekaligus, yang terakhir diminta lebih dulu: saat menggulir cepat,
+// gambar yang sedang di layar tidak antre di belakang gambar yang sudah lewat.
+const TH_PAR = 6;
+let thRun = 0;
+const thQ = [];
+function thPump() {
+  while (thRun < TH_PAR && thQ.length) {
+    const { id, res } = thQ.pop();
+    thRun++;
+    call('thumb', id).then(res, () => res(null)).finally(() => { thRun--; thPump(); });
+  }
+}
+const fetchThumb = (id) => new Promise((res) => { thQ.push({ id, res }); thPump(); });
+/** Alamat thumbnail yang sudah siap (tanpa menunggu), atau '' kalau belum. */
+export const thumbNow = (id) => thumbDone.get(id) || '';
 export function thumbUrl(item) {
   const had = thumbs.get(item.id);
   if (had) { thumbs.delete(item.id); thumbs.set(item.id, had); } // tandai baru dipakai
@@ -181,11 +198,13 @@ export function thumbUrl(item) {
     const p = (async () => {
       let buf = await getThumb(item.id);
       if (!buf) {
-        buf = await call('thumb', item.id);
+        buf = await fetchThumb(item.id);
         if (buf) putThumb(item.id, buf);
       }
-      return buf ? URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) : null;
-    })().catch(() => { thumbs.delete(item.id); return null; });
+      const u = buf ? URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' })) : null;
+      if (u && thumbs.get(item.id) === p) thumbDone.set(item.id, u);
+      return u;
+    })().catch(() => { thumbs.delete(item.id); thumbDone.delete(item.id); return null; });
     thumbs.set(item.id, p);
     trimThumbs();
   }
