@@ -46,7 +46,7 @@ import { posMap, savePos } from './nplayer.js';
 import { resumeAt } from './resume.js';
 import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches, purgeSet } from './versions.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
-import { docType, renderPdf, renderDocx } from './docview.js';
+import { docType, renderPdf, renderDocx, docError } from './docview.js';
 import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold } from './docindex.js';
 
 const LS = {
@@ -2644,7 +2644,7 @@ export function startDrive(root, { onLogout }) {
         if (cur !== it || e.message === 'CANCELLED') return;
         console.error(e);
         b.classList.remove('doc');
-        fallback(/password/i.test(e?.name || e?.message || '') ? 'PDF ini dikunci kata sandi.' : 'Dokumen ini tidak bisa ditampilkan: ' + tg.errText(e));
+        fallback(docError(e) || 'Dokumen ini tidak bisa ditampilkan: ' + tg.errText(e));
       }
       return;
     }
@@ -2742,7 +2742,7 @@ export function startDrive(root, { onLogout }) {
       } catch (e) {
         if (cur !== it || e?.message === 'CANCELLED') return;
         b.classList.remove('doc');
-        other(/password/i.test(e?.name || e?.message || '') ? 'PDF ini dikunci kata sandi.' : 'Dokumen ini tidak bisa ditampilkan di sini.');
+        other(docError(e) || 'Dokumen ini tidak bisa ditampilkan di sini.');
       }
       return;
     }
