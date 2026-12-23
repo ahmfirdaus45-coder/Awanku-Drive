@@ -12,6 +12,7 @@ import { openNote, canEditText } from './note.js';
 import { videoMime, guessMime } from './mime.js';
 import { readZipIndex, extractEntry, zipTree } from './zipview.js';
 import './zipview.css';
+import './transfer.css';
 import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
 import { addQuery, readQ, writeQ } from './qhist.js';
@@ -107,7 +108,7 @@ export function startDrive(root, { onLogout }) {
 <div class="pv" id="pv" role="dialog" aria-modal="true" aria-labelledby="pvn" hidden><div class="pvh"><button id="pvx" aria-label="Tutup">${ic('back')}</button><b id="pvn"></b>
   <button id="pvs" aria-label="Beri bintang" aria-pressed="false">${ic('star')}</button><button id="pvd" aria-label="Unduh">${ic('dl')}</button><button id="pvm" aria-label="Opsi lain">${ic('more')}</button></div><div class="pvb" id="pvb"></div>
   <button class="pvnav prev" id="pvp" aria-label="Sebelumnya" hidden>${ic('back')}</button><button class="pvnav next" id="pvnx" aria-label="Berikutnya" hidden>${ic('fwd')}</button></div>
-<div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><span id="uph"></span><button class="ib" id="upp" hidden></button><button class="ib" id="upc" aria-label="Batalkan semua" title="Batalkan semua" hidden>${ic('stopall')}</button><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
+<div class="up" id="up" role="region" aria-label="Transfer" hidden><div class="uph"><i class="upr" id="upr" aria-hidden="true"></i><span id="uph"></span><button class="ib" id="upp" hidden></button><button class="ib" id="upc" aria-label="Batalkan semua" title="Batalkan semua" hidden>${ic('stopall')}</button><button class="ib" id="upt" aria-expanded="true">${ic('chevd')}</button><button class="ib" id="upx" aria-label="Tutup daftar">${ic('close')}</button></div><div class="upl" id="upl"></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>`;
   const $ = (s) => root.querySelector(s);
   // Seret-lepas antar folder hanya di perangkat bermouse (di HP tekan lama dipakai untuk memilih)
@@ -1247,7 +1248,12 @@ export function startDrive(root, { onLogout }) {
   const JKEY = K.jobs + me;
   const active = (j) => j.st === 'go' || j.st === 'wait';
   const paused = (j) => j.st === 'pause';
-  let upMin = false;
+  // Di HP panel transfer mulai sebagai bar kecil di bawah layar; daftarnya baru terbuka kalau diketuk
+  const phone = () => window.innerWidth < 900;
+  let upMin = phone();
+  let upHide = 0;
+  /** Transfer baru dimulai: di komputer daftarnya dibuka, di HP tetap bar kecil (kecuali daftarnya memang sedang dibuka). */
+  const newTransfer = () => { if ($('#up').hidden || upMin) upMin = phone(); };
   let gal = null; // cadangan galeri (gallery.js), diisi setelah semua fungsi siap
   // Fitur tambahan yang tampil di Pengaturan > Cadangan dan keamanan
   const extras = [];
@@ -1554,14 +1560,22 @@ export function startDrive(root, { onLogout }) {
     // Judul satu baris; ringkasan angka di baris kedua hanya kalau daftar dikecilkan atau ada lebih dari satu
     // transfer, supaya tidak dobel dengan baris file di bawahnya.
     const pz = jobs.filter(paused).length;
-    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : wifiOnlyWait(run) ? 'Menunggu Wi-Fi…' : runLabel(run)) : pz ? `${pz} upload dijeda` : left ? `${left} belum selesai` : 'Selesai';
+    const fin = jobs.filter((j) => j.st === 'ok').length;
+    const title = run.length ? (netWait ? 'Menunggu koneksi internet…' : wifiOnlyWait(run) ? 'Menunggu Wi-Fi…' : runLabel(run)) : pz ? `${pz} upload dijeda` : left ? `${left} belum selesai` : fin > 1 ? `Selesai · ${fin} file` : fin ? 'Selesai' : 'Dibatalkan';
+    const state = run.length ? 'go' : pz ? 'pz' : left ? 'bad' : 'ok';
     const detail = run.length && (upMin || run.length > 1 || netWait) ? overallText(sum, fmt) : '';
     $('#uph').innerHTML = `<b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ''}`;
     $('#up').classList.toggle('min', upMin);
+    $('#up').dataset.st = state;
+    const ricon = state === 'ok' ? 'check' : state === 'pz' ? 'pause' : state === 'bad' ? 'warn' : run.every((j) => j.type === 'dl') ? 'dl' : 'upload';
+    if ($('#upr').dataset.i !== ricon) { $('#upr').dataset.i = ricon; $('#upr').innerHTML = ic(ricon); }
+    // Semua upload beres dan panelnya kecil: hilang sendiri. Unduhan tetap ada karena punya tombol Buka.
+    clearTimeout(upHide);
+    if (jobs.length && state === 'ok' && upMin && !jobs.some((j) => j.type === 'dl' && j.st === 'ok' && j.uri)) upHide = setTimeout(closeUp, 4000);
     $('#up').classList.toggle('run', run.length > 0);
     $('#up').style.setProperty('--pct', `${run.length ? sum.pct : 0}%`);
     patchRows($('#upl'), jobs.map((j, i) => {
-      const head = `${ic(j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
+      const head = `${ic(j.st === 'ok' ? 'check' : j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
       const xBtn = `<button class="ib" data-c="${i}" aria-label="Batalkan" title="Batalkan">${ic('close')}</button>`;
       if (active(j)) {
         const busy = j.pausing || (j.remote && /^Menjeda|^Membatalkan/.test(j.msg || ''));
@@ -1581,8 +1595,8 @@ export function startDrive(root, { onLogout }) {
       }
       // Unduhan gagal (koneksi putus, Telegram sibuk): bisa dicoba lagi tanpa mencari filenya lagi
       if (j.retry) return `<div>${head}<em class="bad">${esc(j.msg || 'Gagal')}</em><span class="acts"><button class="btn" data-dr="${i}">Coba lagi</button><button class="ib" data-x="${i}" aria-label="Hapus dari daftar">${ic('close')}</button></span></div>`;
-      const openBtn = j.st === 'ok' && j.uri ? `<span class="acts"><button class="btn" data-o="${i}">Buka</button></span>` : '';
-      return `<div>${head}<em class="${j.st === 'ok' ? 'ok' : ''}">${esc(j.msg || '')}</em>${openBtn}</div>`;
+      const openBtn = j.type === 'dl' && j.st === 'ok' && j.uri ? `<span class="acts"><button class="btn" data-o="${i}">Buka</button></span>` : '';
+      return `<div class="dn">${head}<em>${esc(j.msg || '')}</em>${openBtn}</div>`;
     }));
     $('#up').hidden = !jobs.length;
     $('#upl').hidden = upMin;
@@ -1739,7 +1753,7 @@ export function startDrive(root, { onLogout }) {
     upMin = jobs.length > 0;
     showJobs();
   }
-  $('#uph').onclick = $('#upt').onclick = () => { upMin = !upMin; showJobs(); };
+  $('#upr').onclick = $('#uph').onclick = $('#upt').onclick = () => { upMin = !upMin; showJobs(); };
   // Tinggi panel transfer dipakai CSS supaya tombol Baru, toast, dan akhir daftar tidak tertutup panel.
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => {
@@ -1779,7 +1793,7 @@ export function startDrive(root, { onLogout }) {
       else if (name !== f.name && !extra.quiet) ren++;
       jobs.push({ type: 'up', jobId: newId(), f, name, size: f.size, dest, st: 'wait', p: 0, resume: null, uri: f.uri || null, ver: old?.id || null, ...extra });
     }
-    if (loud) upMin = false;
+    if (loud) newTransfer();
     if (vers) toast(`${vers} file akan disimpan sebagai versi baru`);
     if (ren) toast(`${ren} file diberi nama baru karena namanya sudah ada di folder tujuan`);
     saveRecs();
@@ -1909,7 +1923,7 @@ export function startDrive(root, { onLogout }) {
       showJobs();
       return;
     }
-    upMin = false;
+    newTransfer();
     const j = { type: 'dl', itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController(), open, send };
     jobs.push(j);
     showJobs();
@@ -1958,7 +1972,7 @@ export function startDrive(root, { onLogout }) {
     const { entries, skipped } = zipEntries(list);
     const files = entries.filter((e) => !e.dir);
     if (!entries.length) return toast('Tidak ada file yang bisa diunduh');
-    upMin = false;
+    newTransfer();
     const j = { type: 'dl', name, size: files.reduce((a, e) => a + (e.item.s || 0), 0), mime: 'application/zip', st: 'go', p: 0, ac: new AbortController() };
     jobs.push(j);
     showJobs();
@@ -1980,7 +1994,7 @@ export function startDrive(root, { onLogout }) {
   async function toOffline(it) {
     if (isOffline(it.id)) return toast(`"${it.n}" sudah tersedia offline`);
     if (jobs.some((x) => x.off && x.itemId === it.id && active(x))) return;
-    upMin = false;
+    newTransfer();
     const j = { type: 'dl', off: true, itemId: it.id, name: it.n, size: it.s, mime: it.m, st: 'go', p: 0, ac: new AbortController() };
     jobs.push(j);
     showJobs();

@@ -9,6 +9,7 @@ import { Buffer } from 'buffer';
 import { authResult, isAuthLost } from '../authstate.js';
 import { readSpan } from './span.js';
 import { abortable, usable } from './upnet.js';
+import { stallGuard, retireSender } from './stall.js';
 
 const API_ID = Number(import.meta.env.VITE_TG_API_ID || 0);
 const API_HASH = String(import.meta.env.VITE_TG_API_HASH || '');
@@ -799,6 +800,7 @@ async function refreshPart(part) {
   const [m] = await client.getMessages(peer, { ids: [part.msgId] });
   if (m?.media?.document) { part.doc = m.media.document; part.msg = m; }
 }
+const guard = stallGuard();
 async function fetchChunk(part, offset) {
   for (let a = 0; ; a++) {
     // File yang baru diunggah kadang tercatat tanpa data dokumen (balasan Telegram tidak membawanya):
@@ -806,17 +808,27 @@ async function fetchChunk(part, offset) {
     if (!part.doc) await refreshPart(part).catch(() => {});
     const d = part.doc;
     if (!d) { if (a >= 2) throw new Error('File belum siap di Telegram. Coba lagi sebentar lagi.'); await sleep(800 * (a + 1)); continue; }
+    let used = null;
     try {
-      const sender = await client.getSender(d.dcId);
-      const r = await client.invokeWithSender(new Api.upload.GetFile({
-        location: new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: '' }),
-        offset: bigInt(offset),
-        limit: CHUNK,
-      }), sender);
+      const r = await guard(d.dcId, async () => {
+        const want = client.getSender(d.dcId);
+        used = client._exportedSenderPromises.get(d.dcId);
+        const sender = await want;
+        used = client._exportedSenderPromises.get(d.dcId);
+        if (sender.userDisconnected) throw Object.assign(new Error('Sambungan ke Telegram terputus'), { stalled: true });
+        // Langsung lewat sender: jeda (FLOOD_WAIT) langsung dilaporkan dan ditunggu di bawah, bukan ditunggu diam-diam
+        // di dalam library sehingga terlihat seperti sambungan macet
+        return sender.send(new Api.upload.GetFile({
+          location: new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: '' }),
+          offset: bigInt(offset),
+          limit: CHUNK,
+        }));
+      });
       return new Uint8Array(r.bytes);
     } catch (e) {
-      if (e.errorMessage === 'FILE_REFERENCE_EXPIRED' && a < 2) { await refreshPart(part); continue; }
-      if (e.seconds) { await sleep(e.seconds * 1000 + 300); continue; }
+      if (e?.stalled) retireSender(client, d.dcId, used);
+      if (/^FILE_REFERENCE_/.test(e?.errorMessage || '') && a < 3) { await refreshPart(part).catch(() => {}); continue; }
+      if (e?.seconds) { await sleep(e.seconds * 1000 + 300); continue; }
       if (a >= 6) throw e;
       await sleep(800 * (a + 1));
     }
@@ -853,8 +865,16 @@ export async function thumb(id) {
     const buf = await client.downloadMedia(m, {});
     return buf ? new Uint8Array(buf) : null;
   }
-  const sizes = (item.parts[0]?.doc?.thumbs || []).filter((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
-  if (!sizes.length) return null;
-  const buf = await client.downloadMedia(item.parts[0].msg, { thumb: sizes[sizes.length - 1] });
-  return buf ? new Uint8Array(buf) : null;
+  for (let a = 0; ; a++) {
+    const sizes = (item.parts[0]?.doc?.thumbs || []).filter((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
+    if (!sizes.length) return null;
+    try {
+      const buf = await client.downloadMedia(item.parts[0].msg, { thumb: sizes[sizes.length - 1] });
+      return buf ? new Uint8Array(buf) : null;
+    } catch (e) {
+      // Aplikasi sudah lama terbuka: izin unduh dari Telegram kedaluwarsa, minta yang baru lalu coba sekali lagi
+      if (a > 0 || !/^FILE_REFERENCE_/.test(e?.errorMessage || '')) throw e;
+      await refreshPart(item.parts[0]);
+    }
+  }
 }

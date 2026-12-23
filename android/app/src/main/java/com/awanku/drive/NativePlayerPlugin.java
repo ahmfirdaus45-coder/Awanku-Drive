@@ -18,6 +18,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.OptIn;
@@ -42,6 +43,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.upstream.Loader;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.ui.PlayerView;
 import com.getcapacitor.JSArray;
@@ -129,6 +131,67 @@ public class NativePlayerPlugin extends Plugin {
         chaining = false;
     };
     private PlayerView pview;
+    // Sambung ulang otomatis kalau data dari Telegram terputus di tengah video
+    private static final long[] RECOVER_MS = { 1_000, 4_000, 10_000 };
+    private int recoverN;
+    private int skipN;
+    private final Runnable settled = () -> {
+        recoverN = 0;
+        skipN = 0;
+    };
+    private final Runnable recover = () -> {
+        if (player != null && player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
+    };
+
+    /** Batas cadangan video di memori: sepertiga jatah memori aplikasi, 32-96 MB. */
+    private static int bufferBytes() {
+        long max = Runtime.getRuntime().maxMemory() / 3;
+        return (int) Math.max(32L * 1024 * 1024, Math.min(96L * 1024 * 1024, max));
+    }
+
+    /** Galat pengambilan data (2xxx) selain file/format yang memang bermasalah. */
+    private static boolean transientError(PlaybackException e) {
+        return e.errorCode >= 2000 && e.errorCode < 3000
+            && e.errorCode != PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE;
+    }
+
+    /**
+     * Isi file di titik ini tidak bisa dibaca (bukan soal jaringan atau memori): mencoba ulang tidak akan
+     * pernah berhasil, satu-satunya jalan adalah melompatinya.
+     */
+    private static boolean badSpot(PlaybackException e) {
+        if (e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) return true;
+        for (Throwable t = e.getCause(); t != null; t = t.getCause()) {
+            if (t instanceof OutOfMemoryError) return false;
+            if (t instanceof Loader.UnexpectedLoaderException) return !(t.getCause() instanceof OutOfMemoryError);
+        }
+        return false;
+    }
+
+    /** Lanjut dari `ms` sesudah posisi sekarang. false kalau video belum sempat terbuka atau sudah di ujung. */
+    private boolean skip(long ms) {
+        if (player == null) return false;
+        long dur = player.getDuration();
+        long to = player.getCurrentPosition() + ms;
+        if (dur == C.TIME_UNSET || to >= dur) return false;
+        if (errBox != null) errBox.setVisibility(View.GONE);
+        ui.removeCallbacks(recover);
+        ui.removeCallbacks(settled);
+        player.seekTo(to);
+        player.prepare();
+        player.play();
+        return true;
+    }
+
+    /** Sebab asli galat (mis. pesan dari Telegram), untuk ditampilkan kecil di bawah pesan umum. */
+    private static String detail(Throwable e) {
+        String s = "";
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof OutOfMemoryError) return "memori HP tidak cukup";
+            s = t.getMessage() != null && !t.getMessage().isEmpty() ? t.getMessage() : t.getClass().getSimpleName();
+        }
+        return s.length() > 140 ? s.substring(0, 140) : s;
+    }
 
     // ---------- jembatan data (dipanggil dari thread pemuat ExoPlayer) ----------
 
@@ -287,18 +350,28 @@ public class NativePlayerPlugin extends Plugin {
         errText.setTextColor(Color.WHITE);
         errText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         errText.setGravity(Gravity.CENTER);
-        eb.addView(errText);
+        // Lebar tetap: tanpa ini kotak hanya selebar tombol dan pesannya terpotong jadi "Gagal"
+        eb.addView(errText, new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT));
         Button retry = new Button(a);
         retry.setText("Coba lagi");
         retry.setOnClickListener((v) -> {
             if (player == null) return;
             errBox.setVisibility(View.GONE);
+            ui.removeCallbacks(recover);
+            recoverN = 0;
             player.prepare();
             player.play();
         });
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rp.topMargin = dp(12);
         eb.addView(retry, rp);
+        Button jump = new Button(a);
+        jump.setText("Lewati 10 detik");
+        jump.setOnClickListener((v) -> {
+            recoverN = 0;
+            skip(10_000);
+        });
+        eb.addView(jump, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         eb.setVisibility(View.GONE);
         errBox = eb;
         FrameLayout.LayoutParams ep = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
@@ -365,6 +438,9 @@ public class NativePlayerPlugin extends Plugin {
         ts.setParameters(ts.buildUponParameters().setPreferredTextLanguages("id", "in", "ind"));
         DefaultLoadControl lc = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(20_000, 90_000, 1_500, 4_000)
+            // Film 10 GB+ (bitrate tinggi): batasi cadangan sesuai memori HP, supaya aplikasi tidak kehabisan memori
+            .setTargetBufferBytes(bufferBytes())
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build();
         player = new ExoPlayer.Builder(a, rf).setTrackSelector(ts).setLoadControl(lc).build();
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
@@ -379,6 +455,19 @@ public class NativePlayerPlugin extends Plugin {
             @Override
             public void onPlayerError(PlaybackException e) {
                 if (errBox == null) return;
+                // Gangguan jaringan/sambungan: coba lanjut sendiri dari posisi yang sama sebelum menampilkan pesan
+                if (transientError(e) && !badSpot(e) && recoverN < RECOVER_MS.length) {
+                    ui.removeCallbacks(settled);
+                    ui.removeCallbacks(recover);
+                    ui.postDelayed(recover, RECOVER_MS[recoverN++]);
+                    return;
+                }
+                // Data di titik ini tidak terbaca (selalu gagal di detik yang sama): lompati, jangan berhenti
+                if (badSpot(e) && skipN < 3 && skip(10_000L * (skipN + 1))) {
+                    skipN++;
+                    Toast.makeText(a, "Ada bagian video yang rusak, dilewati", Toast.LENGTH_SHORT).show();
+                    return;
+                }
                 errText.setText(message(e));
                 errBox.setVisibility(View.VISIBLE);
             }
@@ -391,6 +480,9 @@ public class NativePlayerPlugin extends Plugin {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY && errBox != null) errBox.setVisibility(View.GONE);
+                // Sudah lancar 20 detik: jatah sambung ulang otomatis penuh lagi
+                ui.removeCallbacks(settled);
+                if (state == Player.STATE_READY) ui.postDelayed(settled, 20_000);
                 if (state == Player.STATE_ENDED) showNext();
                 keepOn();
             }
@@ -461,6 +553,7 @@ public class NativePlayerPlugin extends Plugin {
             .setUri(Uri.parse("awk://file/" + Uri.encode(id) + "/" + Uri.encode(name)));
         MediaSource src;
         if (subs == null || subs.isEmpty()) {
+            ef.setSubtitleParserFactory(new SafeSubtitles());
             src = new ProgressiveMediaSource.Factory(() -> new TgDataSource(this, id, size), ef)
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
                 .createMediaSource(mb.build());
@@ -480,6 +573,7 @@ public class NativePlayerPlugin extends Plugin {
             }
             mb.setSubtitleConfigurations(sc);
             src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, new TgDataSource(this, id, size)), ef)
+                .setSubtitleParserFactory(new SafeSubtitles())
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
                 .createMediaSource(mb.build());
         }
@@ -537,7 +631,8 @@ public class NativePlayerPlugin extends Plugin {
             case PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED:
                 return "Audio video ini tidak bisa diputar di HP ini.";
             default:
-                return "Gagal mengambil video dari Telegram. Cek internet lalu coba lagi.";
+                String d = detail(e);
+                return "Gagal mengambil video dari Telegram. Cek internet lalu coba lagi." + (d.isEmpty() ? "" : "\n(" + d + ")");
         }
     }
 
@@ -548,6 +643,10 @@ public class NativePlayerPlugin extends Plugin {
         boolean next = goNext;
         goNext = false;
         stopTick(false);
+        ui.removeCallbacks(recover);
+        ui.removeCallbacks(settled);
+        recoverN = 0;
+        skipN = 0;
         nextBox = null;
         nextText = null;
         nextName = null;
