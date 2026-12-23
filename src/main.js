@@ -9,6 +9,7 @@ import { readPrefs, applyTheme } from './prefs.js';
 import { initLock, clearLock } from './lock.js';
 import { offlineSupported, offlineList, openOfflineList } from './offline.js';
 import './theme.css';
+import './polish.css';
 
 applyTheme(readPrefs().theme);
 
