@@ -107,3 +107,13 @@ test('upload yang dijeda tetap dijeda setelah aplikasi dibuka lagi (tidak dilanj
   assert.equal(r2.pz, undefined);
   assert.equal(fromUpRec(r2).st, 'lost');
 });
+
+test('snapshot dan mergeRemote membawa penanda cadangan galeri', () => {
+  const s = snapshot([{ jobId: 'b', type: 'up', name: 'IMG.jpg', size: 9, dest: 'x', st: 'go', bk: 1, gk: 'g1', gname: 'IMG.jpg', album: 'Camera' }]);
+  assert.equal(s[0].gk, 'g1');
+  const jobs = [];
+  mergeRemote(jobs, 'r', s);
+  assert.equal(jobs[0].bk, 1);
+  assert.equal(jobs[0].album, 'Camera');
+  assert.equal(snapshot([{ jobId: 'c', type: 'up', name: 'a', st: 'go' }])[0].bk, undefined);
+});

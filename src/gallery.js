@@ -41,7 +41,12 @@ export function initGallery(h) {
   let note = '';
   let pending = false;
 
-  const set = (patch) => { cfg = { ...cfg, ...patch }; save(cfg); };
+  // Baca ulang dulu: halaman lain (yang masih mengunggah di latar) bisa sudah menandai foto selesai; jangan ditimpa
+  const set = (patch) => {
+    const cur = load();
+    cfg = { ...cur, ...patch, ...(patch.done ? { done: markDone(cur.done, Object.keys(patch.done)) } : {}) };
+    save(cfg);
+  };
   // Yang dijeda pengguna ikut dihitung: selama dijeda, galeri tidak mengantrekan foto berikutnya
   const activeBk = () => jobs.filter((j) => j.bk && (j.st === 'go' || j.st === 'wait' || j.st === 'pause'));
   const waitingWifi = () => cfg.wifi && !net.wifi;
