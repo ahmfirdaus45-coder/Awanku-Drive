@@ -426,6 +426,18 @@ export function startDrive(root, { onLogout }) {
     photos: ['Belum ada foto atau video', 'Foto dan video dari semua folder tampil di sini, dikelompokkan per bulan. Nyalakan Cadangan galeri supaya foto HP tersimpan otomatis.'],
     trash: ['Sampah kosong', 'File yang dihapus disimpan di sini 30 hari, lalu dihapus permanen otomatis.'],
   };
+  /** Pil pemakaian (terpakai · jumlah file) di kepala halaman. */
+  function paintQuota() {
+    let used = 0, count = 0;
+    for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; count++; }
+    const h = `<span class="qti">${ic('cloud')}</span><span class="qtx"><span class="qtr"><b>${esc(fmt(used))}</b><span class="qtb">Tanpa batas</span></span><small>terpakai · ${count} file</small></span>`;
+    const q = $('#qt');
+    if (q._h !== h) { q._h = h; q.innerHTML = h; }
+    q.setAttribute('aria-label', `${fmt(used)} terpakai, ${count} file, kapasitas tanpa batas. Lihat pemakaian penyimpanan`);
+    return { used, count };
+  }
+  /** Item baru ini tidak akan terlihat di layar sekarang (folder lain di Drive Saya, tanpa pencarian, bukan di akar). */
+  const offScreen = (it) => st.tab === 'home' && !st.q && !st.loading && st.folder !== 'root' && pid(it) !== st.folder && !sel.size;
   function render() {
     treeC = null;
     // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
@@ -464,10 +476,7 @@ export function startDrive(root, { onLogout }) {
     $('#q').placeholder = st.tab === 'trash' ? 'Cari di Sampah' : 'Cari di Drive';
     $('#fab').hidden = (st.loading && !items.size) || st.tab === 'trash' || !!st.q || sel.size > 0;
     if (!st.loading) saveCache();
-    let used = 0, count = 0;
-    for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; count++; }
-    $('#qt').innerHTML = `<span class="qti">${ic('cloud')}</span><span class="qtx"><span class="qtr"><b>${esc(fmt(used))}</b><span class="qtb">Tanpa batas</span></span><small>terpakai · ${count} file</small></span>`;
-    $('#qt').setAttribute('aria-label', `${fmt(used)} terpakai, ${count} file, kapasitas tanpa batas. Lihat pemakaian penyimpanan`);
+    const { count } = paintQuota();
     const out = $('#out');
     // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
     thObs.disconnect();
@@ -600,8 +609,9 @@ export function startDrive(root, { onLogout }) {
     const a = L.findIndex((x) => x.id === anchor);
     const b = L.findIndex((x) => x.id === it.id);
     if (a < 0 || b < 0) return toggleSel(it);
+    const was = sel.size;
     for (let i = Math.min(a, b); i <= Math.max(a, b); i++) sel.add(L[i].id);
-    render();
+    selChanged(was);
   }
   const selItems = () => [...sel].map((id) => items.get(id)).filter(Boolean);
   function clearSel() { if (!sel.size) return; sel.clear(); render(); }
@@ -610,7 +620,12 @@ export function startDrive(root, { onLogout }) {
     anchor = it.id;
     if (sel.has(it.id)) sel.delete(it.id); else sel.add(it.id);
     if (sel.size === 1 && navigator.vibrate) try { navigator.vibrate(15); } catch {}
-    render();
+    selChanged(sel.has(it.id) ? sel.size - 1 : sel.size + 1);
+  }
+  // Masuk/keluar mode pilih mengubah banyak hal (tombol Baru, Akses cepat, kotak centang): gambar ulang penuh.
+  // Selama sudah dalam mode pilih, cukup tandai kartu yang berubah, tanpa menyusun ulang seluruh daftar & thumbnail.
+  function selChanged(was) {
+    if (!was !== !sel.size) render(); else paintSel();
   }
   /** Jalankan fn untuk tiap item berurutan, tampilkan progres, kembalikan item yang berhasil. */
   async function bulk(list, fn) {
@@ -1574,7 +1589,8 @@ export function startDrive(root, { onLogout }) {
     if (jobs.length && state === 'ok' && upMin && !jobs.some((j) => j.type === 'dl' && j.st === 'ok' && j.uri)) upHide = setTimeout(closeUp, 4000);
     $('#up').classList.toggle('run', run.length > 0);
     $('#up').style.setProperty('--pct', `${run.length ? sum.pct : 0}%`);
-    patchRows($('#upl'), jobs.map((j, i) => {
+    // Daftar dikecilkan: baris tidak terlihat, jadi tidak perlu disusun (dulu ratusan baris diurai tiap 300 ms selama cadangan galeri)
+    if (!upMin) patchRows($('#upl'), jobs.map((j, i) => {
       const head = `${ic(j.st === 'ok' ? 'check' : j.type === 'up' ? 'upload' : 'dl')}<b>${esc(j.name)}</b>`;
       const xBtn = `<button class="ib" data-c="${i}" aria-label="Batalkan" title="Batalkan">${ic('close')}</button>`;
       if (active(j)) {
@@ -1624,8 +1640,9 @@ export function startDrive(root, { onLogout }) {
     const tmp = document.createElement('div');
     const keyOf = (h) => h.replace(/style="width:[^"]*"/g, '').replace(/<em([^>]*)>[\s\S]*?<\/em>/, '<em$1></em>');
     rowsH.forEach((h, i) => {
-      const k = keyOf(h);
       const el = box.children[i];
+      if (el && el._h === h) return; // baris yang tidak berubah (mis. yang sudah selesai) tidak diurai ulang
+      const k = keyOf(h);
       tmp.innerHTML = h;
       const n = tmp.firstElementChild;
       if (el && el._k === k) {
@@ -1633,9 +1650,10 @@ export function startDrive(root, { onLogout }) {
         if (bi && nb && bi.style.width !== nb.style.width) bi.style.width = nb.style.width;
         const em = el.querySelector('em'), ne = n.querySelector('em');
         if (em && ne && em.textContent !== ne.textContent) em.textContent = ne.textContent;
+        el._h = h;
         return;
       }
-      n._k = k;
+      n._k = k; n._h = h;
       if (el) el.replaceWith(n); else box.append(n);
     });
     while (box.children.length > rowsH.length) box.lastElementChild.remove();
@@ -1857,7 +1875,9 @@ export function startDrive(root, { onLogout }) {
       await indexUpload(it, j.f);
       if (j.srcFor) srcSet(j.srcFor, null);
       j.resume = null;
-      render();
+      // Folder tujuan tidak sedang dibuka (mis. cadangan galeri ratusan foto): cukup perbarui angka pemakaian,
+      // jangan bangun ulang seluruh daftar & thumbnail untuk setiap file yang selesai
+      if (offScreen(it)) { paintQuota(); saveCache(); } else render();
     } catch (e) {
       console.error(e);
       if (j.cancelled) endCancel(j);
