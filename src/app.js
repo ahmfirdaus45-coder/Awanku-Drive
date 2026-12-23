@@ -710,7 +710,8 @@ export function startDrive(root, { onLogout }) {
     // Layar kunci tampil: pintasan (Delete, Ctrl+A, /, Esc, panah) tidak boleh mengubah apa pun di baliknya
     if (isLocked()) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
-    const free = ov.hidden && $('#pv').hidden && $('#set').hidden && !typing;
+    // Pemutar musik layar penuh menutupi daftar: pintasan tidak boleh mengubah daftar yang tersembunyi di baliknya
+    const free = ov.hidden && $('#pv').hidden && $('#set').hidden && !music?.isOpen() && !typing;
     // Pintasan desktop: Ctrl+A pilih semua, F2 ganti nama, / cari
     if (free && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       const L = rows();
@@ -725,13 +726,13 @@ export function startDrive(root, { onLogout }) {
     }
     if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
     if (free && e.key === '?' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); keysHelp(); return; }
-    if (e.key === 'Escape') { if (!ov.hidden) close(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
+    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
     // + / - / 0 di pratinjau foto: perbesar, perkecil, ukuran asli
     else if (zoomer && ov.hidden && !$('#pv').hidden && ['+', '=', '-', '0'].includes(e.key) && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); if (e.key === '0') zoomer.reset(); else zoomer.zoomBy(e.key === '-' ? 1 / 1.5 : 1.5); }
     else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && ov.hidden && !$('#pv').hidden && !zoomer?.zoomed() && !/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) pvStep(e.key === 'ArrowRight' ? 1 : -1);
-    else if (e.key === 'Delete' && sel.size && ov.hidden && $('#pv').hidden && st.tab !== 'trash' && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); bulkTrash(); }
+    else if (e.key === 'Delete' && sel.size && free && st.tab !== 'trash') { e.preventDefault(); bulkTrash(); }
   });
   /** Daftar pintasan keyboard (tekan ? seperti di Google Drive). */
   function keysHelp() {
