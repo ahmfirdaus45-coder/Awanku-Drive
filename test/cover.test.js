@@ -83,3 +83,25 @@ test('FLAC rusak (panjang komentar raksasa) tidak membuat pembaca macet', () => 
   parseTags(b);
   assert.ok(Date.now() - t0 < 500);
 });
+
+test('tagSpan: ID3 dengan sampul besar terbaca utuh setelah dibaca ulang sepanjang tag', async () => {
+  const { tagSpan } = await import('../src/cover.js');
+  const big = new Array(700 * 1024).fill(7);
+  const frame = (id, body) => [...enc(id), ...be32(body.length), 0, 0, ...body];
+  const apic = frame('APIC', [0, ...enc('image/jpeg'), 0, 3, 0, ...PIC, ...big]);
+  const full = new Uint8Array([...enc('ID3'), 3, 0, 0, ...ss(apic.length), ...apic, 0xff, 0xfb, 1, 2, 3]);
+  const head = full.subarray(0, 512 * 1024);
+  const need = tagSpan(head);
+  assert.equal(need, 10 + apic.length);
+  assert.ok(parseTags(head).pic.data.length < PIC.length + big.length); // terpotong kalau hanya 512 KB
+  assert.equal(parseTags(full.subarray(0, need)).pic.data.length, PIC.length + big.length);
+});
+
+test('tagSpan: FLAC menelusuri blok sampai blok terakhir, bukan format lain = 0', async () => {
+  const { tagSpan } = await import('../src/cover.js');
+  const blk = (type, len, last) => [(last ? 0x80 : 0) | type, (len >> 16) & 255, (len >> 8) & 255, len & 255, ...new Array(len).fill(0)];
+  const b = new Uint8Array([...enc('fLaC'), ...blk(0, 34), ...blk(4, 600000), ...blk(6, 10, true), 9, 9]);
+  assert.equal(tagSpan(b.subarray(0, 100)), 4 + 38 + 4 + 600000 + 4); // kepala blok berikutnya
+  assert.equal(tagSpan(b), b.length - 2);
+  assert.equal(tagSpan(new Uint8Array([1, 2, 3, 4, 5])), 0);
+});
