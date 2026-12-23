@@ -669,6 +669,7 @@ export function startDrive(root, { onLogout }) {
   document.addEventListener('pointerdown', () => { kbdNav = false; }, true);
   const showOv = () => {
     if (ov.hidden) ovRet = document.activeElement;
+    else ov._onClose = null; // dialog sebelumnya diganti tanpa ditutup: langkah batalnya tidak berlaku lagi
     ov.hidden = false;
     const d = ov.firstElementChild;
     if (d) {
@@ -691,12 +692,16 @@ export function startDrive(root, { onLogout }) {
   const close = () => {
     const guarded = !!ov._guard;
     ov._guard = null;
+    // Dialog yang punya langkah batal (pemilih folder file dari menu Bagikan): ikut jalan saat ditutup lewat Esc, ketuk di luar, atau tombol kembali
+    const onClose = ov._onClose;
+    ov._onClose = null;
     ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov'; delete ov.dataset.dlg;
     if (ovRet?.isConnected && ovRet.offsetParent !== null) ovRet.focus?.();
     else if (!$('#pv').hidden) $('#pvx').focus();
     ovRet = null;
     // File dari menu Bagikan yang masuk saat catatan terbuka
     if (guarded && shareReady && pendingShare.length) setTimeout(() => shareDlg(pendingShare.splice(0)), 0);
+    onClose?.();
     afterClose?.();
   };
   const trap = (box, e) => {
@@ -1131,11 +1136,12 @@ export function startDrive(root, { onLogout }) {
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px;${folderHex(x.fc) ? `--fc:${folderHex(x.fc)}` : ''}">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
     showOv();
+    ov._onClose = onCancel || null;
     const mark = () => ov.querySelectorAll('.tree button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === sel));
     mark();
     ov.querySelectorAll('.tree button').forEach((b) => (b.onclick = () => { sel = b.dataset.f; mark(); }));
-    $('#dc').onclick = () => { close(); onCancel?.(); };
-    $('#dk').onclick = () => { close(); onOk(sel); };
+    $('#dc').onclick = () => close();
+    $('#dk').onclick = () => { ov._onClose = null; close(); onOk(sel); };
   }
   function moveDlg(it) {
     const exclude = new Set([it.id, ...(it.k === 'folder' ? desc(it.id).map((x) => x.id) : [])]);
@@ -3076,7 +3082,14 @@ export function startDrive(root, { onLogout }) {
   }
 
   // Catatan yang sedang ditulis (ov._guard) tidak ditimpa dialog file masuk: ditunda sampai ditutup
-  onShared((files) => { if (shareReady && !ov._guard) shareDlg(files); else pendingShare.push(...files); });
+  // Pratinjau dan pemutar musik layar penuh berada di atas lapisan dialog: tutup dulu supaya pemilih folder terlihat
+  onShared((files) => {
+    if (shareReady && !ov._guard) {
+      if (!$('#pv').hidden) closePv();
+      if (music?.isOpen()) music.back();
+      shareDlg(files);
+    } else pendingShare.push(...files);
+  });
   if (jobs.length) showJobs();
   scanOthers();
   load().then(() => { shareReady = true; if (pendingShare.length) shareDlg(pendingShare.splice(0)); });
