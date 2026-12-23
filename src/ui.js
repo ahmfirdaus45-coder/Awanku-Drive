@@ -137,7 +137,17 @@ export function fmt(b) {
   while (b >= 1024 && i < 4) { b /= 1024; i++; }
   return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i];
 }
-export const day = (t) => (t ? new Date(t).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+// Formatter & pembanding dibuat sekali: toLocaleDateString/localeCompare dengan opsi membuat formatter baru tiap panggilan
+// (puluhan kali lebih lambat), padahal dipanggil untuk setiap kartu di setiap render.
+const DAY = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+const MONTH = new Intl.DateTimeFormat('id-ID', { month: 'long', year: 'numeric' });
+const COLL = new Intl.Collator('id', { numeric: true });
+const okT = (t) => t && Number.isFinite(new Date(t).getTime());
+export const day = (t) => (okT(t) ? DAY.format(new Date(t)) : '');
+/** "Desember 2026" */
+export const monthYear = (t) => (Number.isFinite(new Date(t).getTime()) ? MONTH.format(new Date(t)) : '');
+/** Urutan nama alami (file 2 sebelum file 10), seperti localeCompare(b, 'id', { numeric: true }). */
+export const cmpName = (a, b) => COLL.compare(a, b);
 
 /** Item pertama sesudah posisi i yang cocok (mis. episode berikutnya di folder yang sama). */
 export function nextOf(list, i, ok) {
