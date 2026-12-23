@@ -216,7 +216,7 @@ main.wrap{padding-top:4px}
 .sheet .act.tile{flex-direction:column;justify-content:center;gap:8px!important;min-height:96px;padding:10px 4px!important;font-size:13px;font-weight:600;text-align:center;color:var(--ink2)}
 .tic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;--c:var(--acc);background:color-mix(in srgb,var(--c) 13%,transparent);color:var(--c)}
 .tic svg.i{color:var(--c)!important;width:24px!important;height:24px!important;stroke-width:2}
-.tic[data-c=folder]{--c:#5b72f2}.tic[data-c=up]{--c:#12a594}.tic[data-c=img]{--c:#e0457b}.tic[data-c=fold]{--c:#d97706}.tic[data-c=note]{--c:#3e63dd}.tic[data-c=link]{--c:#8e4ec6}
+.tic[data-c=folder]{--c:#5b72f2}.tic[data-c=up]{--c:#12a594}.tic[data-c=img]{--c:#e0457b}.tic[data-c=fold]{--c:#d97706}.tic[data-c=note]{--c:#3e63dd}.tic[data-c=link]{--c:#8e4ec6}.tic[data-c=scan]{--c:#0e8a5f}
 .dlg{background:var(--card)!important;border:0!important;border-radius:24px!important;padding:24px!important}
 .dlg h3{font-size:19px!important;font-weight:700}
 .dlg input,.login input{border-radius:14px!important;border:1.5px solid var(--line)!important;background:var(--card2)!important;font-weight:500}
