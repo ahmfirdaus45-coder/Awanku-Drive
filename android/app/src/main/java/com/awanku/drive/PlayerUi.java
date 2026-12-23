@@ -47,6 +47,8 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.DefaultTimeBar;
 import androidx.media3.ui.PlayerView;
@@ -107,6 +109,9 @@ final class PlayerUi {
     // Lapisan subtitel tetap (seperti YouTube): selalu seukuran video saat "Pas layar", jadi saat video
     // di-zoom / dicubit ke "Isi layar" yang membesar hanya videonya; posisi & ukuran subtitel tidak berubah.
     private AspectRatioFrameLayout subFrame;
+    // Subtitel dinaikkan, untuk video yang sudah punya teks menempel di gambarnya (hardsub)
+    private static final float SUB_UP_LINE = 0.8f;
+    private boolean subUp;
     private long bufferingSince;
     private long lastSeekAt;
     private int seekSide;
@@ -166,6 +171,12 @@ final class PlayerUi {
         }
 
         @Override
+        public void onCues(CueGroup group) {
+            // PlayerView sudah menampilkan baris ini di posisi asli; kalau dinaikkan, timpa dengan posisi baru
+            if (subUp) showCues(group);
+        }
+
+        @Override
         public void onTracksChanged(Tracks tracks) {
             refreshTrackButtons();
         }
@@ -204,6 +215,10 @@ final class PlayerUi {
             sv.setStyle(new CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT,
                 CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, Typeface.create("sans-serif-medium", Typeface.NORMAL)));
             sv.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.08f);
+            // Warna & ukuran bawaan file .ass diabaikan: sebagian file memakai huruf hitam yang tidak terbaca
+            sv.setApplyEmbeddedStyles(false);
+            sv.setApplyEmbeddedFontSizes(false);
+            subUp = prefs.getBoolean("subUp", false);
         }
 
         buildGestures();
@@ -1024,6 +1039,25 @@ final class PlayerUi {
         ccBtn.setAlpha(subOn ? 1f : 0.55f);
     }
 
+    /** Tampilkan baris subtitel; baris di bawah layar dinaikkan kalau dipilih. Teks di atas/tengah tidak digeser. */
+    private void showCues(CueGroup group) {
+        SubtitleView sv = view.getSubtitleView();
+        if (sv == null) return;
+        if (!subUp) {
+            sv.setCues(group.cues);
+            return;
+        }
+        List<Cue> out = new ArrayList<>();
+        for (Cue c : group.cues) {
+            boolean text = c.text != null && c.bitmap == null;
+            boolean bottom = c.line == Cue.DIMEN_UNSET || (c.lineType == Cue.LINE_TYPE_FRACTION && c.line > SUB_UP_LINE);
+            out.add(text && bottom
+                ? c.buildUpon().setLine(SUB_UP_LINE, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END).build()
+                : c);
+        }
+        sv.setCues(out);
+    }
+
     private void openTracks(int type) {
         if (player == null) return;
         final List<Opt> list = tracks(type);
@@ -1039,8 +1073,15 @@ final class PlayerUi {
             labels.add(list.get(i).label);
             if (list.get(i).selected) sel = i + (text ? 1 : 0);
         }
+        if (text) labels.add(subUp ? "Turunkan posisi subtitel" : "Naikkan posisi subtitel");
         showMenu(text ? "Subtitel" : "Trek audio", labels, sel, (i) -> {
             if (player == null) return;
+            if (text && i == list.size() + 1) {
+                subUp = !subUp;
+                prefs.edit().putBoolean("subUp", subUp).apply();
+                showCues(player.getCurrentCues());
+                return;
+            }
             TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
             int k = text ? i - 1 : i;
             if (k < 0) {
