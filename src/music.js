@@ -4,7 +4,7 @@
 // pratinjau ditutup.
 import './music.css';
 import { esc } from './ui.js';
-import { parseTags, parseMoov } from './cover.js';
+import { parseTags, parseMoov, tagSpan } from './cover.js';
 import { makeOrder, stepPos, sleepLabel, tfmt, hues } from './queue.js';
 
 const S = (d, extra = '') => `<svg class="mi${extra.includes('stroke=') ? ' s' : ''}" viewBox="0 0 24 24" aria-hidden="true"${extra}>${d}</svg>`;
@@ -176,7 +176,11 @@ export function initMusic(d) {
     trimMeta();
     const done = () => { if (it?.id === x.id) paintArt(); };
     try {
-      const head = new Uint8Array(await d.readAt(x.id, 0, Math.min(x.s, 512 * 1024)));
+      let head = new Uint8Array(await d.readAt(x.id, 0, Math.min(x.s, 512 * 1024)));
+      // Sampul besar (>512 KB) di tag ID3/FLAC dulu terpotong jadi setengah gambar: baca ulang sepanjang tagnya
+      for (let k = 0, need = tagSpan(head); k < 4 && need > head.length && head.length < x.s && need <= 16 * 1024 * 1024; k++, need = tagSpan(head)) {
+        head = new Uint8Array(await d.readAt(x.id, 0, Math.min(x.s, need)));
+      }
       let tags = parseTags(head);
       if (tags.moovAt && tags.moovAt < x.s) {
         const len = Math.min(x.s - tags.moovAt, tags.moovSize || 3 * 1024 * 1024, 6 * 1024 * 1024);
@@ -476,6 +480,10 @@ export function initMusic(d) {
   });
 
   return {
+    /** Alamat sampul ini sedang dipakai lagu yang diputar (jangan dilepas). */
+    coverInUse: (url) => !!url && meta.get(it?.id)?.cover === url,
+    /** Sampul folder dilepas: lagu lain yang memakainya memuat ulang sampulnya saat diputar. */
+    forgetCover(url) { for (const [id, m] of meta) if (m.cover === url && id !== it?.id) meta.delete(id); },
     /** Putar `x`, antreannya lagu-lagu di `queue` (urutan daftar yang sedang dibuka). */
     play(x, queue = [x]) {
       const L = queue.filter((y) => y && y.k === 'file');

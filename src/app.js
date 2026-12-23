@@ -2559,17 +2559,29 @@ export function startDrive(root, { onLogout }) {
       // Sampul folder (cover.jpg) dipakai banyak lagu: satu alamat per gambar, bukan satu per lagu
       imageUrl: (img) => {
         const had = coverUrls.get(img.id);
-        if (had) return had;
-        const p = (async () => {
+        if (had) { coverUrls.delete(img.id); coverUrls.set(img.id, had); return had.p; } // tandai baru dipakai
+        const rec = { own: false, url: '' };
+        rec.p = (async () => {
           if (img.s && img.s <= 8 * 1024 * 1024) {
             const b = await Promise.race([blobOf(img), new Promise((_, no) => setTimeout(() => no(new Error('lama')), 15000))]);
-            return URL.createObjectURL(b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/jpeg' }));
+            rec.own = true;
+            return (rec.url = URL.createObjectURL(b.type.startsWith('image/') ? b : new Blob([b], { type: 'image/jpeg' })));
           }
+          // Gambar besar: thumbnail. Tidak disimpan di sini, karena thumbnail bisa dilepas oleh batas thumbnail
+          coverUrls.delete(img.id);
           return tg.thumbUrl(img);
         })();
-        coverUrls.set(img.id, p);
-        p.catch(() => coverUrls.delete(img.id));
-        return p;
+        coverUrls.set(img.id, rec);
+        rec.p.catch(() => coverUrls.delete(img.id));
+        // Dulu setiap sampul folder (sampai 8 MB) disimpan selamanya: menjelajah banyak album terus menambah memori
+        for (const [id, r] of coverUrls) {
+          if (coverUrls.size <= 24) break;
+          if (!r.url || music?.coverInUse(r.url)) continue;
+          coverUrls.delete(id);
+          music?.forgetCover(r.url);
+          if (r.own) URL.revokeObjectURL(r.url);
+        }
+        return rec.p;
       },
       download: (x) => download(x),
       toast: (t) => toast(t),

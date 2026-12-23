@@ -169,6 +169,26 @@ function flac(b) {
  * Untuk MP4 yang atom moov-nya di belakang, hasilnya { moovAt } supaya pemanggil membaca bagian itu
  * lalu memanggil parseMoov.
  */
+/**
+ * Berapa byte dari awal file yang perlu dibaca supaya seluruh tag (beserta gambar sampulnya) ikut terbaca.
+ * 0 kalau formatnya bukan ID3/FLAC. Untuk FLAC yang blok berikutnya belum terbaca, hasilnya cukup untuk membaca
+ * kepala blok itu; panggil lagi setelah membaca ulang.
+ */
+export function tagSpan(b) {
+  if (b.length >= 10 && b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) return 10 + syncsafe(b, 6) + (b[5] & 0x10 ? 10 : 0);
+  if (b.length >= 4 && str(b, 0, 4) === 'fLaC') {
+    let o = 4;
+    for (let k = 0; k < 64; k++) {
+      if (o + 4 > b.length) return o + 4;
+      const last = b[o] & 0x80;
+      o += 4 + ((b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]);
+      if (last) return o;
+    }
+    return o;
+  }
+  return 0;
+}
+
 export function parseTags(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   if (b.length < 12) return {};
