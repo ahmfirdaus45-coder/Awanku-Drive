@@ -45,7 +45,17 @@ worker.onmessage = async (ev) => {
 };
 worker.onerror = (e) => console.error('worker error', e.message);
 
+// Panggilan yang butuh sambungan & channel penyimpanan menunggu sampai pembukaan selesai (setReady), supaya Drive
+// dari cache perangkat bisa langsung tampil sambil Telegram tersambung di belakang. Langkah pembukaan & login tidak menunggu.
+const BOOT_FNS = new Set(['connect', 'sendCode', 'signIn', 'signInPassword', 'openStorage', 'logout']);
+let isReady = false, markReady;
+const readyP = new Promise((r) => { markReady = r; });
+export function setReady() { isReady = true; markReady(); }
 function call(fn, ...args) {
+  if (!isReady && !BOOT_FNS.has(fn)) return readyP.then(() => rawCall(fn, ...args));
+  return rawCall(fn, ...args);
+}
+function rawCall(fn, ...args) {
   return new Promise((res, rej) => {
     const id = ++seq;
     calls.set(id, { res, rej });
@@ -58,6 +68,11 @@ function call(fn, ...args) {
  * Sambung ke Telegram dengan login tersimpan. Hasil: 'none' | 'ok' | 'lost' | 'offline' (lihat authstate.js).
  * 'offline' tetap dianggap masuk: login tidak pernah dihapus hanya karena internet/server bermasalah.
  */
+/** Ada login & channel tersimpan, jadi Drive dari cache bisa dibuka sebelum Telegram tersambung. */
+export async function resumable() {
+  await session.restore();
+  return !!(session.get('awk_session') && session.get('awk_channel'));
+}
 export async function connect() {
   await session.restore();
   return call('connect', { session: session.get('awk_session') || '' });
