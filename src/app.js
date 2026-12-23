@@ -2837,7 +2837,8 @@ export function startDrive(root, { onLogout }) {
     scrollMem.clear();
     st.tab = b.dataset.t;
     if (st.tab === 'home') st.folder = 'root';
-    st.type = typeFor(st.type, st.tab);
+    // Tab Foto tidak menampilkan saringan jenis: saringan dari tab lain jangan ikut terbawa tanpa terlihat
+    st.type = st.tab === 'photos' ? '' : typeFor(st.type, st.tab);
     st.when = '';
     st.q = ''; $('#q').value = ''; $('#qx').hidden = true;
     render(); scrollTo(0, 0);
