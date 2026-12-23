@@ -3,6 +3,13 @@
 // di Vercel, juga oleh /api/translate. Model "flash" terbaru dipilih otomatis dari daftar model kunci itu.
 import { SYSTEM, readAnswer } from './_prompt.js';
 
+/** Petunjuk OCR subtitel gambar (PGS/VobSub): salin teksnya apa adanya, jangan diterjemahkan. */
+export const OCR_SYSTEM = `Kamu membaca teks subtitle film/anime dari gambar (OCR). Tiap gambar berisi satu subtitle.
+Tulis teks di tiap gambar PERSIS seperti tertulis, dalam bahasa aslinya. JANGAN menerjemahkan, jangan meringkas, jangan menambah apa pun.
+Pisahkan baris dengan \\n sesuai baris di gambar. Tanda baca dan huruf besar-kecil ikuti gambar. Huruf miring tidak perlu ditandai.
+Kalau gambar tidak berisi tulisan yang bisa dibaca, isi "".
+Jawab HANYA JSON: {"t": [...]} dengan jumlah item persis sama dengan jumlah gambar, urut sesuai nomor gambar.`;
+
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -31,9 +38,8 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     if (!models.length) throw Object.assign(new Error('Gemini: tidak ada model Flash untuk kunci ini'), { stop: true });
     return models;
   };
-  return async (body) => {
-    const n = body.lines.length;
-    const prompt = JSON.stringify({ ...(body.title ? { judul: body.title } : {}), ...(body.ctx?.length ? { konteks_sebelumnya: body.ctx } : {}), lines: body.lines, ...(body.after?.length ? { konteks_sesudahnya: body.after } : {}) });
+  /** Tanya model (urut dari yang terbaik, lewati yang mati). parts: isi pesan; n: jumlah jawaban yang diharapkan. */
+  const ask = async (system, parts, n, temperature) => {
     let last = null;
     for (const m of (await list()).filter((x) => !dead.has(x))) {
       for (let a = 0; a < 6; a++) {
@@ -41,9 +47,9 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
           method: 'POST',
           headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM }] },
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.6, responseMimeType: 'application/json' },
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: { temperature, responseMimeType: 'application/json' },
           }),
         }).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: { message: e.message } }) }));
         const j = await r.json().catch(() => ({}));
@@ -72,4 +78,16 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     }
     throw last || new Error('Gemini gagal');
   };
+  const translate = async (body) => {
+    const prompt = JSON.stringify({ ...(body.title ? { judul: body.title } : {}), ...(body.ctx?.length ? { konteks_sebelumnya: body.ctx } : {}), lines: body.lines, ...(body.after?.length ? { konteks_sesudahnya: body.after } : {}) });
+    return ask(SYSTEM, [{ text: prompt }], body.lines.length, 0.6);
+  };
+  /** Baca teks subtitel dari gambar PNG (OCR), tanpa diterjemahkan. -> { t: [...] } satu teks per gambar. */
+  translate.ocr = async (pngs) => {
+    const parts = [];
+    pngs.forEach((b, i) => { parts.push({ text: `Gambar ${i + 1}:` }, { inlineData: { mimeType: 'image/png', data: Buffer.from(b).toString('base64') } }); });
+    parts.push({ text: `Ada ${pngs.length} gambar. Jawab {"t": [...]} berisi ${pngs.length} teks, urut sesuai nomor gambar.` });
+    return ask(OCR_SYSTEM, parts, pngs.length, 0);
+  };
+  return translate;
 }
