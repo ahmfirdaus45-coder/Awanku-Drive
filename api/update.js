@@ -51,6 +51,20 @@ async function gh(path, token, extra = {}) {
   });
 }
 
+// Endpoint ini terbuka tanpa kunci: hasil GitHub disimpan sebentar di memori instance, supaya permintaan beruntun
+// (atau alamat dengan ?x=... yang melewati cache CDN) tidak menghabiskan batas pemakaian token GitHub.
+const TTL = 60 * 1000;
+let relCache = null; // { at, info }
+let dlCache = null; // { at, assetId, loc }
+async function latest(token) {
+  if (relCache && Date.now() - relCache.at < TTL) return relCache;
+  const r = await gh('/releases/latest', token);
+  if (r.status === 401 || r.status === 403 || r.status === 404) return { denied: true };
+  if (!r.ok) throw new Error(`GitHub ${r.status}`);
+  relCache = { at: Date.now(), info: pickRelease(await r.json()) };
+  return relCache;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -59,21 +73,26 @@ export default async function handler(req, res) {
 
   const token = process.env.AWK_GITHUB_TOKEN || '';
   try {
-    const r = await gh('/releases/latest', token);
-    if (r.status === 401 || r.status === 403 || r.status === 404) {
+    const rel = await latest(token);
+    if (rel.denied) {
       res.setHeader('Cache-Control', 'no-store');
       return res.status(503).json({ error: token ? 'token_ditolak' : 'belum_diatur' });
     }
-    if (!r.ok) throw new Error(`GitHub ${r.status}`);
-    const info = pickRelease(await r.json());
+    const { info } = rel;
     if (!info) return res.status(404).json({ error: 'tidak_ada_apk' });
 
     const dl = req.query?.dl ?? new URL(req.url, 'http://x').searchParams.get('dl');
     if (dl === '1') {
-      // GitHub membalas dengan alamat unduhan bertanda tangan yang berlaku sebentar.
+      // GitHub membalas dengan alamat unduhan bertanda tangan yang berlaku sebentar (beberapa menit; dipakai ulang 1 menit).
+      if (dlCache && dlCache.assetId === info.assetId && Date.now() - dlCache.at < TTL) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Location', dlCache.loc);
+        return res.status(302).end();
+      }
       const a = await gh(`/releases/assets/${info.assetId}`, token, { headers: { Accept: 'application/octet-stream' }, redirect: 'manual' });
       const loc = a.headers.get('location');
       if (a.status >= 300 && a.status < 400 && loc) {
+        dlCache = { at: Date.now(), assetId: info.assetId, loc };
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Location', loc);
         return res.status(302).end();
