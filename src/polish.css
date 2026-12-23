@@ -30,3 +30,6 @@
 /* Kartu dipilih: cincin aksen yang tegas, latar sedikit berwarna */
 .card.sel{box-shadow:0 0 0 2px var(--acc),var(--sh1)!important;border-color:transparent!important}
 .card.sel:not(.fold) .thumb{opacity:.92}
+
+/* Judul folder yang panjang di HP: dipotong rapi dengan "…" di akhir, bukan huruf awalnya terpotong di tepi kiri */
+.crumbs button:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none!important}
