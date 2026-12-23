@@ -448,11 +448,12 @@ button.srow:active{background:var(--zone)}
 /* Tab Foto: kisi rapat per bulan, seperti Foto OneDrive/Google Drive */
 .pcount{margin:6px 2px 0;font-size:12.5px;color:var(--mut)}
 .sec small{margin-left:8px;font-weight:500;letter-spacing:0;text-transform:none;opacity:.75}
-.pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;border-radius:16px;overflow:hidden}
+/* Sudut membulat kecil per foto (bukan per kisi), supaya baris yang belum penuh tidak terlihat terpotong */
+.pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
 @media (min-width:600px){.pgrid{grid-template-columns:repeat(4,1fr);gap:4px}}
 @media (min-width:900px){.pgrid{grid-template-columns:repeat(6,1fr)}}
 @media (min-width:1300px){.pgrid{grid-template-columns:repeat(8,1fr)}}
-.ptile{position:relative;aspect-ratio:1;cursor:pointer;outline:none;overflow:hidden;background:var(--zone)}
+.ptile{position:relative;aspect-ratio:1;cursor:pointer;outline:none;overflow:hidden;background:var(--zone);border-radius:6px}
 .ptile .thumb{aspect-ratio:auto;position:absolute;inset:0;border-radius:0}
 .ptile .thumb svg.i{width:30px;height:30px}
 .ptile .thumb img{transition:transform .35s var(--ease),filter .2s}
