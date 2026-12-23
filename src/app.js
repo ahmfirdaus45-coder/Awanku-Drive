@@ -327,12 +327,16 @@ export function startDrive(root, { onLogout }) {
     return L.sort((a, b) => (a.k === 'folder' ? 0 : 1) - (b.k === 'folder' ? 0 : 1) || d * by(a, b) || byName(a, b));
   }
   const isPhoto = (it) => { const g = group(it); return g === 'image' || g === 'video'; };
+  // Thumbnail yang sudah pernah dimuat langsung ditulis di kartu, jadi tidak berkedip (ikon lalu gambar) setiap
+  // daftar digambar ulang; yang belum, ditandai data-th dan dimuat saat mendekati layar.
+  const thA = (it) => (tg.thumbNow(it.id) ? '' : ` data-th="${esc(it.id)}"`);
+  const thImg = (it) => { const u = tg.thumbNow(it.id); return u ? `<img src="${u}" alt="" decoding="async">` : ''; };
   /** Petak foto: gambar kecil persegi, video diberi tanda putar dan durasi tidak perlu. */
   function photoTile(it) {
     const on = sel.has(it.id);
     const k = kind(it);
     return `<div class="ptile${on ? ' sel' : ''}${it.hasThumb ? '' : ' noth'}" data-id="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.n)}"${sel.size ? ` aria-pressed="${on}"` : ''}>`
-      + `<span class="chk">${ic('check')}</span><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(look(it))}</div>`
+      + `<span class="chk">${ic('check')}</span><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? thA(it) : ''}>${it.hasThumb ? thImg(it) : ''}${ic(look(it))}</div>`
       + `${k === 'video' ? `<span class="pvid">${ic('play')}</span>` : ''}${it.st ? `<span class="pstar">${ic('star')}</span>` : ''}</div>`;
   }
   /** Kelompok bulan untuk tab Foto: [{ label: 'Desember 2026', items }] */
@@ -369,7 +373,7 @@ export function startDrive(root, { onLogout }) {
     const attrs = `data-id="${esc(it.id)}" role="button" tabindex="0"${sel.size ? ` aria-pressed="${on}"` : ''}${canDrag && !it.t && !it.broken ? ' draggable="true"' : ''}`;
     if (it.k === 'folder' && st.view === 'grid') return `<div class="card fold${on ? ' sel' : ''}"${folderStyle(it.fc)} ${attrs}>${chk}${ic('folder')}<b>${esc(it.n)}</b>${star}${more}</div>`;
     const hasThumb = it.k === 'file' && it.hasThumb;
-    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : look(it)}"${hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(it.broken ? 'warn' : look(it))}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
+    return `<div class="card${it.broken ? ' broken' : ''}${on ? ' sel' : ''}"${it.k === 'folder' ? folderStyle(it.fc) : ''} ${attrs}>${chk}<div class="thumb${hasThumb ? ' th' : ''}" data-k="${it.broken ? 'file' : look(it)}"${hasThumb ? thA(it) : ''}>${hasThumb ? thImg(it) : ''}${ic(it.broken ? 'warn' : look(it))}${!hasThumb && it.k === 'file' && !it.broken ? extTag(it) : ''}${k === 'video' && hasThumb ? `<span class="play">${ic('play')}</span>` : ''}${st.view === 'grid' ? offB : ''}</div>
       <div class="meta">${st.view === 'grid' ? stI : ''}<b>${esc(it.n)}</b><small>${esc(sub)}</small>${snip}${gloc}</div>${st.view === 'list' ? `<span class="flg">${star}</span>${cols(it)}` : ''}${more}</div>`;
   }
   // Tampilan daftar di layar lebar: kolom Diubah dan Ukuran dengan judul yang bisa diklik untuk mengurutkan
@@ -422,7 +426,7 @@ export function startDrive(root, { onLogout }) {
   function qcard(it) {
     const k = kind(it);
     const when = quickWhen(it, opened, day);
-    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(when)}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? ` data-th="${esc(it.id)}"` : ''}>${ic(look(it))}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(when)}</small></button>`;
+    return `<button class="qk" data-q="${esc(it.id)}" aria-label="${esc(it.n)}, ${esc(when)}"><div class="thumb${it.hasThumb ? ' th' : ''}" data-k="${look(it)}"${it.hasThumb ? thA(it) : ''}>${it.hasThumb ? thImg(it) : ''}${ic(look(it))}${it.hasThumb ? '' : extTag(it)}${k === 'video' && it.hasThumb ? `<span class="play">${ic('play')}</span>` : ''}</div><b>${esc(it.n)}</b><small>${esc(when)}</small></button>`;
   }
   /** Nama folder tempat item berada, untuk tab Berbintang. */
   const where = (it) => { const p = par(it); return p ? p.n : 'Drive Saya'; };
@@ -536,7 +540,7 @@ export function startDrive(root, { onLogout }) {
       if (!it) continue;
       tg.thumbUrl(it).then((u) => {
         if (u && e.target.isConnected) {
-          const img = new Image(); img.alt = ''; img.src = u;
+          const img = new Image(); img.alt = ''; img.decoding = 'async'; img.src = u;
           e.target.prepend(img);
         }
       });
