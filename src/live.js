@@ -52,6 +52,8 @@ export function snapshot(jobs) {
   return jobs.filter((j) => !j.remote).map((j) => ({
     jobId: j.jobId, type: j.type, name: j.name, size: j.size || 0, dest: j.dest,
     st: j.st, p: j.p || 0, v: j.m?.v || 0, msg: j.msg || '',
+    // Penanda cadangan galeri: halaman lain perlu tahu foto mana yang sedang dicadangkan, supaya tidak diantrekan dua kali
+    ...(j.bk ? { bk: 1, gk: j.gk, gname: j.gname, album: j.album } : {}),
   }));
 }
 
@@ -72,6 +74,7 @@ export function mergeRemote(jobs, id, list, gone = new Set()) {
       jobs.push(j);
     } else if (j.st !== 'ok' && r.st === 'ok') fin++;
     Object.assign(j, { type: r.type, name: r.name, size: r.size, dest: r.dest, st: r.st, p: r.p, msg: r.msg });
+    if (r.bk) Object.assign(j, { bk: 1, gk: r.gk, gname: r.gname, album: r.album });
     j.m = { t: 0, b: (r.p || 0) * (r.size || 0), v: r.v || 0 };
   }
   for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].remote === id && !seen.has(jobs[i].jobId)) jobs.splice(i, 1);
