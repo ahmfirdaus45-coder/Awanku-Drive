@@ -663,10 +663,11 @@ export function startDrive(root, { onLogout }) {
     if (!was !== !sel.size) render(); else paintSel();
   }
   /** Jalankan fn untuk tiap item berurutan, tampilkan progres, kembalikan item yang berhasil. */
-  async function bulk(list, fn) {
+  // keep: dipakai tombol Urungkan, yang bisa ditekan beberapa detik kemudian; pilihan yang sudah dibuat sesudahnya jangan dihapus
+  async function bulk(list, fn, { keep = false } = {}) {
     const okL = [];
     let fail = 0;
-    clearSel();
+    if (!keep) clearSel();
     for (const it of list) {
       try { await fn(it); okL.push(it); } catch (e) { console.error(e); fail++; }
       if (list.length > 2) msg(`Memproses ${okL.length + fail} dari ${list.length}…`);
@@ -695,7 +696,7 @@ export function startDrive(root, { onLogout }) {
     const now = Date.now();
     const { okL, fail } = await bulk(selItems(), (it) => tg.editMeta(it, trashPatch(now)));
     toast(`${okL.length} item dipindahkan ke sampah${failNote(fail)}`, 'Urungkan', async () => {
-      const r = await bulk(okL, (it) => tg.editMeta(it, untrashPatch()));
+      const r = await bulk(okL, (it) => tg.editMeta(it, untrashPatch()), { keep: true });
       toast(`${r.okL.length} item dikembalikan${failNote(r.fail)}`);
     });
   }
@@ -999,7 +1000,7 @@ export function startDrive(root, { onLogout }) {
       const now = Date.now();
       const { okL, fail } = await bulk(extra, (it) => tg.editMeta(it, trashPatch(now)));
       toast(`${okL.length} salinan dipindahkan ke sampah${failNote(fail)}`, 'Urungkan', async () => {
-        const r2 = await bulk(okL, (it) => tg.editMeta(it, untrashPatch()));
+        const r2 = await bulk(okL, (it) => tg.editMeta(it, untrashPatch()), { keep: true });
         toast(`${r2.okL.length} item dikembalikan${failNote(r2.fail)}`);
       });
     });
@@ -1242,7 +1243,7 @@ export function startDrive(root, { onLogout }) {
         const to = b.p === 'root' || (items.get(b.p) && !items.get(b.p).t) ? b.p : 'root';
         const n = uniqueName(namesIn(to, it.id), b.n, it.k === 'folder');
         return tg.editMeta(it, n === it.n ? { p: to } : { p: to, n }).then(() => moveVersions(it, to));
-      });
+      }, { keep: true });
       toast(`${r.okL.length} item dikembalikan${failNote(r.fail)}`);
     });
   }
