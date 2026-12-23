@@ -1,0 +1,33 @@
+/* Panel transfer: bar kecil dengan cincin progres; daftar terbuka kalau diketuk */
+.up .uph{min-height:56px;padding:8px 8px 8px 12px!important;gap:4px}
+.up.run .uph::after{display:none}
+.upr{--c:var(--acc);flex:none;position:relative;width:38px;height:38px;margin-right:8px;border-radius:50%;display:grid;place-items:center;cursor:pointer;color:var(--c);background:conic-gradient(var(--c) var(--pct,0%),color-mix(in srgb,var(--c) 18%,transparent) 0)}
+.upr::before{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--card)}
+.upr svg.i{position:relative;width:17px;height:17px;stroke-width:2.3}
+.up[data-st="ok"] .upr{--c:#1f9d63;background:color-mix(in srgb,var(--c) 16%,transparent)}
+.up[data-st="bad"] .upr{--c:var(--bad);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.up[data-st="pz"] .upr{--c:var(--mut);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.up[data-st="ok"] .upr::before,.up[data-st="bad"] .upr::before,.up[data-st="pz"] .upr::before{display:none}
+.up #uph{flex:1;min-width:0;cursor:pointer}
+.up #uph b{display:block;font-size:14.5px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.up #uph small{display:block;font-size:12px;line-height:1.35;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.up .uph .ib{color:var(--mut)}
+.up .uph .ib svg.i{width:20px;height:20px}
+/* Daftar: yang masih berjalan di atas, yang selesai di bawah dan lebih redup */
+.upl{display:flex;flex-direction:column;border-top:1px solid var(--line);max-height:min(264px,36vh)}
+.upl[hidden]{display:none}
+.upl>div{flex:none;padding:9px 6px 9px 12px;column-gap:12px;row-gap:3px;border-top:0}
+.upl>div.dn{order:1}
+.upl>div.dn b{color:var(--mut)}
+.upl>div>svg.i{width:32px;height:32px;padding:8px;border-radius:10px}
+.upl>div.dn>svg.i{color:#1f9d63;background:color-mix(in srgb,#1f9d63 14%,transparent)}
+.upl b{font-size:13.5px}
+.upl em{font-size:11.5px}
+.upl .pb{height:3px}
+.upl .acts .ib{color:var(--mut)}
+.upl .acts .ib svg.i{width:18px;height:18px}
+@media (max-width:899px){
+  /* Bar kecil di HP: cukup status dan panah, sisanya ada di daftar */
+  .up.min #upp,.up.min #upc{display:none}
+  .up{border-radius:18px!important}
+}
