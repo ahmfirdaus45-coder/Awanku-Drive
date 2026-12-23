@@ -125,7 +125,9 @@ export function openSite(folder, all, h) {
   const { ov, showOv, toast } = h;
   let md = siteOf(folder.id)?.md || (all.some((f) => /^index\.html?$/i.test(f.path)) ? 'site' : 'list');
   let busy = '';
+  const tok = `site${Date.now()}${Math.random()}`; // dialog folder lain tidak ikut tertimpa
   const paint = () => {
+    ov.dataset.dlg = tok;
     const rec = siteOf(folder.id);
     const cfg = shareCfg();
     const ok = all.filter((f) => f.ok);
@@ -183,7 +185,7 @@ export function openSite(folder, all, h) {
       h.confirm('Berhenti publikasikan?', 'Alamat ini langsung tidak bisa dibuka lagi (paling lama 1 menit). File di Drive tetap aman.', 'Hentikan', go);
     };
   };
-  const live = () => !!ov.querySelector('.shr.site');
+  const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr.site');
   async function run(prev) {
     busy = prev ? 'Memeriksa perubahan…' : 'Menyiapkan…';
     paint();
