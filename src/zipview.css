@@ -1,0 +1,19 @@
+/* Isi ZIP di pratinjau */
+.zipv{width:min(100%,760px);margin:0 auto;padding:16px 14px 24px;display:flex;flex-direction:column;gap:10px;color:var(--ink);align-self:flex-start}
+.zh{display:flex;align-items:center;gap:12px;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;box-shadow:0 6px 24px rgba(0,0,0,.12)}
+.zh>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.zh b{font-size:16px}.zh small{color:var(--mut);font-size:13px}
+.zh .btn{flex:none;display:inline-flex;align-items:center;gap:6px}
+.zn{margin:0;color:var(--mut);font-size:13px;padding:0 4px}
+.zl{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.zr{display:flex;align-items:center;gap:12px;padding:10px 14px;border:0;border-top:1px solid var(--line);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.zr:first-child{border-top:0}
+.zr:hover,.zr:focus-visible{background:var(--zone)}
+.zr .thumb{flex:none;width:38px;height:38px;border-radius:11px;display:grid;place-items:center}
+.zr .thumb svg{width:20px;height:20px}
+.zt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.zt b{font-weight:600;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zt small{color:var(--mut);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zs{flex:none;color:var(--mut);font-size:12.5px;font-variant-numeric:tabular-nums}
+.zs svg{width:16px;height:16px}
+.zr.busy{opacity:.55;pointer-events:none}

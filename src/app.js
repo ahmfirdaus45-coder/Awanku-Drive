@@ -9,7 +9,9 @@ import { translateSub, trErrText } from './autosub.js';
 import { embeddedSub } from './mkvsub.js';
 import { attachZoom } from './zoom.js';
 import { openNote, canEditText } from './note.js';
-import { videoMime } from './mime.js';
+import { videoMime, guessMime } from './mime.js';
+import { readZipIndex, extractEntry, zipTree } from './zipview.js';
+import './zipview.css';
 import { saveItem, saveZip, blobOf, openFile, sendFile, native } from './save.js';
 import { FOLDER_COLORS, folderStyle, folderHex } from './fcolor.js';
 import { addQuery, readQ, writeQ } from './qhist.js';
@@ -2072,8 +2074,8 @@ export function startDrive(root, { onLogout }) {
     return { files: out, dirs };
   }
   /** Upload berikut susunan foldernya. entries: [{ file, rel: 'A/B/file.txt' }]. */
-  async function uploadTree(entries, extraDirs = []) {
-    const dest = st.tab === 'home' && !st.q ? st.folder : 'root';
+  async function uploadTree(entries, extraDirs = [], to = null) {
+    const dest = to || (st.tab === 'home' && !st.q ? st.folder : 'root');
     const files = entries.filter((x) => x.file.size > 0);
     const skipped = entries.length - files.length;
     const paths = new Set(extraDirs);
@@ -2625,6 +2627,19 @@ export function startDrive(root, { onLogout }) {
       }
       return;
     }
+    // ZIP: lihat isinya tanpa mengunduh seluruh arsip, lalu ekstrak satu file atau semuanya ke Drive (seperti Google Drive)
+    if (it.k === 'file' && !it.broken && it.s > 22 && (/\.zip$/i.test(it.n) || /^application\/(x-)?zip/.test(it.m || ''))) {
+      b.innerHTML = '<div class="nopv"><span class="spin" style="width:28px;height:28px"></span><p>Membaca isi ZIP…</p></div>';
+      const read = (off, len) => tg.readAt(it.id, off, len, false, 0);
+      let L;
+      try { L = zipTree(await readZipIndex(read, it.s)); } catch (e) {
+        if (cur === it) fallback(e?.message ? `${e.message}.` : 'Isi ZIP tidak bisa dibaca.');
+        return;
+      }
+      if (cur !== it) return;
+      zipView(b, it, L, read);
+      return;
+    }
     if (['image', 'text'].includes(k)) {
       if (it.s > 150 * 1024 * 1024) return fallback('File terlalu besar untuk dipratinjau.');
       b.innerHTML = '<div class="nopv"><span class="spin" style="width:28px;height:28px"></span><p>Memuat…</p></div>';
@@ -2711,6 +2726,53 @@ export function startDrive(root, { onLogout }) {
       return;
     }
     other('Pratinjau tidak tersedia untuk jenis file ini.');
+  }
+  const ZIP_ONE = 300 * 1024 * 1024; // batas ekstrak di perangkat (isi file dipegang di memori sampai terunggah)
+  /** Isi ZIP di pratinjau: ketuk file untuk menyimpannya ke Drive, atau Ekstrak semua ke folder baru. */
+  function zipView(b, it, L, read) {
+    const total = L.reduce((a, e) => a + e.usize, 0);
+    const dest = pid(it);
+    const base = it.n.replace(/\.zip$/i, '') || 'Ekstrak';
+    const enc = L.some((e) => e.enc);
+    b.innerHTML = `<div class="zipv"><div class="zh"><div><b>${L.length} file</b><small>${esc(fmt(total))} setelah diekstrak${enc ? ' · sebagian dikunci kata sandi' : ''}</small></div>${L.length && total <= ZIP_ONE && !enc ? `<button class="btn p" id="zxall">${ic('dl')}Ekstrak semua</button>` : ''}</div>
+      <p class="zn">Ketuk file untuk menyimpannya ke folder "${esc(dest === 'root' ? 'Drive Saya' : items.get(dest)?.n || 'Drive Saya')}".</p>
+      <div class="zl">${L.slice(0, 2000).map((e, i) => { const dir = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : ''; return `<button class="zr" data-z="${i}"><span class="thumb" data-k="${esc(look({ k: 'file', n: e.base, m: guessMime(e.base) }))}">${ic(look({ k: 'file', n: e.base, m: guessMime(e.base) }))}</span><span class="zt"><b>${esc(e.base)}</b>${dir ? `<small>${esc(dir)}</small>` : ''}</span><span class="zs">${e.enc ? ic('lock') : esc(fmt(e.usize))}</span></button>`; }).join('')}
+      ${L.length > 2000 ? `<p class="zn">dan ${L.length - 2000} file lainnya</p>` : ''}${L.length ? '' : '<p class="zn">ZIP ini kosong.</p>'}</div></div>`;
+    const take = async (e) => new File([await extractEntry(read, e)], e.base, { type: guessMime(e.base) || 'application/octet-stream', lastModified: Date.now() });
+    b.querySelectorAll('[data-z]').forEach((btn) => (btn.onclick = async () => {
+      const e = L[+btn.dataset.z];
+      if (!e || btn.disabled) return;
+      if (e.usize > ZIP_ONE) return toast('File ini terlalu besar untuk diekstrak di sini. Unduh ZIP-nya ke perangkat.');
+      if (!e.usize) return toast('File ini kosong (0 byte).');
+      btn.disabled = true;
+      btn.classList.add('busy');
+      try {
+        const f = await take(e);
+        uploadFiles([f], dest);
+        toast(`Menyimpan "${e.base}" ke Drive…`);
+      } catch (er) { toast(er?.message || 'Gagal mengekstrak'); }
+      btn.disabled = false;
+      btn.classList.remove('busy');
+    }));
+    const all = b.querySelector('#zxall');
+    if (all) all.onclick = async () => {
+      all.disabled = true;
+      const out = [];
+      try {
+        for (let i = 0; i < L.length; i++) {
+          if (cur !== it) return;
+          all.textContent = `Mengekstrak ${i + 1}/${L.length}…`;
+          out.push({ file: await take(L[i]), rel: `${base}/${L[i].path}` });
+        }
+      } catch (er) {
+        all.disabled = false;
+        all.innerHTML = `${ic('dl')}Ekstrak semua`;
+        return toast(er?.message || 'Gagal mengekstrak');
+      }
+      closePv();
+      toast(`Mengekstrak ke folder "${base}"…`);
+      uploadTree(out, [base], dest);
+    };
   }
   function closePv() {
     clearPv();
