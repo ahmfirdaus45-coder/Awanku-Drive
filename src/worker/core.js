@@ -38,7 +38,11 @@ const saveSession = () => emit('session', client.session.save());
 /** Untuk fitur pemindahan dari link (remote.js). */
 export const live = () => ({ client, peer, API_ID, API_HASH });
 
-export async function connect({ session }) {
+// Cek channel tersimpan dikirim bersamaan dengan cek sesi (bukan berurutan), supaya membuka Drive hemat satu
+// kali bolak-balik ke server Telegram. Hasilnya dipakai openStorage().
+let preChan = null;
+const chanOf = (saved) => { const [id, hash] = saved.split(':'); return new Api.InputChannel({ channelId: bigInt(id), accessHash: bigInt(hash) }); };
+export async function connect({ session, channel }) {
   if (!API_ID || !API_HASH) throw new Error('API Telegram belum diatur');
   client = new TelegramClient(new StringSession(session || ''), API_ID, API_HASH, {
     connectionRetries: Infinity,
@@ -52,6 +56,11 @@ export async function connect({ session }) {
   client.setLogLevel('error');
   await client.connect();
   if (!session) return authResult(false);
+  preChan = null;
+  if (channel && /^-?\d+:-?\d+$/.test(channel)) {
+    const p = client.invoke(new Api.channels.GetChannels({ id: [chanOf(channel)] })).then(() => null, (e) => e);
+    preChan = { saved: channel, p };
+  }
   // Jangan pakai client.checkAuthorization(): error apa pun (timeout, jaringan, server sibuk) dianggap
   // "belum login", sehingga app minta login ulang padahal sesinya masih berlaku.
   return authResult(true, await probeAuth());
@@ -114,8 +123,12 @@ export async function openStorage(saved) {
   if (saved) {
     const [id, hash] = saved.split(':');
     usePeer(id, hash);
+    const pre = preChan?.saved === saved ? preChan.p : null;
+    preChan = null;
     try {
-      await client.invoke(new Api.channels.GetChannels({ id: [inputChannel] }));
+      const err = pre ? await pre : null;
+      if (err) throw err;
+      if (!pre) await client.invoke(new Api.channels.GetChannels({ id: [inputChannel] }));
       return;
     } catch (e) {
       // Hanya cari ulang channel kalau Telegram memang menolak channel ini. Kalau cuma jaringan/timeout,

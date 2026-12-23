@@ -75,7 +75,7 @@ export async function resumable() {
 }
 export async function connect() {
   await session.restore();
-  return call('connect', { session: session.get('awk_session') || '' });
+  return call('connect', { session: session.get('awk_session') || '', channel: session.get('awk_channel') || '' });
 }
 export const sendCode = (phone) => call('sendCode', phone);
 export const signIn = (phone, hash, code) => call('signIn', phone, hash, code);
