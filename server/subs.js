@@ -5,6 +5,7 @@
 //   - kalau tidak ada, subtitel teks bawaan MKV diambil (lihat src/mkvsub.js);
 //   - video yang sudah punya subtitel Indonesia dilewati; video tanpa subtitel teks ditandai (meta sb) supaya
 //     tidak diperiksa ulang tiap run.
+import { samar } from './samar.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import tg from 'telegram';
@@ -132,7 +133,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
         if (!src) { await drive.setMeta(f, { sb: 2 }); none++; await sleep(gap); continue; }
       } else {
         src = await embeddedSub(telegramReader(drive, f), f.s, { signal });
-        if (!src) { await drive.setMeta(f, { sb: 1 }); none++; log(`Subtitle: tidak ada subtitle teks di ${f.n}`); await sleep(gap); continue; }
+        if (!src) { await drive.setMeta(f, { sb: 1 }); none++; log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
       const name = targetName(f.n, src.ext);
       if ([...drive.files.values()].some((x) => x.p === f.p && !x.t && x.n?.toLowerCase() === name.toLowerCase())) continue;
@@ -141,12 +142,12 @@ export async function translateAll(drive, { budget, translate, log = console.log
       await fs.writeFile(file, text);
       await drive.uploadFile(file, { name, parent: f.p, mime: 'text/plain', signal });
       done++;
-      log(`Subtitle Indonesia dibuat: ${name}`);
+      log(`Subtitle Indonesia dibuat: ${samar(name)}`);
       await sleep(gap);
     } catch (e) {
       if (signal?.aborted || e.message === 'CANCELLED') break;
       failed++;
-      log(`Subtitle gagal untuk ${f.n}: ${e.errorMessage || e.message}`);
+      log(`Subtitle gagal untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
       if (e.stop) { stopped = e.message; break; } // penerjemah menolak: tidak ada gunanya lanjut di run ini
     }
   }

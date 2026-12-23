@@ -1,4 +1,5 @@
 // Sumber pemindahan: baca isi link (file atau folder) lalu unduh tiap file ke disk runner.
+import { samar } from './samar.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -269,7 +270,7 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
       files = r.files;
       if (r.capped) note = 'Tanpa kunci Google API, hanya 50 item pertama per folder yang terbaca';
     }
-    log(`Folder Google Drive "${title}": ${files.length} file`);
+    log(`Folder Google Drive ${samar(title, 'folder')}: ${files.length} file`);
     return {
       title,
       folder: true,
@@ -414,7 +415,7 @@ async function oneDrive(link, { signal, log = console.log, f = fetch } = {}) {
   if (!driveId) throw new Error('OneDrive tidak memberi data folder untuk link ini');
   if (root.folder) {
     const files = await odList(od, driveId, root.id, { signal });
-    log(`Folder OneDrive "${root.name}": ${files.length} file`);
+    log(`Folder OneDrive ${samar(root.name, 'folder')}: ${files.length} file`);
     return {
       title: root.name || 'Folder OneDrive',
       folder: true,
@@ -515,7 +516,7 @@ async function sharePoint(link, { signal, log = console.log, f = fetch } = {}) {
   if (!driveId) throw new Error('OneDrive kampus tidak memberi data folder untuk link ini');
   if (root.folder) {
     const files = await spList(sp, driveId, root.id, { signal });
-    log(`Folder OneDrive kampus "${root.name}": ${files.length} file`);
+    log(`Folder OneDrive kampus ${samar(root.name, 'folder')}: ${files.length} file`);
     return {
       title: root.name || 'Folder OneDrive',
       folder: true,
