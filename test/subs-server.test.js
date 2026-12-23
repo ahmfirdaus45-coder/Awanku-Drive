@@ -105,3 +105,21 @@ test('Gemini: pilih Flash terbaru, tunggu saat jatah per menit, berhenti saat ja
   const bad = makeGemini({ key: 'salah', model: 'gemini-3.5-flash', fetchFn: async () => new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 400 }), wait: async () => {} });
   await assert.rejects(bad({ lines: ['a'] }), (e) => e.stop && /kunci tidak berlaku/.test(e.message));
 });
+
+test('Gemini: model tanpa jatah gratis dilewati, pindah ke model berikutnya', async () => {
+  const used = [];
+  const fetchFn = async (url, init) => {
+    if (url.includes('/models?')) return new Response(JSON.stringify({ models: ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'].map((n) => ({ name: 'models/' + n, supportedGenerationMethods: ['generateContent'] })) }));
+    const m = url.match(/models\/([^:]+):/)[1];
+    used.push(m);
+    if (m === 'gemini-3.8-flash') return new Response(JSON.stringify({ error: { message: 'You exceeded your current quota', details: [{ violations: [{ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', quotaValue: '0' }] }] } }), { status: 429 });
+    const lines = JSON.parse(JSON.parse(init.body).contents[0].parts[0].text).lines;
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ t: lines }) }] } }] }));
+  };
+  const skipped = [];
+  const g = makeGemini({ key: 'k', fetchFn, wait: async () => {}, onModel: (m) => skipped.push(m) });
+  assert.equal((await g({ lines: ['a'] })).model, 'gemini-2.5-flash');
+  assert.equal((await g({ lines: ['b'] })).model, 'gemini-2.5-flash'); // yang mati tidak dicoba lagi
+  assert.deepEqual(used, ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash']);
+  assert.deepEqual(skipped, ['gemini-3.8-flash']);
+});
