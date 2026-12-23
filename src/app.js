@@ -2720,10 +2720,11 @@ export function startDrive(root, { onLogout }) {
   let lpXY = null;
   const lpStop = () => { clearTimeout(lpT); lpT = 0; };
   $('#out').addEventListener('pointerdown', (e) => {
+    // Direset di setiap sentuhan baru (juga pada tombol ⋮ dan kartu Akses cepat), supaya ketukan pertama sesudah tekan lama tidak hilang
+    lpFired = false;
     const c = e.target.closest('[data-id]');
     if (!c || e.target.closest('[data-m]') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     lpXY = [e.clientX, e.clientY];
-    lpFired = false;
     lpStop();
     lpT = setTimeout(() => {
       lpT = 0; lpAt = Date.now(); lpFired = true;
