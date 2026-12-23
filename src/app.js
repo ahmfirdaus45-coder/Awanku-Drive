@@ -243,7 +243,8 @@ export function startDrive(root, { onLogout }) {
 
   // ---------- cari isi dokumen ----------
   let reading = null; // { done, total, stop }
-  loadIndex().then(() => { if (st.q) render(); });
+  // Indeks isi dokumen (bisa besar) dibaca saat HP senggang sesudah Drive tampil, bukan di tengah pembukaan
+  idle(() => loadIndex().then(() => { if (st.q) render(); }));
   const unread = () => [...items.values()].filter((it) => alive(it) && !it.vh && canIndex(it) && !indexed(it));
   function readNote() {
     if (reading) return `<div class="note"><span>Membaca isi dokumen ${reading.done}/${reading.total}… Hasil pencarian bertambah sambil jalan.</span><button class="btn" id="rdx">Berhenti</button></div>`;
