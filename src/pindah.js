@@ -1,9 +1,9 @@
 // Layar "Pindah dari link": tempel link, server (GitHub Actions) yang mengunduh lalu mengunggah ke Drive.
 // HP cuma mengirim daftar link. Prosesnya tetap jalan walau aplikasi ditutup atau HP mati.
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { remote, errText } from './tg.js';
 import { get as savedGet } from './session.js';
-import { splitLinks, classify, takeBatch } from '../server/links.js';
+import { splitLinks, classify, takeBatch, acefileFromHtml } from '../server/links.js';
 import { jobView, etaText, overdueWait } from './jobs.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
@@ -12,6 +12,28 @@ import './pindah.css';
 const native = Capacitor.isNativePlatform();
 const Opener = native ? registerPlugin('Opener') : null;
 const openOut = (url) => (native ? Opener.openUrl({ url }).catch(() => window.open(url, '_blank')) : window.open(url, '_blank', 'noopener'));
+/**
+ * Acefile menahan server pemindahan dengan pemeriksaan anti-bot, tapi halamannya terbuka biasa dari HP.
+ * Jadi di HP link Acefile dibuka dulu untuk mengambil file Google Drive di baliknya, lalu link Drive itu yang dikirim.
+ * Kalau tidak bisa (web, atau HP juga ditahan), link Acefile dikirim apa adanya dan server memberi alasannya.
+ */
+async function acefileViaHp(u) {
+  const c = classify(u);
+  if (!native || c?.kind !== 'acefile') return u;
+  try {
+    const r = await CapacitorHttp.get({ url: c.url, responseType: 'text', connectTimeout: 15000, readTimeout: 20000 });
+    let id = acefileFromHtml(typeof r.data === 'string' ? r.data : '');
+    const num = /\/f\/(\d+)/.exec(c.url)?.[1];
+    if (!id && num) {
+      const j = await CapacitorHttp.get({ url: `https://acefile.co/service/resource_check/${num}/`, headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: c.url }, responseType: 'json', connectTimeout: 15000, readTimeout: 20000 });
+      const d = typeof j.data === 'string' ? (() => { try { return JSON.parse(j.data); } catch { return null; } })() : j.data;
+      if (typeof d?.data === 'string' && /^[\w-]{10,}$/.test(d.data)) id = d.data;
+    }
+    return id ? `https://drive.google.com/file/d/${id}/view` : u;
+  } catch {
+    return u;
+  }
+}
 const BASE = (import.meta.env.VITE_UPDATE_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '');
 const KEY = 'awk_tkey';
 const LS = {
@@ -207,7 +229,7 @@ export function openPindah(h) {
     body().innerHTML = `
       ${serverLine()}
       <form class="pform" id="pf">
-        <label for="plk">Tempel link Google Drive, OneDrive, Mega, Dropbox, Pixeldrain, atau link unduhan langsung. Link folder ikut dengan semua subfoldernya.</label>
+        <label for="plk">Tempel link Google Drive, OneDrive, Mega, Acefile, MediaFire, Dropbox, Pixeldrain, atau link unduhan langsung. Link folder ikut dengan semua subfoldernya.</label>
         <textarea id="plk" rows="3" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false">${esc(draft)}</textarea>
         <div id="pchips" class="pchips"></div>
         <input id="pnm" placeholder="Nama baru (opsional)" maxlength="120" value="${esc(nm)}">
@@ -332,13 +354,14 @@ export function openPindah(h) {
     const ta = body().querySelector('#plk');
     // Lebih dari 20 link (atau link yang sangat panjang): sebagian dikirim sekarang, sisanya tetap di kotak.
     // Dulu sisanya dibuang diam-diam, dan catatan yang terlalu panjang dipangkas jadi 5 link di tengah jalan.
-    const { take: links, rest } = takeBatch(splitLinks(ta.value, 500));
-    if (!links.length) return toast('Tempel minimal satu link');
-    const bad = links.filter((u) => !classify(u));
+    const { take: picked, rest } = takeBatch(splitLinks(ta.value, 500));
+    if (!picked.length) return toast('Tempel minimal satu link');
+    const bad = picked.filter((u) => !classify(u));
     if (bad.length) return toast(bad.length === 1 ? 'Ada link yang belum didukung. Mega perlu link lengkap dengan kuncinya (#…).' : `${bad.length} link belum didukung`);
     const go = body().querySelector('#pgo');
     go.disabled = true;
     try {
+      const links = picked.some((u) => classify(u)?.kind === 'acefile') ? await Promise.all(picked.map(acefileViaHp)) : picked;
       const j = await remote('addJob', { links, name: body().querySelector('#pnm').value.trim(), parent: h.folder.id, where: h.folder.name });
       jobs.unshift(j);
       ta.value = rest.join('\n');

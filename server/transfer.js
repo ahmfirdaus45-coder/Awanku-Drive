@@ -12,7 +12,7 @@ import tg from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { Drive, speedText } from './drive.js';
 import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
-import { shortLink } from './links.js';
+import { shortLink, classify } from './links.js';
 import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
@@ -38,6 +38,12 @@ const UP_WORKERS = Number(env.AWK_UP_WORKERS || 16);
 const HELPER_WORKERS = Number(env.AWK_UP_WORKERS2 || 48); // batas atas untuk akun pengunggah kedua (naik bertahap) // bagian file yang dikirim bersamaan (dibagi ke semua sambungan)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Log repo publik terbuka untuk umum: nama file ditulis lewat samar(), sisanya disaring bersih()
+/** Nama baru dari pengguna tanpa ekstensi: ekstensi file aslinya dipertahankan (mis. "Film" -> "Film.mkv"). */
+function withExt(nm, orig) {
+  if (/\.[a-z0-9]{2,5}$/i.test(nm)) return nm;
+  const ext = /\.[a-z0-9]{2,5}$/i.exec(orig || '')?.[0];
+  return ext ? nm + ext : nm;
+}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a.map((x) => bersih(x)));
 const elapsed = () => Date.now() - T0;
 
@@ -223,15 +229,20 @@ async function processJob(drive, d) {
       try {
         src = await resolveLink(link, { gkey, gauth, tmp: path.join(WORK, 'meta'), signal: hard.signal, log });
       } catch (e) {
+        if (hard.signal.aborted) return 'waktu';
         failures.push({ n: shortLink(link), e: e.message });
         tally();
+        // Alamat link tidak ditulis (log repo publik), cukup jenisnya
+        { const c = classify(link); log(`Gagal membaca link ${c?.kind === 'direct' ? 'unduhan langsung' : c?.label || ''} -`, bersih(e.message)); }
         continue;
       }
       if (src.note && !d.notes?.includes(src.note)) d.notes = [...(d.notes || []), src.note];
       // Nama dari pengguna dipakai untuk folder utama (satu link) atau nama file (satu file)
-      const title = single && src.folder && d.name ? d.name : src.title;
-      if (single && src.folder) d.n = title;
-      const base = src.folder && !src.bulk ? await folderFor(dest0, [clipName(title)]) : dest0;
+      // Folder yang isinya cuma satu file (mis. link berbagi satu video): file langsung ke folder tujuan, tanpa folder baru
+      const flat = src.folder && !src.bulk && src.entries.length === 1 && !src.entries[0].rel?.length;
+      const title = single && src.folder && !flat && d.name ? d.name : src.title;
+      if (single && src.folder && !flat) d.n = title;
+      const base = src.folder && !src.bulk && !flat ? await folderFor(dest0, [clipName(title)]) : dest0;
       total += src.entries.length;
       totalB += src.entries.reduce((a, e) => a + (e.size || 0), 0);
       d.ft = Math.max(d.ft || 0, total);
@@ -318,10 +329,11 @@ async function processJob(drive, d) {
 
         for (const f of files) {
           if (job.cancelled) break;
-          const rel = src.bulk ? f.rel : e.rel;
+          // Mega: satu file (walau dari link folder) langsung ke folder tujuan
+          const rel = src.bulk ? (files.length === 1 ? [] : f.rel) : e.rel;
           const fid = await folderFor(base, rel.map(clipName));
           let name = files.length === 1 && e.name ? e.name : f.name;
-          if (single && files.length === 1 && src.entries.length === 1 && d.name) name = d.name;
+          if (single && files.length === 1 && src.entries.length === 1 && d.name) name = withExt(d.name, name);
           if (!hasKnownExt(name)) {
             // Nama tanpa ekstensi (umum dari Google Drive): beri ekstensi dari isi file, misalnya .mkv atau .jpg
             const fixed = nameWithExt(name, await readHead(f.abs));

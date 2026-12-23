@@ -30,7 +30,7 @@ export function splitLinks(text, max = 20) {
 
 /**
  * Jenis link -> { kind, url, label }.
- * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | direct (Dropbox & Pixeldrain diubah jadi link langsung)
+ * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | acefile | mediafire | mediafire-folder | direct (Dropbox & Pixeldrain diubah jadi link langsung)
  */
 export function classify(input) {
   let u;
@@ -42,7 +42,9 @@ export function classify(input) {
     const folder = /\/folders\/([\w-]{10,})/.exec(u.pathname);
     if (folder) return { kind: 'gdrive-folder', url: `https://drive.google.com/drive/folders/${folder[1]}`, label: 'Google Drive (folder)' };
     const id = /\/d\/([\w-]{10,})/.exec(u.pathname)?.[1] || u.searchParams.get('id');
-    if (id && /^[\w-]{10,}$/.test(id)) return { kind: 'gdrive', url: `https://drive.google.com/uc?id=${id}`, label: 'Google Drive' };
+    // resourcekey: file lama yang dibagikan lewat link perlu kunci ini, kalau tidak Google menjawab "tidak ditemukan"
+    const rk = u.searchParams.get('resourcekey');
+    if (id && /^[\w-]{10,}$/.test(id)) return { kind: 'gdrive', url: `https://drive.google.com/uc?id=${id}${rk && /^[\w-]+$/.test(rk) ? `&resourcekey=${rk}` : ''}`, label: 'Google Drive' };
     return null;
   }
   if (host === '1drv.ms' || host === 'onedrive.live.com' || host === 'my.microsoftpersonalcontent.com') {
@@ -57,6 +59,17 @@ export function classify(input) {
     // Kunci ada di bagian # (tidak pernah dikirim ke server Mega oleh browser, tapi dipakai megadl)
     if (!u.hash || u.hash.length < 10) return null;
     return { kind: 'mega', url: u.href, label: /\/folder\//.test(u.pathname) || /^#F!/.test(u.hash) ? 'Mega (folder)' : 'Mega' };
+  }
+  if (host === 'acefile.co' || host.endsWith('.acefile.co')) {
+    // Acefile cuma pembungkus: isinya file Google Drive. ID Drive-nya dibaca dari halaman Acefile di server.
+    const id = /^\/(?:f|player|download)\/(\w+)/.exec(u.pathname)?.[1];
+    if (id) return { kind: 'acefile', url: `https://acefile.co/f/${id}`, label: 'Acefile' };
+    return null;
+  }
+  if (host === 'mediafire.com' || host.endsWith('.mediafire.com')) {
+    if (/^download\d*\./.test(host)) return { kind: 'direct', url: u.href, label: 'MediaFire' };
+    if (/^\/(?:file|file_premium|view|download)\//.test(u.pathname) || /^\/\?\w+$/.test(u.pathname + u.search)) return { kind: 'mediafire', url: u.href, label: 'MediaFire' };
+    if (/^\/folder\//.test(u.pathname)) return { kind: 'mediafire-folder', url: u.href, label: 'MediaFire (folder)' };
   }
   if (host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
     u.searchParams.delete('dl');
@@ -90,4 +103,26 @@ export function nameFromUrl(input) {
   } catch {
     return '';
   }
+}
+
+/** Buka kode JavaScript yang dipadatkan "eval(function(p,a,c,k,e,d)...)" (dipakai Acefile untuk menyimpan ID Drive). */
+export function unpack(js) {
+  const m = /\}\s*\(\s*'((?:\\'|[^'])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:\\'|[^'])*)'\.split\('\|'\)/s.exec(js);
+  if (!m) return '';
+  const p = m[1].replace(/\\'/g, "'"), a = Number(m[2]), k = m[4].split('|');
+  const digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const dec = (w) => { let n = 0; for (const ch of w) { const v = digits.indexOf(ch); if (v < 0 || v >= a) return -1; n = n * a + v; } return n; };
+  return p.replace(/\b\w+\b/g, (w) => { const i = dec(w); return i >= 0 && k[i] ? k[i] : w; });
+}
+
+/** ID file Google Drive dari isi halaman Acefile (disimpan dalam kode padat sebagai "code":"<base64>"), atau ''. */
+export function acefileFromHtml(html) {
+  for (const ev of String(html || '').match(/eval\(function\(p,a,c,k,e,[dr]\)[\s\S]*?\.split\('\|'\)[^)]*\)\)/g) || []) {
+    const code = /"code"\s*:\s*"([\w+/=]+)"/.exec(unpack(ev))?.[1];
+    if (!code) continue;
+    let g = '';
+    try { g = atob(code); } catch {}
+    if (/^[\w-]{10,}$/.test(g)) return g;
+  }
+  return '';
 }

@@ -3,7 +3,7 @@ import { samar } from './samar.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { classify, nameFromUrl } from './links.js';
+import { classify, nameFromUrl, acefileFromHtml } from './links.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GAPI = 'https://www.googleapis.com/drive/v3';
@@ -90,7 +90,7 @@ export async function aria2(url, dir, { name, signal, onProg, conns = 16, header
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Batas unduhan sumber tercapai');
       const http = /status=(\d{3})/.exec(r.out)?.[1];
-      throw Object.assign(new Error(http ? `Server sumber menolak (HTTP ${http})` : `Unduhan gagal: ${lastLine(r.out)}`), { http: http ? Number(http) : 0 });
+      throw Object.assign(new Error(http ? `Server sumber menolak (HTTP ${http})` : `Unduhan gagal: ${aria2Err(r.out)}`), { http: http ? Number(http) : 0 });
     }
   } finally {
     stop();
@@ -106,7 +106,7 @@ export async function gdown(id, dir, { signal, onProg } = {}) {
     if (signal?.aborted) throw new Error('CANCELLED');
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Google membatasi unduhan file ini untuk sementara');
-      if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw new Error('File Google Drive tidak dibagikan publik ("siapa saja yang punya link")');
+      if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw new Error('File Google Drive ini tidak dibuka untuk "Siapa saja yang memiliki link", dan akun Google yang disambungkan juga tidak diberi akses. Minta pemiliknya membuka akses link, atau membagikannya ke akun Google kamu.');
       throw new Error(`Unduhan Google Drive gagal: ${lastLine(r.out)}`);
     }
   } finally {
@@ -130,6 +130,19 @@ export async function megadl(url, dir, { signal, onProg } = {}) {
   }
 }
 
+/** Alasan galat aria2 yang bisa dibaca (baris terakhirnya cuma "If there are any errors, then see the log file"). */
+export function aria2Err(out) {
+  const lines = String(out || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  const hit = [...lines].reverse().find((l) => /errorCode=|Exception|status=|Name or service not known|SSL|certificate|timed? ?out|refused/i.test(l));
+  if (!hit) return lastLine(out);
+  const msg = /errorCode=\d+\s+(.*)$/.exec(hit)?.[1] || hit;
+  if (/Name or service not known|Could not resolve/i.test(msg)) return 'alamat server sumber tidak ditemukan (situsnya mati atau link salah)';
+  if (/timed? ?out/i.test(msg)) return 'server sumber tidak menjawab (waktu habis)';
+  if (/SSL|certificate/i.test(msg)) return 'sambungan aman ke server sumber gagal';
+  if (/refused/i.test(msg)) return 'server sumber menolak sambungan';
+  return msg.replace(/URI=\S+/g, '').replace(/\[[^\]]*\.cc:\d+\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
 const lastLine = (s) => String(s || '').trim().split('\n').filter(Boolean).pop()?.slice(0, 200) || 'tidak diketahui';
 
 // ---------- Google Drive API ----------
@@ -141,8 +154,9 @@ const credOf = (x) => (typeof x === 'string' ? { key: x } : x || {});
 export async function gAccess(x) {
   const c = credOf(x);
   const tok = c.auth ? await c.auth() : null;
-  if (tok) return { qs: '', headers: { Authorization: `Bearer ${tok}` }, tok };
-  if (c.key) return { qs: `&key=${encodeURIComponent(c.key)}`, headers: {}, tok: null };
+  const rk = c.rk ? { 'X-Goog-Drive-Resource-Keys': c.rk } : {};
+  if (tok) return { qs: '', headers: { Authorization: `Bearer ${tok}`, ...rk }, tok };
+  if (c.key) return { qs: `&key=${encodeURIComponent(c.key)}`, headers: rk, tok: null };
   return null;
 }
 
@@ -209,7 +223,7 @@ async function gapiFetch(id, name, x, dir, o = {}) {
     if (!acc) throw new Error('Tidak ada kunci atau login Google');
     const url = `${GAPI}/files/${id}?alt=media&supportsAllDrives=true&acknowledgeAbuse=true${acc.qs}`;
     try {
-      await aria2(url, dir, { ...o, name, headers: acc.tok ? [`Authorization: Bearer ${acc.tok}`] : [], cont: a > 0 });
+      await aria2(url, dir, { ...o, name, headers: Object.entries(acc.headers).map(([k, v]) => `${k}: ${v}`), cont: a > 0 });
       return;
     } catch (e) {
       if (e.quota || o.signal?.aborted) throw e;
@@ -286,17 +300,42 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
     };
   }
   if (c.kind === 'gdrive') {
-    const id = new URL(c.url).searchParams.get('id');
+    const q = new URL(c.url).searchParams;
+    const id = q.get('id');
+    const fc = q.get('resourcekey') ? { ...cred, rk: `${id}/${q.get('resourcekey')}` } : cred;
     let name = null, size = null;
-    if (await gAccess(cred)) {
-      const m = await gMeta(id, cred, { signal });
-      if (m.mimeType === GFOLDER) return resolveLink(`https://drive.google.com/drive/folders/${id}`, { gkey, gauth, tmp, signal, log });
-      name = m.name;
-      size = m.size != null ? Number(m.size) : null;
-      if (m.mimeType.startsWith('application/vnd.google-apps.')) throw new Error('Dokumen Google (Docs/Sheets) tidak bisa diunduh sebagai file');
+    if (await gAccess(fc)) {
+      let m = null;
+      try {
+        m = await gMeta(id, fc, { signal });
+      } catch (e) {
+        // Akun yang disambungkan tidak melihat file ini (mis. file publik lama yang perlu kunci link):
+        // tetap dicoba lewat unduhan publik, tidak langsung gagal
+        if (e.quota || signal?.aborted) throw e;
+        log(`Data file Google Drive tidak terbaca lewat login (${e.message}), dicoba lewat unduhan publik`);
+      }
+      if (m?.mimeType === GFOLDER) return resolveLink(`https://drive.google.com/drive/folders/${id}`, { gkey, gauth, tmp, signal, log });
+      if (m) {
+        name = m.name;
+        size = m.size != null ? Number(m.size) : null;
+        if (m.mimeType.startsWith('application/vnd.google-apps.')) throw new Error('Dokumen Google (Docs/Sheets) tidak bisa diunduh sebagai file');
+      }
     }
-    return { title: name || 'File Google Drive', folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, cred, dir, o) }] };
+    const title = name || 'File Google Drive';
+    return { title, folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, fc, dir, o) }] };
   }
+  if (c.kind === 'acefile') {
+    const id = await acefileDrive(c.url, { signal });
+    return resolveLink(`https://drive.google.com/file/d/${id}/view`, { gkey, gauth, tmp, signal, log });
+  }
+  if (c.kind === 'mediafire') {
+    return {
+      title: nameFromUrl(c.url.replace(/\/file\/?$/, '')) || 'File MediaFire',
+      folder: false,
+      entries: [{ key: `f:${c.url}`, rel: [], name: null, size: null, fetch: async (dir, o) => { const url = await mediafireUrl(c.url, o); await aria2(url, dir, o); const files = await walk(dir); await notWebPage(files, c); return files; } }],
+    };
+  }
+  if (c.kind === 'mediafire-folder') throw new Error('Folder MediaFire belum didukung. Tempel link tiap file MediaFire-nya.');
   if (c.kind === 'onedrive') return oneDrive(link, { signal, log });
   if (c.kind === 'sharepoint') return sharePoint(link, { signal, log });
   if (c.kind === 'mega') {
@@ -315,6 +354,43 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
     folder: false,
     entries: [{ key: `u:${c.url}`, rel: [], name: null, size: null, fetch: async (dir, o) => { await aria2(c.url, dir, o); const files = await walk(dir); await notWebPage(files, c); return files; } }],
   };
+}
+
+// ---------- Acefile & MediaFire ----------
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+
+async function page(url, { signal, f = fetch } = {}) {
+  const r = await f(url, { signal, headers: { 'User-Agent': UA, Accept: 'text/html,*/*' } });
+  const text = await r.text();
+  return { r, text };
+}
+
+/** ID file Google Drive di balik link Acefile. */
+export async function acefileDrive(link, { signal, f = fetch } = {}) {
+  const id = /\/f\/(\w+)/.exec(link)?.[1];
+  const { r, text } = await page(link, { signal, f });
+  if (r.status === 404 || /file (?:not found|has been removed|tidak ditemukan)/i.test(text)) throw new Error('File Acefile tidak ditemukan atau sudah dihapus');
+  const g = acefileFromHtml(text);
+  if (g) return g;
+  if (/^\d+$/.test(id || '')) {
+    const r2 = await f(`https://acefile.co/service/resource_check/${id}/`, { signal, headers: { 'User-Agent': UA, Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Referer: link } });
+    const j = await r2.json().catch(() => null);
+    if (typeof j?.data === 'string' && /^[\w-]{10,}$/.test(j.data)) return j.data;
+  }
+  if (r.status === 403 || /cf-chl|challenge-platform|Just a moment/i.test(text)) throw new Error('Acefile menahan server pemindahan dengan pemeriksaan anti-bot. Tempel link Acefile dari aplikasi Awanku Drive di HP (versi terbaru): HP akan mengambil link Google Drive di baliknya lebih dulu.');
+  throw new Error('Halaman Acefile tidak memuat file Google Drive yang bisa dibaca (mungkin file dihapus atau formatnya berubah)');
+}
+
+/** Alamat unduhan langsung dari halaman file MediaFire (berlaku sebentar, diambil tepat sebelum mengunduh). */
+export async function mediafireUrl(link, { signal, f = fetch } = {}) {
+  const { r, text } = await page(link, { signal, f });
+  if (r.status === 404 || /error\.php|file (?:has been )?(?:removed|deleted)|invalid or deleted/i.test(r.url + text.slice(0, 20000))) throw new Error('File MediaFire tidak ditemukan atau sudah dihapus');
+  const btn = /<a[^>]+id="downloadButton"[^>]*>/i.exec(text)?.[0] || '';
+  const scr = /data-scrambled-url="([^"]+)"/.exec(btn)?.[1];
+  if (scr) { const u = Buffer.from(scr, 'base64').toString('utf8'); if (/^https:\/\/download\d*\.mediafire\.com\//.test(u)) return u; }
+  const href = /href="(https:\/\/download\d*\.mediafire\.com\/[^"]+)"/.exec(btn || text)?.[1];
+  if (href) return href.replace(/&amp;/g, '&');
+  throw new Error('Halaman MediaFire tidak memberi alamat unduhan (mungkin file pribadi atau diminta verifikasi)');
 }
 
 async function gfetch(id, name, cred, dir, o = {}) {
