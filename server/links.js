@@ -30,7 +30,7 @@ export function splitLinks(text, max = 20) {
 
 /**
  * Jenis link -> { kind, url, label }.
- * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | direct (Dropbox & Pixeldrain diubah jadi link langsung)
+ * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | acefile | mediafire | mediafire-folder | direct (Dropbox & Pixeldrain diubah jadi link langsung)
  */
 export function classify(input) {
   let u;
@@ -42,7 +42,9 @@ export function classify(input) {
     const folder = /\/folders\/([\w-]{10,})/.exec(u.pathname);
     if (folder) return { kind: 'gdrive-folder', url: `https://drive.google.com/drive/folders/${folder[1]}`, label: 'Google Drive (folder)' };
     const id = /\/d\/([\w-]{10,})/.exec(u.pathname)?.[1] || u.searchParams.get('id');
-    if (id && /^[\w-]{10,}$/.test(id)) return { kind: 'gdrive', url: `https://drive.google.com/uc?id=${id}`, label: 'Google Drive' };
+    // resourcekey: file lama yang dibagikan lewat link perlu kunci ini, kalau tidak Google menjawab "tidak ditemukan"
+    const rk = u.searchParams.get('resourcekey');
+    if (id && /^[\w-]{10,}$/.test(id)) return { kind: 'gdrive', url: `https://drive.google.com/uc?id=${id}${rk && /^[\w-]+$/.test(rk) ? `&resourcekey=${rk}` : ''}`, label: 'Google Drive' };
     return null;
   }
   if (host === '1drv.ms' || host === 'onedrive.live.com' || host === 'my.microsoftpersonalcontent.com') {
@@ -57,6 +59,17 @@ export function classify(input) {
     // Kunci ada di bagian # (tidak pernah dikirim ke server Mega oleh browser, tapi dipakai megadl)
     if (!u.hash || u.hash.length < 10) return null;
     return { kind: 'mega', url: u.href, label: /\/folder\//.test(u.pathname) || /^#F!/.test(u.hash) ? 'Mega (folder)' : 'Mega' };
+  }
+  if (host === 'acefile.co' || host.endsWith('.acefile.co')) {
+    // Acefile cuma pembungkus: isinya file Google Drive. ID Drive-nya dibaca dari halaman Acefile di server.
+    const id = /^\/(?:f|player|download)\/(\w+)/.exec(u.pathname)?.[1];
+    if (id) return { kind: 'acefile', url: `https://acefile.co/f/${id}`, label: 'Acefile' };
+    return null;
+  }
+  if (host === 'mediafire.com' || host.endsWith('.mediafire.com')) {
+    if (/^download\d*\./.test(host)) return { kind: 'direct', url: u.href, label: 'MediaFire' };
+    if (/^\/(?:file|file_premium|view|download)\//.test(u.pathname) || /^\/\?\w+$/.test(u.pathname + u.search)) return { kind: 'mediafire', url: u.href, label: 'MediaFire' };
+    if (/^\/folder\//.test(u.pathname)) return { kind: 'mediafire-folder', url: u.href, label: 'MediaFire (folder)' };
   }
   if (host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
     u.searchParams.delete('dl');

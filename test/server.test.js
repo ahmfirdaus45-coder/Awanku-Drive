@@ -438,3 +438,35 @@ test('takeBatch: paling banyak 20 link, muat di catatan, sisanya tidak dibuang',
   assert.equal(kept.length, b.take.length);
   assert.ok(jobText(j).length <= 4000);
 });
+
+test('Acefile, MediaFire, dan resourcekey Google Drive dikenali', () => {
+  assert.deepEqual(classify('https://acefile.co/f/12345678/naruto-01-mkv'), { kind: 'acefile', url: 'https://acefile.co/f/12345678', label: 'Acefile' });
+  assert.equal(classify('https://acefile.co/player/987654').kind, 'acefile');
+  assert.equal(classify('https://acefile.co/'), null);
+  assert.equal(classify('https://www.mediafire.com/file/abc123xyz/video.mp4/file').kind, 'mediafire');
+  assert.equal(classify('https://www.mediafire.com/folder/abc123/Anime').kind, 'mediafire-folder');
+  assert.equal(classify('https://download1234.mediafire.com/x/abc/video.mp4').kind, 'direct');
+  assert.equal(classify('https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?resourcekey=0-AbC_d').url, 'https://drive.google.com/uc?id=1AbCdEfGhIjKlMn&resourcekey=0-AbC_d');
+});
+
+test('unpack membuka kode padat Acefile dan acefileDrive membaca ID Drive', async () => {
+  const { unpack, acefileDrive, mediafireUrl, aria2Err } = await import('../server/sources.js');
+  const code = Buffer.from('1AbCdEfGhIjKlMnOpQ').toString('base64');
+  const packed = `eval(function(p,a,c,k,e,d){return p}('0 1={"2":"${code}"};',3,3,'var|cfg|code'.split('|'),0,{}))`;
+  assert.match(unpack(packed), /var cfg=\{"code":"/);
+  const html = `<html><body><script>${packed}</script></body></html>`;
+  const f1 = async () => ({ status: 200, url: 'x', text: async () => html });
+  assert.equal(await acefileDrive('https://acefile.co/f/123', { f: f1 }), '1AbCdEfGhIjKlMnOpQ');
+  // Tanpa kode di halaman: pakai resource_check
+  const f2 = async (u) => (u.includes('resource_check') ? { status: 200, json: async () => ({ data: '1ZyXwVuTsRqPoNm' }) } : { status: 200, url: u, text: async () => '<html>kosong</html>' });
+  assert.equal(await acefileDrive('https://acefile.co/f/123', { f: f2 }), '1ZyXwVuTsRqPoNm');
+  const f3 = async (u) => (u.includes('resource_check') ? { status: 403, json: async () => { throw new Error('x'); } } : { status: 403, url: u, text: async () => 'Just a moment...' });
+  await assert.rejects(acefileDrive('https://acefile.co/f/123', { f: f3 }), /anti-bot/);
+  const mf = async (u) => ({ status: 200, url: u, text: async () => `<a class="input popsok" aria-label="Download file" href="https://download2399.mediafire.com/ab/cd/video.mp4" id="downloadButton">` });
+  assert.equal(await mediafireUrl('https://www.mediafire.com/file/cd/video.mp4/file', { f: mf }), 'https://download2399.mediafire.com/ab/cd/video.mp4');
+  const scr = Buffer.from('https://download9.mediafire.com/z/v.mkv').toString('base64');
+  const mf2 = async (u) => ({ status: 200, url: u, text: async () => `<a href="javascript:void(0)" id="downloadButton" data-scrambled-url="${scr}">` });
+  assert.equal(await mediafireUrl('https://www.mediafire.com/file/z/v.mkv/file', { f: mf2 }), 'https://download9.mediafire.com/z/v.mkv');
+  assert.equal(aria2Err('12/23 [ERROR] CUID#7 - Download aborted. URI=https://a.b/c\nException: [AbstractCommand.cc:351] errorCode=1 URI=https://a.b/c\n  -> [SocketCore.cc:1019] errorCode=1 Failed to establish connection, cause: Connection refused\n\nIf there are any errors, then see the log file.'), 'server sumber menolak sambungan');
+  assert.equal(aria2Err('x\n  -> [HttpSkipResponseCommand.cc:239] errorCode=24 Authorization failed.\nIf there are any errors, then see the log file.'), 'Authorization failed.');
+});
