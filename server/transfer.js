@@ -472,9 +472,11 @@ async function main() {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
       // Kunci Gemini gratis (secret GEMINI_API_KEY) dipakai langsung dari GitHub; kalau tidak ada, lewat Vercel AI Gateway
       translate: env.GEMINI_API_KEY
-        ? makeGemini({ key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '' })
+        ? makeGemini({ key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '', onModel: (m, why) => log(`Gemini ${m} dilewati: ${why}`) })
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
+      // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
+      batch: env.GEMINI_API_KEY ? 150 : undefined,
     }).then((r) => {
       console.log(`AWK_SUBS ${bersih(JSON.stringify(r))}`);
       log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);

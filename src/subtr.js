@@ -182,9 +182,9 @@ export function fitAnswer(src, out) {
  * Terjemahkan isi subtitel `src` ({ text, ext }) lewat call({ lines, ctx, title }) -> { t: [...] } (dua permintaan
  * sekaligus). Hasil: isi file baru (SRT, atau ASS kalau sumbernya ASS). Dipakai aplikasi dan server.
  */
-export async function translateCues(src, call, { title = '', onProg } = {}) {
+export async function translateCues(src, call, { title = '', onProg, size = BATCH } = {}) {
   const texts = cueTexts(src.text, src.ext);
-  const parts = batches(texts);
+  const parts = batches(texts, size);
   const out = new Array(texts.length);
   let done = 0, next = 0;
   const worker = async () => {

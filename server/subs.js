@@ -112,7 +112,7 @@ async function readText(drive, f) {
  * Terjemahkan sebanyak mungkin dalam `budget` ms. translate(body) -> { t } memanggil /api/translate.
  * Hasil { done, none, failed, left, stopped }. Berhenti lebih awal kalau penerjemah menolak (mis. kredit AI habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle' }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch }) {
   const t0 = Date.now();
   const jobs = plan([...drive.files.values()]);
   log(`Subtitle: ${jobs.length} video belum punya subtitle Indonesia`);
@@ -137,7 +137,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       }
       const name = targetName(f.n, src.ext);
       if ([...drive.files.values()].some((x) => x.p === f.p && !x.t && x.n?.toLowerCase() === name.toLowerCase())) continue;
-      const text = await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, '') });
+      const text = await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
       const file = path.join(work, 'sub.' + src.ext);
       await fs.writeFile(file, text);
       await drive.uploadFile(file, { name, parent: f.p, mime: 'text/plain', signal });
