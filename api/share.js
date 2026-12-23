@@ -10,7 +10,7 @@
 // hanya ada di Vercel dan tidak pernah dikirim ke browser: unduhan dialirkan lewat fungsi ini.
 // Berhenti membagikan = pesan di channel itu dihapus, link langsung mati.
 import crypto from 'node:crypto';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { decodePayload, splitToken, sigText, sigEncode, BOT_MAX, dispo, expired } from '../server/sharelink.js';
 import { sameKey } from './transfer.js';
 
@@ -133,8 +133,9 @@ async function stream(req, res, info, tok, inline) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Robots-Tag', 'noindex');
   for (const h of ['content-length', 'content-range']) { const v = up.headers.get(h); if (v) res.setHeader(h, v); }
-  if (req.method === 'HEAD' || !up.body) return res.end();
-  Readable.fromWeb(up.body).on('error', () => res.destroy()).pipe(res);
+  if (req.method === 'HEAD' || !up.body) { up.body?.cancel().catch(() => {}); return res.end(); }
+  // pipeline: tiap geser video memutus permintaan lama; unduhan dari Telegram untuk permintaan itu ikut berhenti
+  pipeline(Readable.fromWeb(up.body), res, () => {});
 }
 
 export default async function handler(req, res) {
