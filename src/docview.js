@@ -87,6 +87,7 @@ export async function renderPdf(box, blob, { signal } = {}) {
       c.style.height = `${vp.height / dpr}px`;
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
       c.dataset.done = want;
+      if (i !== 1) page.cleanup();
     } catch (e) {
       if (!signal?.aborted) console.error('pdf page', i, e);
     } finally {
@@ -97,7 +98,14 @@ export async function renderPdf(box, blob, { signal } = {}) {
   const seen = new Set();
   const obs = new IntersectionObserver((ents) => {
     for (const e of ents) {
-      if (e.isIntersecting) { seen.add(e.target); draw(e.target); } else seen.delete(e.target);
+      if (e.isIntersecting) { seen.add(e.target); draw(e.target); }
+      else {
+        seen.delete(e.target);
+        // Halaman yang jauh dari layar dilepas gambarnya (sekitar 20 MB per halaman); ukuran tampilnya tetap,
+        // jadi gulir tidak melompat. PDF ratusan halaman tidak lagi membuat app kehabisan memori.
+        const c = e.target;
+        if (!busy.has(c) && c.width) { c.width = 0; c.height = 0; c.dataset.done = ''; }
+      }
     }
     const vis = [...seen].map((c) => +c.dataset.p).sort((a, b) => a - b);
     if (vis.length) label.textContent = `${vis[0]} / ${n}`;
