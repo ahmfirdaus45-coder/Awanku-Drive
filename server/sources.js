@@ -59,10 +59,18 @@ export async function walk(dir, rel = []) {
   return out;
 }
 
-async function dirSize(dir) {
-  let n = 0;
-  for (const f of await walk(dir)) { try { const st = await fs.stat(f.abs); n += Math.min(st.size, st.blocks * 512); } catch {} } // blocks: aria2 menulis melompat, ukuran file bisa sudah penuh padahal isinya belum
-  return n;
+/** Isi folder unduhan: byte yang sudah tertulis, dan tanda yang berubah setiap ada tulisan apa pun ke file. */
+async function dirState(dir) {
+  let bytes = 0, size = 0, mtime = 0;
+  for (const f of await walk(dir)) {
+    try {
+      const st = await fs.stat(f.abs);
+      bytes += Math.min(st.size, st.blocks * 512); // aria2 menulis melompat: ukuran file bisa sudah penuh padahal isinya belum
+      size += st.size;
+      mtime = Math.max(mtime, st.mtimeMs);
+    } catch {}
+  }
+  return { bytes, mark: `${bytes}:${size}:${mtime}` };
 }
 
 /**
@@ -71,14 +79,14 @@ async function dirSize(dir) {
  */
 export function watch(dir, { signal, onProg, stall = STALL, step = 3000 } = {}) {
   const ac = new AbortController();
-  let stop = false, last = -1, at = Date.now();
+  let stop = false, last = '', at = Date.now();
   (async () => {
     while (!stop) {
       await sleep(step);
       if (stop) return;
-      const n = await dirSize(dir).catch(() => 0);
-      if (n !== last) { last = n; at = Date.now(); } else if (Date.now() - at > stall) { ac.abort(); return; }
-      onProg?.(n);
+      const { bytes, mark } = await dirState(dir);
+      if (mark !== last) { last = mark; at = Date.now(); } else if (Date.now() - at > stall) { ac.abort(); return; }
+      onProg?.(bytes);
     }
   })();
   return {
