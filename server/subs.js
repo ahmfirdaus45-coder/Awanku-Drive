@@ -185,6 +185,9 @@ export async function translateAll(drive, { budget, translate, log = console.log
     if (stopped && (subs.length || !MP4.test(f.n))) { wait++; continue; }
     tell({ cur: { n: f.n, ph: 'cek' } });
     try {
+      // Hasilnya sudah ada di folder itu walau tidak dikenali dari namanya: tandai, jangan baca videonya lagi. Dulu video
+      // seperti ini dibaca penuh (~7 menit) tiap server menyala, tanpa hasil.
+      if (['srt', 'ass', 'ssa'].some((x) => exists(f, targetName(f.n, x)))) { await drive.setMeta(f, { sb: 2 }); step('none', f.n); await sleep(gap); continue; }
       let src = null;
       if (subs.length) {
         const L = [];
@@ -200,7 +203,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
         if (!src) { await drive.setMeta(f, { sb: 1 }); none++; step('none', f.n); log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
       const name = targetName(f.n, src.ext);
-      if (exists(f, name)) { step('none', f.n); continue; }
+      if (exists(f, name)) { await drive.setMeta(f, { sb: 2 }); step('none', f.n); continue; }
       const text = src.indo ? buildFile(src.text, src.ext, []) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
       await upload(f, name, src.ext, text);
       done++;
@@ -225,7 +228,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       if (stopped || left() <= 0 || signal?.aborted) break;
       const f = ij[i];
       const name = targetName(f.n, 'srt');
-      if (exists(f, name)) { step('none', f.n); continue; }
+      if (exists(f, name)) { await drive.setMeta(f, { si: 2 }).catch(() => {}); step('none', f.n); continue; }
       tell({ cur: { n: f.n, ph: 'gambar' } });
       try {
         const r = await readImageSub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, onProg: prog(f.n, 'gambar') });
@@ -260,7 +263,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   }
   await fs.rm(work, { recursive: true, force: true });
   const rest = jobs.length - k + wait + img.left;
-  tell({ st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
+  tell({ ...countSubs([...drive.files.values()]), st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
   return { done, none, failed, left: jobs.length - k + wait, stopped, img, status: S };
 }
 

@@ -52,3 +52,15 @@ test('tanda dari server tidak mengubah tanggal Diubah; ganti nama mengubahnya', 
   await d.setMeta(f, { sb: 1 }); assert.equal(f.meta.e, 5);
   await d.setMeta(f, { n: 'b.mkv' }); assert.ok(f.meta.e > 5);
 });
+test('subtitle hasil sudah ada tapi tidak dikenali: ditandai tanpa membaca videonya', async () => {
+  const { targetName } = await import('../src/subtr.js').then((m) => (m.targetName ? m : import('../src/autosub.js')));
+  const v = F('v', 'A.mkv'), t = { ...F('s', targetName('A.mkv', 'ass')), p: 'root' };
+  const files = new Map([['v', v]]);
+  const asli = [...files.values()];
+  let baca = 0; const mark = [];
+  // muncul di folder setelah daftar kerja dibuat (atau tidak dikenali): plan() tidak melihatnya
+  let n = 0; files.values = function () { return (n++ < 3 ? asli : [...asli, t])[Symbol.iterator](); };
+  const drive = { files, peer: 'x', client: { getMessages: async () => { baca++; return []; }, async *iterDownload() { baca++; }, invoke: async () => { baca++; } }, setMeta: async (f, p) => { mark.push(p); }, uploadFile: async () => {} };
+  await translateAll(drive, { budget: 5000, gap: 0, log: () => {}, work: '/tmp/awk-test-status2', translate: async () => { throw new Error('tidak boleh dipanggil'); } });
+  assert.deepEqual(mark, [{ sb: 2 }]); assert.equal(baca, 0);
+});
