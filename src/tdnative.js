@@ -151,6 +151,39 @@ export async function tdInfo(it) {
   try { return await tg.remote('tdInfo', it.id); } catch { return null; }
 }
 
+let saveSeq = 0;
+let saveWired = null;
+const saveProg = new Map();
+
+/**
+ * Simpan file ke Documents/<path> lewat TDLib (native). Hasil { where, uri }, atau null kalau mesin native
+ * belum siap (pemanggil memakai cara lama). Batal lewat signal (error 'CANCELLED').
+ */
+export async function tdSave(item, path, onProg, signal) {
+  const info = await tdInfo(item);
+  if (!info) return null;
+  if (!saveWired) {
+    saveWired = TD.addListener('save', ({ jid, done, total }) => saveProg.get(jid)?.(total ? Math.min(1, done / total) : 0));
+  }
+  await saveWired;
+  const jid = `s${Date.now()}_${++saveSeq}`;
+  saveProg.set(jid, (p) => onProg?.(p));
+  const stop = () => TD.cancelSave({ jid }).catch(() => {});
+  signal?.addEventListener('abort', stop);
+  try {
+    if (signal?.aborted) throw new Error('CANCELLED');
+    const r = await TD.save({ jid, chan: info.chan, parts: info.parts, path });
+    onProg?.(1);
+    return { where: r.where, uri: r.uri };
+  } catch (e) {
+    if (signal?.aborted || /CANCELLED/.test(e?.message || '')) throw new Error('CANCELLED');
+    throw e;
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    saveProg.delete(jid);
+  }
+}
+
 export async function tdLogout() {
   if (!TD) return;
   try { await TD.logout(); } catch {}

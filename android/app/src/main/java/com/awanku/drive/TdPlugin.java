@@ -5,7 +5,15 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import android.net.Uri;
+import android.os.Environment;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.drinkless.tdlib.TdApi;
@@ -21,6 +29,9 @@ import org.drinkless.tdlib.TdApi;
 public class TdPlugin extends Plugin implements Td.Listener {
 
     private final ExecutorService bg = Executors.newSingleThreadExecutor();
+    /** Unduhan ke perangkat (beberapa bisa berjalan bersamaan). */
+    private final ExecutorService dl = Executors.newFixedThreadPool(3);
+    private final Set<String> cancelled = ConcurrentHashMap.newKeySet();
     private Td td;
 
     @Override
@@ -33,6 +44,7 @@ public class TdPlugin extends Plugin implements Td.Listener {
     protected void handleOnDestroy() {
         if (td != null) td.removeListener(this);
         bg.shutdown();
+        dl.shutdown();
     }
 
     static String name(TdApi.AuthorizationState s) {
@@ -168,6 +180,161 @@ public class TdPlugin extends Plugin implements Td.Listener {
             }
             td.ensureChat(id);
         });
+    }
+
+    // ---------- unduh ke perangkat ----------
+
+    /**
+     * Simpan file Drive ke Documents/<path> lewat TDLib: tiap bagian diunduh ke cache TDLib lalu disalin
+     * (disambung) ke file tujuan, kemudian cache-nya dihapus. Progres dikirim lewat event "save".
+     * Data: { jid, chan, parts: [[msgId, size], ...], path }
+     */
+    @PluginMethod
+    public void save(PluginCall call) {
+        String jid = call.getString("jid", "");
+        String path = call.getString("path", "");
+        long chan;
+        long[] msgs;
+        long[] sizes;
+        try {
+            chan = Long.parseLong(call.getString("chan", "0"));
+            org.json.JSONArray ps = call.getArray("parts");
+            msgs = new long[ps.length()];
+            sizes = new long[ps.length()];
+            for (int i = 0; i < ps.length(); i++) {
+                org.json.JSONArray x = ps.getJSONArray(i);
+                msgs[i] = x.getLong(0);
+                sizes[i] = x.getLong(1);
+            }
+        } catch (Exception e) {
+            call.reject("Data file tidak lengkap");
+            return;
+        }
+        if (path.isEmpty() || path.contains("..") || msgs.length == 0) {
+            call.reject("Data file tidak lengkap");
+            return;
+        }
+        long total = 0;
+        for (long z : sizes) total += z;
+        final long fTotal = total;
+        dl.execute(() -> {
+            File out = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), path);
+            boolean ok = false;
+            try {
+                if (!td.ready()) throw new IOException("Mesin Telegram belum siap");
+                File dir = out.getParentFile();
+                if (dir != null && !dir.isDirectory() && !dir.mkdirs()) throw new IOException("Folder Documents tidak bisa dibuat");
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    long base = 0;
+                    for (int i = 0; i < msgs.length; i++) {
+                        TdApi.File f = td.messageFile(chan, msgs[i]);
+                        File local = fetchWhole(jid, f, base, fTotal);
+                        try (FileInputStream in = new FileInputStream(local)) {
+                            FileChannel src = in.getChannel();
+                            FileChannel dst = fos.getChannel();
+                            long n = src.size();
+                            long at = 0;
+                            while (at < n) at += src.transferTo(at, n - at, dst);
+                        }
+                        // Sudah tersimpan di Documents: cache TDLib untuk bagian ini tidak perlu lagi
+                        TdApi.DeleteFile del = new TdApi.DeleteFile();
+                        del.fileId = f.id;
+                        td.send(del, null);
+                        base += sizes[i];
+                    }
+                    fos.getFD().sync();
+                }
+                ok = true;
+                JSObject r = new JSObject();
+                r.put("uri", Uri.fromFile(out).toString());
+                r.put("where", "Documents/" + path);
+                call.resolve(r);
+            } catch (IOException e) {
+                call.reject(cancelled.contains(jid) ? "CANCELLED" : e.getMessage());
+            } catch (Throwable t) {
+                call.reject(String.valueOf(t.getMessage()));
+            } finally {
+                cancelled.remove(jid);
+                if (!ok) out.delete();
+            }
+        });
+    }
+
+    /** Unduh satu file utuh ke cache TDLib (menunggu sampai selesai), kirim progres. */
+    private File fetchWhole(String jid, TdApi.File f, long base, long total) throws IOException {
+        int id = f.id;
+        long lastDone = -1;
+        long lastChange = System.currentTimeMillis();
+        long lastEmit = 0;
+        int kicks = 0;
+        startDownload(id);
+        while (true) {
+            if (cancelled.contains(jid)) {
+                TdApi.CancelDownloadFile c = new TdApi.CancelDownloadFile();
+                c.fileId = id;
+                c.onlyIfPending = false;
+                td.send(c, null);
+                throw new IOException("CANCELLED");
+            }
+            TdApi.File cur = td.files.get(id);
+            if (cur == null) cur = f;
+            if (cur.local != null && cur.local.isDownloadingCompleted && cur.local.path != null && !cur.local.path.isEmpty()) {
+                File local = new File(cur.local.path);
+                if (local.isFile()) return local;
+            }
+            long done = cur.local != null ? cur.local.downloadedSize : 0;
+            long now = System.currentTimeMillis();
+            if (done != lastDone) {
+                lastDone = done;
+                lastChange = now;
+            } else if (now - lastChange > 60_000) {
+                // Macet: mulai ulang unduhannya beberapa kali sebelum menyerah
+                if (++kicks > 3) throw new IOException("Unduhan dari Telegram macet, coba lagi");
+                startDownload(id);
+                lastChange = now;
+            }
+            if (now - lastEmit > 400) {
+                lastEmit = now;
+                JSObject o = new JSObject();
+                o.put("jid", jid);
+                o.put("done", base + done);
+                o.put("total", total);
+                notifyListeners("save", o);
+            }
+            synchronized (td.fileLock) {
+                try {
+                    td.fileLock.wait(300);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("CANCELLED");
+                }
+            }
+        }
+    }
+
+    private void startDownload(int id) {
+        TdApi.DownloadFile d = new TdApi.DownloadFile();
+        d.fileId = id;
+        d.priority = 16;
+        d.offset = 0;
+        d.limit = 0;
+        d.synchronous = false;
+        td.send(d, r -> {
+            if (r instanceof TdApi.File) {
+                TdApi.File x = (TdApi.File) r;
+                td.files.put(x.id, x);
+                synchronized (td.fileLock) {
+                    td.fileLock.notifyAll();
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelSave(PluginCall call) {
+        String jid = call.getString("jid", "");
+        if (!jid.isEmpty()) cancelled.add(jid);
+        call.resolve();
     }
 
     @PluginMethod
