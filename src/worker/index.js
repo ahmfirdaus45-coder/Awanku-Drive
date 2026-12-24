@@ -101,6 +101,7 @@ const api = {
   helperPassword: remote.helperPassword,
   helperCancel: remote.helperCancel,
   listJobs: remote.listJobs,
+  subStatus: remote.subStatus,
   addJob: remote.addJob,
   editJob: remote.editJob,
   deleteJobs: remote.deleteJobs,
@@ -133,7 +134,7 @@ const api = {
 };
 
 // Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
-const NEED_STORE = new Set(['getConfig', 'saveConfig', 'listJobs', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'publishManifest', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+const NEED_STORE = new Set(['getConfig', 'saveConfig', 'listJobs', 'subStatus', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'publishManifest', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
 
 self.onmessage = async (e) => {
   const m = e.data;

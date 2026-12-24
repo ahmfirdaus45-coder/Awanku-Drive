@@ -39,6 +39,7 @@ import { groupByWhen, DATE_FILTERS, inDateFilter } from './when.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { openPindah, resumeOverdue } from './pindah.js';
 import { jobView, etaText } from './jobs.js';
+import { subView } from './substatus.js';
 import { mountSettings, avatar, meName, meSub } from './settings.js';
 import { readPrefs, wifiHold, applyTheme } from './prefs.js';
 import { syncCfg, cfgChanged } from './cfgsync.js';
@@ -469,11 +470,14 @@ export function startDrive(root, { onLogout }) {
   }
   /** Item baru ini tidak akan terlihat di layar sekarang (folder lain di Drive Saya, tanpa pencarian, bukan di akar). */
   const offScreen = (it) => st.tab === 'home' && !st.q && !st.loading && st.folder !== 'root' && pid(it) !== st.folder && !sel.size;
+  const srvHide = () => !!st.q || (st.tab !== 'home' && st.tab !== 'recent');
   let lastNav = '', navFlip = false;
   let win = null; // daftar bertahap yang sedang tampil
   const cardEl = (id) => $('#out').querySelector(`[data-id="${CSS.escape(id)}"]`);
   function render() {
     treeC = null;
+    const sv = $('#srv');
+    if (sv) sv.hidden = srvHide();
     // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
     // karena file yang diunggah ke sana langsung masuk sampah. Pindah ke folder induk terdekat yang masih ada.
     if (st.folder !== 'root' && !st.loading && items.size) {
@@ -3136,6 +3140,7 @@ export function startDrive(root, { onLogout }) {
   $('#qt').onclick = storage;
   // Kembali ke aplikasi setelah lama ditinggal: muat ulang supaya perubahan dari perangkat lain ikut tampil
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - srvAt > 60 * 1000) srvWatch();
     if (document.visibilityState === 'visible' && st.lastLoad && Date.now() - st.lastLoad > 3 * 60 * 1000 && !jobs.some(active) && !sel.size) load();
   });
   const askLogout = () => confirmD('Keluar dari akun?', 'File kamu tetap aman di Telegram. Kamu bisa masuk lagi kapan saja.', 'Keluar', () => { clearIndex(); onLogout(); });
@@ -3208,16 +3213,20 @@ export function startDrive(root, { onLogout }) {
   let srvT = 0;
   let srvAct = [];
   let srvPaintT = 0;
+  let srvSub = null; // kabar terjemahan subtitle (tampil kalau tidak ada pemindahan yang jalan)
+  let srvAt = 0;
   async function srvWatch() {
     clearTimeout(srvT);
     let act = [];
     try { act = (await tg.remote('listJobs')).filter((j) => j.st === 'antre' || j.st === 'jalan'); } catch {}
     srvAct = act;
+    srvAt = Date.now();
+    if (!act.length) { try { srvSub = subView(await tg.remote('subStatus')); } catch { srvSub = null; } }
     // Jadwal GitHub telat/terlewat padahal waktu tunggu batas unduhan sudah lewat: jalankan server sekarang
     resumeOverdue(act).then((ok) => { if (ok) toast('Melanjutkan pemindahan yang tertunda di server'); });
     srvPaint();
-    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), 4000); };
-    if (act.length) next();
+    const next = () => { srvT = setTimeout(() => (document.visibilityState === 'visible' ? srvWatch() : next()), act.length ? 4000 : 20000); };
+    if (act.length || srvSub?.live) next();
   }
   // Tiap detik dari data terakhir, supaya angka bergerak di antara kabar dari server
   function srvPaint() {
@@ -3225,7 +3234,19 @@ export function startDrive(root, { onLogout }) {
     const act = srvAct;
     const el = $('#srv');
     if (!el) return;
-    if (!act.length) { el.innerHTML = ''; return; }
+    // Hanya di Drive Saya dan Terbaru; di Foto, Berbintang, Sampah, dan hasil pencarian kartunya cuma memakan tempat
+    el.hidden = srvHide();
+    if (!act.length) {
+      const s = srvSub;
+      if (!s?.live) { el.innerHTML = ''; return; }
+      const p = s.pct == null ? '' : `${Math.round(s.pct * 100)}%`;
+      el.innerHTML = `<div class="srvj"><div class="srh"><span class="srvi">${ic('text')}</span><b>Subtitle Indonesia</b>${p ? `<span class="srvp">${p}</span>` : ''}<button class="lnk">Lihat</button></div>`
+        + `<small class="srvs">${esc(s.line)}</small>`
+        + (p ? `<i class="srvbar"><u style="width:${Math.max(2, Math.round(s.pct * 100))}%"></u></i>` : '')
+        + `<div class="srvf"><span>${esc(s.count)}</span><span>${esc(s.sub)}</span></div></div>`;
+      el.querySelector('button').onclick = pindah;
+      return;
+    }
     act.sort((a, b) => (a.st === 'jalan' ? -1 : 1) - (b.st === 'jalan' ? -1 : 1) || (a.t || 0) - (b.t || 0));
     const j = act[0];
     const v = jobView(j);

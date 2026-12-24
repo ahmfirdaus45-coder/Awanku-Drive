@@ -612,6 +612,8 @@ async function main() {
     : Promise.resolve();
 
   // Subtitle asing semua video diterjemahkan ke Indonesia lebih dulu (tanpa menunggu videonya dibuka)
+  const note = drive.subNote();
+  let subLast = null;
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
     ? translateAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
@@ -620,16 +622,22 @@ async function main() {
         ? makeGemini({ key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '', onModel: (m, why) => log(`Gemini ${m} dilewati: ${why}`) })
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
+      onStatus: (s) => { subLast = s; note.push(s); },
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
       batch: env.GEMINI_API_KEY ? 200 : undefined,
-    }).then((r) => {
+    }).then(async (r) => {
+      delete r.status;
+      if (subLast) await note.flush(subLast);
       console.log(`AWK_SUBS ${bersih(JSON.stringify(r))}`);
       log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
       const im = r.img || {};
       if (im.done || im.none || im.failed || im.left) log(`Subtitle gambar: ${im.done} dibaca jadi subtitle Indonesia, ${im.none} tanpa subtitle gambar${im.failed ? `, ${im.failed} gagal` : ''}, ${im.left} tersisa (${im.ocr} permintaan baca gambar)`);
       // Sisa (juga yang berhenti karena jatah/kartu) dicoba lagi otomatis oleh jadwal berkala tiap 6 jam
       if (r.left > 0 || im.left > 0) output('subpending', '1');
-    }, (e) => log('Terjemahan subtitle berhenti:', e.errorMessage || e.message))
+    }, async (e) => {
+      log('Terjemahan subtitle berhenti:', e.errorMessage || e.message);
+      if (subLast) await note.flush({ ...subLast, st: 'tunggu', cur: null });
+    })
     : Promise.resolve();
 
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
