@@ -8,8 +8,10 @@ name: Rilis ke Vercel
 # deployment). Alur ini mengirim satu commit bernilai true (Vercel membangun produksi), lalu mengembalikannya ke false.
 on:
   schedule:
-    - cron: '57 1 * * *' # 08.57 WIB
-    - cron: '57 7 * * *' # 14.57 WIB
+    # Jadwal GitHub sering telat 1-5 jam atau terlewat. Jadi dicoba beberapa kali; yang pertama jalan merilis,
+    # sisanya berhenti sendiri karena jatah jam itu sudah terpakai (lihat "Rilis kalau ada perubahan").
+    - cron: '52 1,7 * * *' # 08.52 & 14.52 WIB
+    - cron: '4,17,34,49 2-4,8-10 * * *' # cadangan: 09.04-11.49 & 15.04-17.49 WIB
   workflow_dispatch:
 
 permissions:
@@ -50,6 +52,13 @@ jobs:
         run: |
           set -euo pipefail
           last=$(git log -1 --format=%H --grep='^Rilis ke Vercel$')
+          if [ "${{ github.event_name }}" = schedule ] && [ -n "$last" ]; then
+            # awal jatah yang sedang berjalan: 01.50 atau 07.50 UTC (08.50 / 14.50 WIB)
+            now=$(date -u +%s); day=$(date -u -d "$(date -u +%F)" +%s); slot=$((day + 6600))
+            if [ "$now" -ge $((day + 28200)) ]; then slot=$((day + 28200)); fi
+            if [ "$now" -lt $((day + 6600)) ]; then slot=$((day + 28200 - 86400)); fi
+            if [ "$(git log -1 --format=%ct "$last")" -ge "$slot" ]; then echo "Jatah jam ini sudah dirilis"; exit 0; fi
+          fi
           setelan() { git show "$1:vercel.json" | jq -S 'del(.git)'; }
           if [ -n "$last" ] && [ "$(setelan "$last")" = "$(setelan HEAD)" ] &&
              git diff --quiet "$last" HEAD -- . ':(exclude)vercel.json' ':(exclude)android' ':(exclude)test' ':(exclude).github' ':(exclude)README.md' ':(exclude)CLAUDE.md'; then
