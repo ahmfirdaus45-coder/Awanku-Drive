@@ -21,13 +21,17 @@ async function acefileViaHp(u) {
   const c = classify(u);
   if (!native || c?.kind !== 'acefile') return u;
   try {
-    const r = await CapacitorHttp.get({ url: c.url, responseType: 'text', connectTimeout: 15000, readTimeout: 20000 });
-    let id = acefileFromHtml(typeof r.data === 'string' ? r.data : '');
+    let id = '';
     const num = /\/f\/(\d+)/.exec(c.url)?.[1];
-    if (!id && num) {
-      const j = await CapacitorHttp.get({ url: `https://acefile.co/service/resource_check/${num}/`, headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: c.url }, responseType: 'json', connectTimeout: 15000, readTimeout: 20000 });
-      const d = typeof j.data === 'string' ? (() => { try { return JSON.parse(j.data); } catch { return null; } })() : j.data;
+    // Halaman Acefile sering sudah 404 padahal file Drive-nya masih hidup, jadi nomornya ditanya langsung lebih dulu
+    if (num) {
+      const j = await CapacitorHttp.get({ url: `https://acefile.co/service/resource_check/${num}/`, headers: { 'X-Requested-With': 'XMLHttpRequest', Referer: c.url }, responseType: 'json', connectTimeout: 15000, readTimeout: 20000 }).catch(() => null);
+      const d = typeof j?.data === 'string' ? (() => { try { return JSON.parse(j.data); } catch { return null; } })() : j?.data;
       if (typeof d?.data === 'string' && /^[\w-]{10,}$/.test(d.data)) id = d.data;
+    }
+    if (!id) {
+      const r = await CapacitorHttp.get({ url: c.url, responseType: 'text', connectTimeout: 15000, readTimeout: 20000 });
+      id = acefileFromHtml(typeof r.data === 'string' ? r.data : '');
     }
     return id ? `https://drive.google.com/file/d/${id}/view#ace=1` : u; // #ace: server tahu asalnya dari Acefile
   } catch {

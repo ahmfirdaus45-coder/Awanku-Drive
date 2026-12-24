@@ -247,6 +247,33 @@ async function gapiFetch(id, name, x, dir, o = {}) {
   }
 }
 
+/**
+ * Nama & ukuran file Google Drive publik tanpa login, dari jawaban unduhannya (diminta 1 byte saja), atau null.
+ * gdown kadang kehilangan nama asli dan menyimpannya sebagai "download?id=...".
+ */
+export async function gPublicInfo(id, { signal, f = fetch } = {}) {
+  try {
+    const t = AbortSignal.timeout(20000);
+    const r = await f(`https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`, {
+      headers: { 'User-Agent': UA, Range: 'bytes=0-0' }, signal: signal ? AbortSignal.any([signal, t]) : t,
+    });
+    r.body?.cancel?.().catch(() => {});
+    const d = r.headers.get('content-disposition') || '';
+    const star = /filename\*=UTF-8''([^;]+)/i.exec(d)?.[1];
+    // fetch membaca header sebagai latin1, padahal Google mengirim UTF-8 mentah
+    const plain = /filename="((?:[^"\\]|\\.)*)"/i.exec(d)?.[1]?.replace(/\\(.)/g, '$1');
+    let name = null;
+    if (star) { try { name = decodeURIComponent(star); } catch { name = null; } }
+    if (!name && plain) name = Buffer.from(plain, 'latin1').toString('utf8');
+    if (!name) return null;
+    const size = Number(/\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1]);
+    return { name, size: size > 0 ? size : null };
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    return null;
+  }
+}
+
 /** Daftar isi folder Google Drive tanpa kunci API (lewat gdown; terbatas 50 item per folder). */
 export async function gListNoKey(url, tmp, { signal } = {}) {
   const py = `
@@ -332,6 +359,10 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
         if (m.mimeType.startsWith('application/vnd.google-apps.')) throw new Error('Dokumen Google (Docs/Sheets) tidak bisa diunduh sebagai file');
       }
     }
+    if (!name) {
+      const pub = await gPublicInfo(id, { signal });
+      if (pub) ({ name, size } = pub);
+    }
     const title = name || 'File Google Drive';
     return { title, folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, fc, dir, o).catch((e) => { throw ace && e.message === NO_ACCESS ? new Error(ACE_CLOSED) : e; }) }] };
   }
@@ -379,15 +410,17 @@ async function page(url, { signal, f = fetch } = {}) {
 /** ID file Google Drive di balik link Acefile. */
 export async function acefileDrive(link, { signal, f = fetch } = {}) {
   const id = /\/f\/(\w+)/.exec(link)?.[1];
-  const { r, text } = await page(link, { signal, f });
-  if (r.status === 404 || /file (?:not found|has been removed|tidak ditemukan)/i.test(text)) throw new Error('File Acefile tidak ditemukan atau sudah dihapus');
-  const g = acefileFromHtml(text);
-  if (g) return g;
+  // Banyak halaman Acefile sudah 404 padahal file Google Drive di baliknya masih hidup: nomornya masih dijawab
+  // alamat resource_check, jadi itu yang ditanya lebih dulu.
   if (/^\d+$/.test(id || '')) {
-    const r2 = await f(`https://acefile.co/service/resource_check/${id}/`, { signal, headers: { 'User-Agent': UA, Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Referer: link } });
-    const j = await r2.json().catch(() => null);
+    const j = await f(`https://acefile.co/service/resource_check/${id}/`, { signal, headers: { 'User-Agent': UA, Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', Referer: link } })
+      .then((r) => r.json()).catch((e) => { if (signal?.aborted) throw e; return null; });
     if (typeof j?.data === 'string' && /^[\w-]{10,}$/.test(j.data)) return j.data;
   }
+  const { r, text } = await page(link, { signal, f });
+  const g = acefileFromHtml(text);
+  if (g) return g;
+  if (r.status === 404 || /file (?:not found|has been removed|tidak ditemukan)/i.test(text)) throw new Error('File Acefile tidak ditemukan atau sudah dihapus');
   if (r.status === 403 || /cf-chl|challenge-platform|Just a moment/i.test(text)) throw new Error('Acefile menahan server pemindahan dengan pemeriksaan anti-bot. Tempel link Acefile dari aplikasi Awanku Drive di HP (versi terbaru): HP akan mengambil link Google Drive di baliknya lebih dulu.');
   throw new Error('Halaman Acefile tidak memuat file Google Drive yang bisa dibaca (mungkin file dihapus atau formatnya berubah)');
 }
