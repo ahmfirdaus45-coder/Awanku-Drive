@@ -62,11 +62,10 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
   }
 }
 
-/** Bagi id pesan 1..top jadi `n` rentang [batas bawah (tidak ikut), batas atas], dari yang terbaru. */
-export function ranges(top, n) {
-  const step = Math.ceil(top / n);
+/** Nomor pesan top..1 (terbaru dulu) dalam kelompok berisi `size`. */
+export function ranges(top, size = 100) {
   const out = [];
-  for (let hi = top; hi > 0; hi -= step) out.push([Math.max(0, hi - step), hi]);
+  for (let hi = top; hi > 0; hi -= size) out.push(Array.from({ length: Math.min(size, hi) }, (_, i) => hi - i));
   return out;
 }
 
@@ -180,17 +179,22 @@ export class Drive {
 
   /** Baca seluruh isi Drive (folder & file) untuk mencari folder tujuan dan file yang sudah ada. */
   /**
-   * Semua pesan channel, terbaru dulu. Telegram memberi 100 pesan per permintaan dan tiap balasan butuh hampir 1 detik
-   * dari server di AS, jadi rentang id dibagi dan dibaca bersamaan (jumlah permintaannya tetap sama).
+   * Semua pesan channel, terbaru dulu, diambil per nomor pesan (100 per permintaan, 4 bersamaan).
+   * Riwayat biasa (GetHistory) dibatasi Telegram sekitar 30 permintaan lalu disuruh menunggu, jadi Drive berisi ribuan
+   * file baru terbaca setelah setengah menit lebih.
    */
-  async allMessages(lanes = 6) {
+  async allMessages(lanes = 4) {
     const [last] = await this.client.getMessages(this.peer, { limit: 1 });
     if (!last) return [];
-    const cuts = ranges(last.id, last.id < 600 ? 1 : lanes);
-    const got = await Promise.all(cuts.map(async ([lo, hi]) => {
-      const out = [];
-      for await (const m of this.client.iterMessages(this.peer, { minId: lo, maxId: hi + 1, waitTime: 0.05 })) out.push(m);
-      return out;
+    const cuts = ranges(last.id);
+    const got = new Array(cuts.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: lanes }, async () => {
+      while (next < cuts.length) {
+        const k = next++;
+        const list = await this.client.getMessages(this.peer, { ids: cuts[k] });
+        got[k] = list.filter((m) => m?.id && m.className !== 'MessageEmpty');
+      }
     }));
     return got.flat();
   }
