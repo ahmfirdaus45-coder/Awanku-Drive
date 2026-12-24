@@ -550,6 +550,13 @@ export class Drive {
     return out;
   }
 
+  /** Catatan pemindahan lama juga (dicari lewat tandanya), untuk mengenali yang ditekan "Coba lagi". */
+  async taggedJobs() {
+    const out = [];
+    for (const m of await this.client.getMessages(this.peer, { search: JOB_TAG, limit: 100 })) { const j = m && parseJob(m.message); if (j) out.push({ ...j, msgId: m.id }); }
+    return out;
+  }
+
   async job(msgId, o = {}) {
     const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }), { ...this.rt('baca catatan'), ...o });
     const j = m && parseJob(m.message);

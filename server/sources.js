@@ -130,6 +130,16 @@ export async function aria2(url, dir, { name, signal, onProg, conns = 16, header
   }
 }
 
+/** Alasan sebenarnya Google menolak unduhan: gdown memberi pesan yang sama untuk file tertutup, terhapus, dan kena batas. */
+export async function gDenied(id, { signal, f = fetch } = {}) {
+  const t = AbortSignal.timeout(15000);
+  const st = await f(`https://drive.google.com/file/d/${encodeURIComponent(id)}/view`, { redirect: 'manual', headers: { 'User-Agent': UA }, signal: signal ? AbortSignal.any([signal, t]) : t })
+    .then((r) => { r.body?.cancel?.().catch(() => {}); return r.status; }, () => 0);
+  if (st === 404) return new Error('File Google Drive ini sudah dihapus pemiliknya');
+  if (st === 200) return new Error('File ini terbuka, tapi Google belum mengizinkan diunduh (batas unduhan atau dikunci pemiliknya)');
+  return new Error(NO_ACCESS);
+}
+
 /** Unduh file Google Drive tanpa kunci API (gdown menangani halaman konfirmasi file besar). */
 export async function gdown(id, dir, { signal, onProg } = {}) {
   await fs.mkdir(dir, { recursive: true });
@@ -139,7 +149,7 @@ export async function gdown(id, dir, { signal, onProg } = {}) {
     w.check();
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Google membatasi unduhan file ini untuk sementara');
-      if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw new Error(NO_ACCESS);
+      if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw await gDenied(id, { signal });
       throw new Error(`Unduhan Google Drive gagal: ${lastLine(r.out)}`);
     }
   } finally {
