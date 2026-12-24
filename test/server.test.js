@@ -463,6 +463,11 @@ test('unpack membuka kode padat Acefile dan acefileDrive membaca ID Drive', asyn
   // Tanpa kode di halaman: pakai resource_check
   const f2 = async (u) => (u.includes('resource_check') ? { status: 200, json: async () => ({ data: '1ZyXwVuTsRqPoNm' }) } : { status: 200, url: u, text: async () => '<html>kosong</html>' });
   assert.equal(await acefileDrive('https://acefile.co/f/123', { f: f2 }), '1ZyXwVuTsRqPoNm');
+  // Halaman sudah 404 tapi file Drive-nya masih ada: tetap ketemu. Dua-duanya 404: dilaporkan terhapus
+  const f4 = async (u) => (u.includes('resource_check') ? { status: 200, json: async () => ({ code: 200, data: '1ZyXwVuTsRqPoNm' }) } : { status: 404, url: u, text: async () => '404' });
+  assert.equal(await acefileDrive('https://acefile.co/f/123', { f: f4 }), '1ZyXwVuTsRqPoNm');
+  const f5 = async (u) => (u.includes('resource_check') ? { status: 200, json: async () => ({ code: 404 }) } : { status: 404, url: u, text: async () => '404' });
+  await assert.rejects(acefileDrive('https://acefile.co/f/123', { f: f5 }), /terhapus|sudah dihapus/);
   const f3 = async (u) => (u.includes('resource_check') ? { status: 403, json: async () => { throw new Error('x'); } } : { status: 403, url: u, text: async () => 'Just a moment...' });
   await assert.rejects(acefileDrive('https://acefile.co/f/123', { f: f3 }), /anti-bot/);
   const mf = async (u) => ({ status: 200, url: u, text: async () => `<a class="input popsok" aria-label="Download file" href="https://download2399.mediafire.com/ab/cd/video.mp4" id="downloadButton">` });
