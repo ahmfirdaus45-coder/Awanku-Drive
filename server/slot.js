@@ -52,3 +52,21 @@ export function quotaBreaker({ after = 6, probe = 15 } = {}) {
     open(key) { return (streak.get(src(key)) || 0) >= after; },
   };
 }
+
+/**
+ * Catatan mana yang boleh dikerjakan run ini. Tiap catatan cukup sekali per run (yang ditahan batas unduhan tetap
+ * 'antre', jangan diputar terus), kecuali sudah tuntas (gagal/selesai/batal) lalu ditekan "Coba lagi" di aplikasi:
+ * catatannya sama, hanya kembali 'antre'.
+ */
+export function runQueue({ max = 10 } = {}) {
+  const seen = new Map(); // jid -> { n, done }
+  return {
+    can(j) {
+      const s = seen.get(j.jid);
+      if (!s) return j.st === 'antre' || j.st === 'jalan';
+      return s.done && j.st === 'antre' && s.n < max;
+    },
+    start(j) { seen.set(j.jid, { n: (seen.get(j.jid)?.n || 0) + 1, done: false }); },
+    end(j) { const s = seen.get(j.jid); if (s) s.done = ['gagal', 'selesai', 'batal'].includes(j.st); },
+  };
+}

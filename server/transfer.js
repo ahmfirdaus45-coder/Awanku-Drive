@@ -16,7 +16,7 @@ import { toolsReady } from './tools.js';
 import { shortLink, classify, brokenDriveName } from './links.js';
 import { googleAuth } from './gauth.js';
 import { clipName, freeName } from './meta.js';
-import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
+import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker, runQueue } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
@@ -636,7 +636,7 @@ async function main() {
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   let bgDone = false;
   const bg = Promise.all([tidying, subbing]).then(() => { bgDone = true; });
-  const tried = new Set();
+  const turn = runQueue();
   let chained = false;
   let idleLogged = false;
   let warmTill = 0;
@@ -645,7 +645,7 @@ async function main() {
     const want = Number(env.AWK_NOTE || 0);
     const all = await drive.jobs(want);
     const queue = all
-      .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()))
+      .filter((j) => turn.can(j) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()))
       .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
     const d = queue[0];
     if (!d) {
@@ -653,17 +653,18 @@ async function main() {
       if (idle() || hard.signal.aborted || elapsed() > SOFT - 2 * MIN) break;
       if (!idleLogged) log(`Server tetap menyala: antrean dicek tiap ${Math.round(IDLE_POLL / 1000)} detik supaya pemindahan baru langsung dikerjakan`);
       idleLogged = true;
-      // Cek ringan (pesan terbaru saja) tiap menit; daftar lengkap dibaca lagi hanya kalau ada catatan baru
-      while (!idle() && !hard.signal.aborted && elapsed() <= SOFT - 2 * MIN) {
+      // Cek ringan (pesan terbaru saja) tiap 10 detik. Tiap 30 detik juga catatan lama: yang ditekan "Coba lagi" tidak
+      // pindah ke pesan terbaru, dulu baru ketahuan setelah subtitle selesai (bisa berjam-jam)
+      for (let n = 1; !idle() && !hard.signal.aborted && elapsed() <= SOFT - 2 * MIN; n++) {
         await (bgDone ? sleep(IDLE_POLL) : Promise.race([bg, sleep(IDLE_POLL)]));
         if (idle()) break;
-        const fresh = await drive.recentJobs().catch(() => []);
-        if (fresh.some((j) => j.st === 'antre' && !tried.has(j.jid))) break;
+        const fresh = await (n % 3 ? drive.recentJobs() : drive.taggedJobs()).catch(() => []);
+        if (fresh.some((j) => j.st === 'antre' && turn.can(j) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()))) break;
       }
       continue;
     }
     if (idleLogged) { log('Ada pemindahan baru di antrean'); idleLogged = false; }
-    tried.add(d.jid);
+    turn.start(d);
     if (gauth && !gauth.dead() && !d.qg && (d.rr || d.qr)) {
       // Ditahan waktu masih tanpa login Google: mulai lagi sekarang dengan jatah coba ulang yang baru
       d.qr = 0; d.rr = null; d.ra = null;
@@ -671,6 +672,7 @@ async function main() {
     }
     log(`Mulai ${samar(d.n, 'pemindahan')} (${(d.links || []).length} link)`);
     const r = await processJob(drive, d);
+    turn.end(d);
     log(`Hasil ${samar(d.n, 'pemindahan')}: ${r}`);
     warmTill = Date.now() + WARM;
     if (r === 'waktu') {
