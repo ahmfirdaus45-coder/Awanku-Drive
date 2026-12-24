@@ -38,6 +38,7 @@ export async function run(cmd, args, { signal, cwd, quiet = false } = {}) {
     p.stderr.on('data', add);
     const kill = () => p.kill('SIGTERM');
     signal?.addEventListener('abort', kill, { once: true });
+    if (signal?.aborted) kill();
     p.on('error', (e) => { signal?.removeEventListener('abort', kill); reject(e); });
     p.on('close', (code) => { signal?.removeEventListener('abort', kill); resolve({ code, out }); });
   });
@@ -60,22 +61,36 @@ export async function walk(dir, rel = []) {
 
 async function dirSize(dir) {
   let n = 0;
-  for (const f of await walk(dir)) { try { n += (await fs.stat(f.abs)).size; } catch {} }
+  for (const f of await walk(dir)) { try { const st = await fs.stat(f.abs); n += Math.min(st.size, st.blocks * 512); } catch {} } // blocks: aria2 menulis melompat, ukuran file bisa sudah penuh padahal isinya belum
   return n;
 }
 
-/** Pantau ukuran folder unduhan untuk progres selama perintah berjalan. */
-function watchSize(dir, onProg) {
-  if (!onProg) return () => {};
-  let stop = false;
+/**
+ * Pantau folder unduhan: laporkan kemajuan, dan hentikan perintahnya kalau `stall` ms tidak ada data baru
+ * (situs sumber diam tanpa memutus sambungan). Tanpa ini satu unduhan macet menahan seluruh antrean berjam-jam.
+ */
+export function watch(dir, { signal, onProg, stall = STALL, step = 3000 } = {}) {
+  const ac = new AbortController();
+  let stop = false, last = -1, at = Date.now();
   (async () => {
     while (!stop) {
-      await sleep(3000);
-      if (!stop) onProg(await dirSize(dir).catch(() => 0));
+      await sleep(step);
+      if (stop) return;
+      const n = await dirSize(dir).catch(() => 0);
+      if (n !== last) { last = n; at = Date.now(); } else if (Date.now() - at > stall) { ac.abort(); return; }
+      onProg?.(n);
     }
   })();
-  return () => { stop = true; };
+  return {
+    signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal,
+    stop: () => { stop = true; },
+    check: () => {
+      if (signal?.aborted) throw new Error('CANCELLED');
+      if (ac.signal.aborted) throw new Error(`Unduhan macet: situs sumber tidak mengirim data selama ${Math.round(stall / 60000)} menit`);
+    },
+  };
 }
+const STALL = Number(process.env.AWK_STALL_MIN || 8) * 60 * 1000;
 
 const QUOTA_RE = /downloadQuotaExceeded|quota.?exceeded|Too many users have viewed|rate.?limit|userRateLimitExceeded|EOVERQUOTA|bandwidth limit|over ?quota|HTTP\/[\d.]+ 429|status=429/i;
 
@@ -93,50 +108,50 @@ export async function aria2(url, dir, { name, signal, onProg, conns = 16, header
   if (cont) args.push('--continue=true');
   if (name) args.push('--out', name);
   args.push(url);
-  const stop = watchSize(dir, onProg);
+  const w = watch(dir, { signal, onProg });
   try {
-    const r = await run('aria2c', args, { signal, quiet: true });
-    if (signal?.aborted) throw new Error('CANCELLED');
+    const r = await run('aria2c', args, { signal: w.signal, quiet: true });
+    w.check();
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Batas unduhan sumber tercapai');
       const http = /status=(\d{3})/.exec(r.out)?.[1];
       throw Object.assign(new Error(http ? `Server sumber menolak (HTTP ${http})` : `Unduhan gagal: ${aria2Err(r.out)}`), { http: http ? Number(http) : 0 });
     }
   } finally {
-    stop();
+    w.stop();
   }
 }
 
 /** Unduh file Google Drive tanpa kunci API (gdown menangani halaman konfirmasi file besar). */
 export async function gdown(id, dir, { signal, onProg } = {}) {
   await fs.mkdir(dir, { recursive: true });
-  const stop = watchSize(dir, onProg);
+  const w = watch(dir, { signal, onProg });
   try {
-    const r = await run('python3', ['-m', 'gdown', '--continue', '-O', dir + '/', `https://drive.google.com/uc?id=${id}`], { signal, quiet: true });
-    if (signal?.aborted) throw new Error('CANCELLED');
+    const r = await run('python3', ['-m', 'gdown', '--continue', '-O', dir + '/', `https://drive.google.com/uc?id=${id}`], { signal: w.signal, quiet: true });
+    w.check();
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Google membatasi unduhan file ini untuk sementara');
       if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw new Error(NO_ACCESS);
       throw new Error(`Unduhan Google Drive gagal: ${lastLine(r.out)}`);
     }
   } finally {
-    stop();
+    w.stop();
   }
 }
 
 /** Unduh link Mega (file atau folder) dengan megadl. */
 export async function megadl(url, dir, { signal, onProg } = {}) {
   await fs.mkdir(dir, { recursive: true });
-  const stop = watchSize(dir, onProg);
+  const w = watch(dir, { signal, onProg });
   try {
-    const r = await run('megadl', ['--no-progress', '--path', dir, url], { signal, quiet: true });
-    if (signal?.aborted) throw new Error('CANCELLED');
+    const r = await run('megadl', ['--no-progress', '--path', dir, url], { signal: w.signal, quiet: true });
+    w.check();
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Batas transfer Mega tercapai');
       throw new Error(`Unduhan Mega gagal: ${lastLine(r.out)}`);
     }
   } finally {
-    stop();
+    w.stop();
   }
 }
 
@@ -389,12 +404,29 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
       entries: [{ key: `m:${link}`, rel: [], name: null, size: null, fetch: async (dir, o) => { await megadl(c.url, dir, o); return walk(dir); } }],
     };
   }
+  if (c.kind === 'pixeldrain-list') return pixelList(c.url, { signal });
   // link langsung
   const guess = nameFromUrl(c.url);
   return {
     title: guess || c.label,
     folder: false,
     entries: [{ key: `u:${c.url}`, rel: [], name: null, size: null, fetch: async (dir, o) => { await aria2(c.url, dir, o); const files = await walk(dir); await notWebPage(files, c); return files; } }],
+  };
+}
+
+/** Isi daftar Pixeldrain (link /l/...): satu entri per file. */
+export async function pixelList(url, { signal, f = fetch } = {}) {
+  const r = await f(url, { signal, headers: { Accept: 'application/json' } });
+  if (r.status === 404) throw new Error('Daftar Pixeldrain tidak ditemukan atau sudah dihapus');
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !Array.isArray(j?.files)) throw new Error(`Daftar Pixeldrain tidak bisa dibaca (HTTP ${r.status})`);
+  return {
+    title: j.title || 'Daftar Pixeldrain',
+    folder: true,
+    entries: j.files.map((x) => ({
+      key: `u:https://pixeldrain.com/api/file/${x.id}?download`, rel: [], name: x.name || null, size: Number(x.size) || null,
+      fetch: async (dir, o) => { await aria2(`https://pixeldrain.com/api/file/${x.id}?download`, dir, { ...o, name: safeName(x.name || x.id) }); return walk(dir); },
+    })),
   };
 }
 

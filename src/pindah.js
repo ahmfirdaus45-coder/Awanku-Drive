@@ -12,6 +12,14 @@ import './pindah.css';
 const native = Capacitor.isNativePlatform();
 const Opener = native ? registerPlugin('Opener') : null;
 const openOut = (url) => (native ? Opener.openUrl({ url }).catch(() => window.open(url, '_blank')) : window.open(url, '_blank', 'noopener'));
+/** Jalankan `fn` untuk semua isi `list`, paling banyak `n` sekaligus (20 permintaan serempak bisa ditolak situsnya). */
+async function mapLimit(list, n, fn) {
+  const out = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: n }, async () => { while (next < list.length) { const i = next++; out[i] = await fn(list[i]); } }));
+  return out;
+}
+
 /**
  * Acefile menahan server pemindahan dengan pemeriksaan anti-bot, tapi halamannya terbuka biasa dari HP.
  * Jadi di HP link Acefile dibuka dulu untuk mengambil file Google Drive di baliknya, lalu link Drive itu yang dikirim.
@@ -367,7 +375,7 @@ export function openPindah(h) {
     const go = body().querySelector('#pgo');
     go.disabled = true;
     try {
-      const links = picked.some((u) => classify(u)?.kind === 'acefile') ? await Promise.all(picked.map(acefileViaHp)) : picked;
+      const links = picked.some((u) => classify(u)?.kind === 'acefile') ? await mapLimit(picked, 4, acefileViaHp) : picked;
       const j = await remote('addJob', { links, name: body().querySelector('#pnm').value.trim(), parent: h.folder.id, where: h.folder.name });
       jobs.unshift(j);
       ta.value = rest.join('\n');
