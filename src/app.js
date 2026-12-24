@@ -4,9 +4,9 @@ import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative, addNativeSub } from './nplayer.js';
 import { findSubs, toVtt } from './subs.js';
-import { pickSource, targetName } from './subtr.js';
+import { pickSource, targetName, buildFile } from './subtr.js';
 import { translateSub, trErrText } from './autosub.js';
-import { embeddedSub } from './mkvsub.js';
+import { embeddedText, EMBED } from './mp4sub.js';
 import { attachZoom } from './zoom.js';
 import { openNote, canEditText } from './note.js';
 import { videoMime, guessMime } from './mime.js';
@@ -2444,8 +2444,8 @@ export function startDrive(root, { onLogout }) {
       src = pickSource(L);
       if (!src || exists(targetName(it.n, src.ext))) return;
     } else {
-      // Tidak ada subtitel terpisah: ambil subtitel teks bawaan MKV (biasanya bahasa Inggris)
-      if (!/\.mkv$/i.test(it.n) || !(it.s > 0) || noSub().includes(it.id)) return;
+      // Tidak ada subtitel terpisah: ambil subtitel teks bawaan MKV/MP4 (biasanya bahasa Inggris)
+      if (!EMBED.test(it.n) || !(it.s > 0) || noSub().includes(it.id)) return;
       if (findSubs(it, [...items.values()].filter((x) => pid(x) === p)).length) return; // subtitel terpisah ada, cuma lambat dibaca
       if (exists(targetName(it.n, 'ass')) || exists(targetName(it.n, 'srt'))) return;
     }
@@ -2454,7 +2454,7 @@ export function startDrive(root, { onLogout }) {
       if (!src) {
         let said = false;
         const t0 = Date.now();
-        src = await embeddedSub((off, len) => tg.readAt(it.id, off, len, false, 0), it.s, {
+        src = await embeddedText(it.n, (off, len) => tg.readAt(it.id, off, len, false, 0), it.s, {
           onProg: () => { if (!said && Date.now() - t0 > 4000) { said = true; toast('Mengambil subtitle dari dalam video…'); } },
         }).catch((e) => { console.warn('subtitel bawaan', e); return undefined; });
         if (src === null) markNoSub(it.id);
@@ -2462,8 +2462,8 @@ export function startDrive(root, { onLogout }) {
       }
       const name = targetName(it.n, src.ext);
       if (exists(name)) return;
-      toast('Menerjemahkan subtitle ke bahasa Indonesia…');
-      const text = await translateSub(src, { title: it.n.replace(/\.[^.]+$/, '') });
+      if (!src.indo) toast('Menerjemahkan subtitle ke bahasa Indonesia…');
+      const text = src.indo ? buildFile(src.text, src.ext, []) : await translateSub(src, { title: it.n.replace(/\.[^.]+$/, '') });
       const now = items.get(it.id);
       if (!now || now.t) return;
       // Dicek lagi: selama menerjemahkan, file yang sama bisa sudah dibuat dari HP/web lain
