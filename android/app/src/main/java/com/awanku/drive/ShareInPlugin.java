@@ -64,8 +64,19 @@ public class ShareInPlugin extends Plugin {
         return new File(getContext().getCacheDir(), "share-in");
     }
 
+    /** Plugin yang sedang aktif (dipakai upload native TDLib untuk membaca file terdaftar). */
+    static volatile ShareInPlugin current;
+
+    /** Alamat file terdaftar, atau null kalau sudah tidak ada. */
+    synchronized Uri uriOf(String id) {
+        Item it = items.get(id);
+        if (it == null) return null;
+        return it.copy != null ? Uri.fromFile(it.copy) : it.uri;
+    }
+
     @Override
     public void load() {
+        current = this;
         // Buang salinan sementara dari sesi sebelumnya
         File[] old = copyDir().listFiles();
         if (old != null) for (File f : old) f.delete();

@@ -5,6 +5,7 @@ import { readAt, errText } from './tg.js';
 import { resumeAt, rememberPos } from './resume.js';
 import { readPrefs } from './prefs.js';
 import { subMime } from './subs.js';
+import { tdInfo } from './tdnative.js';
 
 const NP = Capacitor.isNativePlatform() ? registerPlugin('NativePlayer') : null;
 export const hasNativePlayer = () => !!NP;
@@ -55,9 +56,12 @@ export async function playNative(it, closed, nextItem = null, subs = []) {
   await wire();
   onClosed = closed;
   const P = readPrefs();
+  // Letak file di Telegram: pemutar membaca langsung lewat TDLib (native) kalau mesinnya sudah siap
+  const tg = await tdInfo(it);
   await NP.open({
     id: it.id, name: it.n, size: it.s, startMs: P.resume ? resumeAt(load(), it.id) : 0,
     ...(nextItem ? { nextName: nextItem.n, autoNext: P.autoNext } : {}),
+    ...(tg ? { tg } : {}),
     ...(subs.length ? { subs: subs.map((x) => ({ data: x.text, mime: subMime(x.ext), label: x.label, lang: x.lang })) } : {}),
   });
 }

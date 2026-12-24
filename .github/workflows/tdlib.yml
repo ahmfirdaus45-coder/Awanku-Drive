@@ -1,0 +1,124 @@
+name: Bangun TDLib
+
+# TDLib = library resmi Telegram (C++), dipakai APK untuk daftar file, unduh, streaming, dan unggah secara native.
+# Dibangun dari kode sumber resmi (github.com/tdlib/td, commit di android/tdlib/tdlib.properties) memakai skrip
+# example/android bawaan TDLib, lalu disimpan sebagai prarilis "tdlib-<versi>-<commit>" di repo ini.
+# Workflow Build APK hanya mengunduh hasil ini, jadi APK tidak perlu membangun TDLib (lama) tiap kali.
+# Prarilis tidak dianggap versi aplikasi baru (api/update.js membaca /releases/latest).
+
+on:
+  push:
+    paths:
+      - 'android/tdlib/tdlib.properties'
+      - '.github/workflows/tdlib.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tdlib-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  versi:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.v.outputs.commit }}
+      tag: ${{ steps.v.outputs.tag }}
+      ada: ${{ steps.cek.outputs.ada }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          . android/tdlib/tdlib.properties
+          echo "commit=$TD_COMMIT" >> "$GITHUB_OUTPUT"
+          echo "tag=tdlib-$TD_VERSION-${TD_COMMIT:0:7}" >> "$GITHUB_OUTPUT"
+      - id: cek
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.v.outputs.tag }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Rilis ${{ steps.v.outputs.tag }} sudah ada, tidak perlu dibangun ulang."
+            echo "ada=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "ada=0" >> "$GITHUB_OUTPUT"
+          fi
+
+  bangun:
+    needs: versi
+    if: needs.versi.outputs.ada != '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: true
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
+    steps:
+      - name: Alat yang dibutuhkan
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gperf php-cli ninja-build zlib1g-dev >/dev/null
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Ambil kode TDLib
+        run: |
+          git init -q td && cd td
+          git fetch -q --depth 1 https://github.com/tdlib/td "${{ needs.versi.outputs.commit }}"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='TDLib %H (%ci)'
+      - name: Android SDK & NDK
+        working-directory: td/example/android
+        run: ./fetch-sdk.sh
+      - name: OpenSSL (${{ matrix.abi }})
+        working-directory: td/example/android
+        run: |
+          # Skrip bawaan membangun 4 ABI; di sini cukup ABI matriks ini saja
+          sed -i 's/^for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do/for ABI in ${{ matrix.abi }} ; do/' build-openssl.sh
+          grep -n '^for ABI in' build-openssl.sh
+          ./build-openssl.sh
+      - name: TDLib (${{ matrix.abi }})
+        working-directory: td/example/android
+        env:
+          # Halaman memori 16 KB (Android 15+)
+          LDFLAGS: -Wl,-z,max-page-size=16384
+        run: ./build-tdlib.sh '' '' '' '' Java 26 '${{ matrix.abi }}'
+      - name: Cek hasil
+        working-directory: td/example/android/tdlib
+        run: |
+          ls -la libs/${{ matrix.abi }} java/org/drinkless/tdlib
+          test -s libs/${{ matrix.abi }}/libtdjni.so
+          test -s java/org/drinkless/tdlib/TdApi.java
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tdlib-${{ matrix.abi }}
+          path: |
+            td/example/android/tdlib/libs
+            td/example/android/tdlib/java
+          retention-days: 7
+
+  rilis:
+    needs: [versi, bangun]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: hasil
+      - name: Gabungkan
+        run: |
+          mkdir -p tdlib/libs
+          cp -r hasil/tdlib-arm64-v8a/java tdlib/java
+          for a in arm64-v8a armeabi-v7a; do cp -r "hasil/tdlib-$a/libs/$a" tdlib/libs/; done
+          find tdlib -type f | sort
+          (cd tdlib && zip -qr ../tdlib-android.zip .)
+          sha256sum tdlib-android.zip | tee tdlib-android.zip.sha256
+      - name: Simpan sebagai prarilis
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ needs.versi.outputs.tag }}" tdlib-android.zip tdlib-android.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "TDLib ${{ needs.versi.outputs.tag }} (untuk APK, bukan versi aplikasi)" \
+            --notes "Dibangun dari github.com/tdlib/td commit ${{ needs.versi.outputs.commit }} dengan skrip example/android resmi. Dipakai workflow Build APK."

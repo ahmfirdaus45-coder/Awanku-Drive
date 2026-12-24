@@ -4,6 +4,7 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import { iterFile } from './tg.js';
 import { downloadUrl } from './stream.js';
 import { createZip, zipSize } from './zip.js';
+import { tdSave } from './tdnative.js';
 
 export const native = Capacitor.isNativePlatform();
 const Opener = native ? registerPlugin('Opener') : null;
@@ -37,6 +38,13 @@ export async function saveItem(item, onProg, signal) {
     try { await Filesystem.requestPermissions(); } catch {}
     const path = await freePath(safeName(item.n));
     try {
+      // Mesin Telegram native (TDLib) kalau sudah siap: lebih cepat dan tidak lewat WebView
+      let viaTd = null;
+      try { viaTd = await tdSave(item, path, onProg, signal); } catch (e) {
+        if (e?.message === 'CANCELLED') throw e;
+        console.warn('unduh native gagal, pakai cara lama', e);
+      }
+      if (viaTd) return viaTd;
       return await writeNative(item, path, onProg, signal);
     } finally {
       busy.delete(path);

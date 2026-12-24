@@ -16,10 +16,21 @@ android {
         versionCode Integer.parseInt(System.getenv("BUILD_NUMBER") ?: "1")
         versionName "1.0." + (System.getenv("BUILD_NUMBER") ?: "0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // HP Android (ARM). Library native (TDLib, FFmpeg) hanya dibundel untuk dua ABI ini.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // TDLib (library resmi Telegram, dibangun workflow tdlib.yml): kode Java + library native diunduh CI ke td/
+    sourceSets {
+        main {
+            java.srcDir('td/java')
+            jniLibs.srcDir('td/libs')
         }
     }
     signingConfigs {
@@ -43,6 +54,10 @@ android {
             signingConfig signingConfigs.debug
         }
     }
+}
+
+if (!file('td/java/org/drinkless/tdlib/TdApi.java').exists()) {
+    throw new GradleException("TDLib belum ada di android/app/td. Unduh tdlib-android.zip dari rilis tdlib-* (lihat android/tdlib/tdlib.properties) lalu ekstrak ke android/app/td.")
 }
 
 dependencies {

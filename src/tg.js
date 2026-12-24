@@ -219,6 +219,7 @@ export function forwardRange(msg, port) {
 // ---------- upload ----------
 export function cancelUpload(jobId) {
   worker.postMessage({ t: 'cancel', jobId });
+  import('./tdnative.js').then((m) => m.tdCancelUpload(jobId)).catch(() => {});
 }
 
 /**
@@ -245,6 +246,18 @@ export async function uploadFile(file, parent, { jobId, resume, onProg, onState,
   const t = file.type && file.type !== 'application/octet-stream' ? file.type : '';
   const mime = t || guessMime(nm);
   const thumb = resume?.piecesDone ? null : await makeThumb(file, mime).catch(() => null);
+  // APK: file dari HP diunggah lewat mesin Telegram native (TDLib) kalau sudah siap
+  if (file.shared) {
+    const { tdUpload } = await import('./tdnative.js');
+    let r = null;
+    try {
+      r = await tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState });
+    } catch (e) {
+      if (e?.message === 'CANCELLED') throw e;
+      console.warn('upload native gagal, pakai cara lama', e);
+    }
+    if (r) return r;
+  }
   const onP = (d) => { if (d.jobId === jobId) onProg?.(d.p); };
   const onS = (d) => { if (d.jobId === jobId) onState?.(d.st); };
   on('upProg', onP);

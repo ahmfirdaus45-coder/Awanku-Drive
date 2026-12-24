@@ -50,6 +50,23 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Ambil TDLib
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . android/tdlib/tdlib.properties
+          TAG="tdlib-$TD_VERSION-${TD_COMMIT:0:7}"
+          # Rilis TDLib dibuat workflow "Bangun TDLib" (bisa masih berjalan kalau versinya baru diganti)
+          for i in $(seq 1 60); do
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'tdlib-android.zip*' --dir td-dl --clobber 2>/dev/null; then break; fi
+            echo "Menunggu rilis $TAG ($i)…"; sleep 60
+          done
+          test -s td-dl/tdlib-android.zip || { echo "::error::Rilis $TAG belum ada. Jalankan workflow Bangun TDLib."; exit 1; }
+          (cd td-dl && sha256sum -c tdlib-android.zip.sha256)
+          rm -rf android/app/td && mkdir -p android/app/td
+          unzip -q td-dl/tdlib-android.zip -d android/app/td
+          ls -la android/app/td/libs/*
+
       - name: Build APK
         working-directory: android
         env:

@@ -1,2 +1,5 @@
 /build/*
 !/build/.npmkeep
+
+# TDLib (diunduh CI dari rilis tdlib-*)
+/td/
