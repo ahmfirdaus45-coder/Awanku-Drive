@@ -69,7 +69,7 @@ export function planImages(files) {
 
 /** Pembaca byte file Drive di Telegram (potongan 512 KB, menyeberangi bagian file 1,95 GB). */
 export function telegramReader(drive, f) {
-  const docs = new Map([[0, f.doc]]);
+  const docs = new Map(f.foreign ? [] : [[0, f.doc]]) // dibaca akun kedua: diambil ulang lewat akun utama
   const cache = new Map();
   const docOf = async (i, fresh = false) => {
     if (!fresh && docs.has(i)) return docs.get(i);

@@ -601,7 +601,7 @@ async function main() {
   // Akun pengunggah kedua (opsional): batas kecepatan unggah Telegram dihitung per akun, jadi file diunggah
   // lewat akun ini, sedangkan folder, catatan antrean, dan perapian tetap lewat akun utama.
   helper = await openHelper(drive.peer.channelId.toString()).catch((e) => { log('Akun pengunggah kedua tidak dipakai:', e.errorMessage || e.message); return null; });
-  await drive.load();
+  await drive.load(helper && { client: helper.drive.client, peer: helper.drive.peer });
   const swept = await drive.sweepBroken().catch(() => 0);
   if (swept) log(`${swept} sisa upload belum utuh dihapus (versi utuhnya sudah ada)`);
 
