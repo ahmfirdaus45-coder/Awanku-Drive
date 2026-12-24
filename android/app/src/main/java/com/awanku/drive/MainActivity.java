@@ -26,6 +26,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativePlayerPlugin.class);
         registerPlugin(GalleryPlugin.class);
         registerPlugin(LockPlugin.class);
+        registerPlugin(TdPlugin.class);
+        // Mesin Telegram native (TDLib) langsung hidup kalau sudah pernah disiapkan
+        Td.boot(this);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         hideStatusBar();

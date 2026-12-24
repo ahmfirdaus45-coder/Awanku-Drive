@@ -37,7 +37,11 @@ tg.on('authLost', async () => {
 // "Menghubungkan ke Telegram…" menunggu tiga kali bolak-balik ke server sebelum satu file pun tampil.
 const hasListCache = () => { try { return (localStorage.getItem('awk_list') || '').length > 2; } catch { return false; } };
 let driveShown = false;
-const onLogout = async () => { await tg.logout(); clearLock(); location.reload(); };
+const onLogout = async () => {
+  // Login mesin native (TDLib) ikut dikeluarkan
+  await import('./tdnative.js').then((m) => m.tdLogout()).catch(() => {});
+  await tg.logout(); clearLock(); location.reload();
+};
 function showDrive() {
   if (driveShown) return;
   driveShown = true;

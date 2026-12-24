@@ -10,6 +10,7 @@ import { authResult, isAuthLost } from '../authstate.js';
 import { readSpan } from './span.js';
 import { abortable, usable } from './upnet.js';
 import { stallGuard, retireSender } from './stall.js';
+import { loginToken } from '../tdlink.js';
 
 const API_ID = Number(import.meta.env.VITE_TG_API_ID || 0);
 const API_HASH = String(import.meta.env.VITE_TG_API_HASH || '');
@@ -881,6 +882,33 @@ export async function readRange(id, start, end, prefetch = 2) {
   const item = get(id);
   if (item.broken) throw new Error('Upload file ini belum selesai');
   return readSpan(item.parts, start, end, (pi, off) => chunk(item.parts[pi], off), { prefetch, chunk: CHUNK });
+}
+
+// ---------- mesin Telegram native di APK (TDLib, lihat src/tdnative.js) ----------
+
+/** Id channel Drive (angka, sebagai teks) untuk TDLib. */
+export function tdChannel() {
+  if (!peer) throw new Error('Penyimpanan belum terbuka');
+  return String(peer.channelId);
+}
+
+/** Letak file di channel: id pesan + ukuran tiap bagian, supaya TDLib bisa membaca langsung. */
+export async function tdInfo(id) {
+  await loaded;
+  const it = get(id);
+  if (it.k !== 'file' || it.broken || !it.parts.length) throw new Error('File belum lengkap');
+  return { chan: tdChannel(), parts: it.parts.map((p) => [p.msgId, p.size]) };
+}
+
+/**
+ * Setujui login mesin native ("Tautkan perangkat") dengan login aplikasi ini, jadi tidak perlu kode OTP.
+ * link: tg://login?token=<base64url> dari TDLib.
+ */
+export async function tdAccept(link) {
+  const b = loginToken(link);
+  if (!client) throw new Error('Belum tersambung ke Telegram');
+  await client.invoke(new Api.auth.AcceptLoginToken({ token: Buffer.from(b, 'base64') }));
+  return 'ok';
 }
 
 export async function thumb(id) {

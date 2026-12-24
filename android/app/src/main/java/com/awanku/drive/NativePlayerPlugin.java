@@ -113,6 +113,10 @@ public class NativePlayerPlugin extends Plugin {
     private String curName;
     private long curSize;
     private List<Sub> curSubs = new ArrayList<>();
+    // Letak file di Telegram (channel + pesan per bagian), untuk dibaca langsung lewat TDLib
+    private long tgChan;
+    private long[] tgMsgs;
+    private long[] tgSizes;
     // Episode berikutnya: nama video sesudahnya (null kalau tidak ada) dan apakah diputar otomatis
     private String nextName;
     private boolean autoNext;
@@ -273,6 +277,33 @@ public class NativePlayerPlugin extends Plugin {
             call.reject("Data file tidak lengkap");
             return;
         }
+        long chan = 0;
+        long[] msgs = null;
+        long[] sizes = null;
+        JSObject tg = call.getObject("tg");
+        if (tg != null) {
+            try {
+                chan = Long.parseLong(tg.optString("chan", "0"));
+                org.json.JSONArray ps = tg.optJSONArray("parts");
+                if (ps != null && ps.length() > 0) {
+                    msgs = new long[ps.length()];
+                    sizes = new long[ps.length()];
+                    long sum = 0;
+                    for (int i = 0; i < ps.length(); i++) {
+                        org.json.JSONArray x = ps.getJSONArray(i);
+                        msgs[i] = x.getLong(0);
+                        sizes[i] = x.getLong(1);
+                        sum += sizes[i];
+                    }
+                    if (sum != size) msgs = null;
+                }
+            } catch (Exception e) {
+                msgs = null;
+            }
+        }
+        final long fChan = chan;
+        final long[] fMsgs = msgs;
+        final long[] fSizes = sizes;
         Activity a = getActivity();
         if (a == null) {
             call.reject("Aplikasi tidak aktif");
@@ -280,6 +311,9 @@ public class NativePlayerPlugin extends Plugin {
         }
         a.runOnUiThread(() -> {
             try {
+                tgChan = fChan;
+                tgMsgs = fMsgs;
+                tgSizes = fSizes;
                 show(id, name, size, startMs, next, auto, subs);
                 call.resolve();
             } catch (Throwable t) {
@@ -546,15 +580,31 @@ public class NativePlayerPlugin extends Plugin {
     }
 
     /** Tutup video ini dan minta aplikasi web memutar video berikutnya. */
+    /**
+     * Sumber data video: langsung lewat TDLib (native) kalau mesinnya sudah login dan letak file di Telegram
+     * diketahui; kalau tidak, lewat klien Telegram di aplikasi web seperti sebelumnya.
+     */
+    private androidx.media3.datasource.DataSource data(String id, long size, long chan, long[] msgs, long[] sizes) {
+        TgDataSource web = new TgDataSource(this, id, size);
+        Td td = Td.peek();
+        if (td != null && td.ready() && chan > 0 && msgs != null) {
+            return new TdDataSource(td, chan, msgs, sizes, web);
+        }
+        return web;
+    }
+
     /** Sumber video + subtitel terpisah (subtitel pertama jadi bawaan). */
     private MediaSource source(Activity a, String id, String name, long size, List<Sub> subs) {
         DefaultExtractorsFactory ef = new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true);
+        final long chan = tgChan;
+        final long[] msgs = tgMsgs;
+        final long[] sizes = tgSizes;
         MediaItem.Builder mb = new MediaItem.Builder()
             .setUri(Uri.parse("awk://file/" + Uri.encode(id) + "/" + Uri.encode(name)));
         MediaSource src;
         if (subs == null || subs.isEmpty()) {
             ef.setSubtitleParserFactory(new SafeSubtitles());
-            src = new ProgressiveMediaSource.Factory(() -> new TgDataSource(this, id, size), ef)
+            src = new ProgressiveMediaSource.Factory(() -> data(id, size, chan, msgs, sizes), ef)
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
                 .createMediaSource(mb.build());
         } else {
@@ -572,7 +622,7 @@ public class NativePlayerPlugin extends Plugin {
                     .build());
             }
             mb.setSubtitleConfigurations(sc);
-            src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, new TgDataSource(this, id, size)), ef)
+            src = new DefaultMediaSourceFactory(() -> new DefaultDataSource(a, data(id, size, chan, msgs, sizes)), ef)
                 .setSubtitleParserFactory(new SafeSubtitles())
                 .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(4))
                 .createMediaSource(mb.build());

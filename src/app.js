@@ -50,6 +50,7 @@ import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 import { docType, renderPdf, renderDocx, docError } from './docview.js';
 import { mountChunks } from './chunks.js';
 import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold } from './docindex.js';
+import { tdSupported, tdBoot, tdSummary, tdOpen } from './tdnative.js';
 
 const LS = {
   get: (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
@@ -3208,6 +3209,28 @@ export function startDrive(root, { onLogout }) {
   extras.push({ key: 'lock', i: 'lock', t: 'Kunci aplikasi', d: () => lockSummary(), open: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });
   if (offlineSupported) extras.push({ key: 'offline', i: 'offline', t: 'File offline', d: () => (offlineList().length ? `${offlineList().length} file · ${fmt(offlineBytes())} di perangkat ini` : 'Simpan file supaya bisa dibuka tanpa internet'), open: () => offlineDlg() });
   if (gallerySupported) extras.push({ key: 'gallery', i: 'image', t: 'Cadangan galeri', d: () => gal.summary(), open: () => gal.open() });
+
+  // ---------- mesin Telegram native (TDLib, APK) ----------
+  // Dialog isian sekali jalan (kata sandi Telegram / kode), hasilnya Promise teks atau null kalau dibatalkan
+  function askText({ title, text = '', type = 'text', ok = 'OK', err = '' }) {
+    return new Promise((res) => {
+      ov.className = 'ov c';
+      const attrs = type === 'password' ? 'type="password" autocomplete="current-password"'
+        : type === 'tel' ? 'type="tel" inputmode="tel" autocomplete="tel"'
+          : type === 'code' ? 'inputmode="numeric" autocomplete="one-time-code"' : 'type="text"';
+      ov.innerHTML = `<form class="dlg"><h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ''}<input id="dv" ${attrs} required>${err ? `<p class="err">${esc(err)}</p>` : ''}<div class="row"><button type="button" class="btn" id="dc">Batal</button><button class="btn p">${esc(ok)}</button></div></form>`;
+      showOv();
+      const i = $('#dv');
+      i.focus();
+      $('#dc').onclick = () => { close(); res(null); };
+      ov.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = i.value.trim(); if (!v) return; close(); res(v); };
+    });
+  }
+  const chooseOne = (title, opts) => new Promise((res) => sheet(title, opts.map(([k, t]) => ({ i: k === 'code' ? 'text' : 'refresh', t, f: () => res(k) }))));
+  if (tdSupported) {
+    extras.push({ key: 'td', i: 'shield', t: 'Mesin Telegram native', d: () => tdSummary(), open: () => tdOpen() });
+    tdBoot({ ask: askText, choose: chooseOne, toast, onChange: () => { if (!$('#set').hidden) setPage.paint(); } });
+  }
   // Pemindahan dari link yang sedang jalan di server: tampil sebagai baris progres di atas daftar file,
   // supaya kelihatan tanpa membuka layar Pindah dari link. Diperbarui tiap 8 detik selama app terbuka.
   let srvT = 0;
