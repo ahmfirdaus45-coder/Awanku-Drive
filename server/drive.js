@@ -496,6 +496,14 @@ export class Drive {
     return [...out.values()];
   }
 
+  /** Catatan pemindahan di pesan-pesan terbaru saja (satu permintaan ringan, untuk mengecek antrean berkala). */
+  async recentJobs(limit = 20) {
+    const out = [];
+    const ms = await this.client.getMessages(this.peer, { limit });
+    for (const m of ms || []) { const j = m && parseJob(m.message); if (j) out.push({ ...j, msgId: m.id }); }
+    return out;
+  }
+
   async job(msgId, o = {}) {
     const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }), { ...this.rt('baca catatan'), ...o });
     const j = m && parseJob(m.message);

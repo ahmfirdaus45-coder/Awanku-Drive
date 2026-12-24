@@ -25,6 +25,7 @@ const { TelegramClient } = tg;
 const env = process.env;
 const T0 = Date.now();
 const MIN = 60 * 1000;
+const IDLE_POLL = Number(env.AWK_IDLE_POLL || 60 * 1000);
 const SOFT = Number(env.AWK_SOFT_MIN || 320) * MIN; // jangan mulai file baru lewat dari ini
 const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang sedang jalan (job dibatasi 355 menit)
 const WORK = env.AWK_WORK || '/tmp/awk';
@@ -499,8 +500,13 @@ async function main() {
     }, (e) => log('Terjemahan subtitle berhenti:', e.errorMessage || e.message))
     : Promise.resolve();
 
+  // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
+  // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
+  let bgDone = false;
+  const bg = Promise.all([tidying, subbing]).then(() => { bgDone = true; });
   const tried = new Set();
   let chained = false;
+  let idleLogged = false;
   for (;;) {
     const want = Number(env.AWK_NOTE || 0);
     const all = await drive.jobs(want);
@@ -508,7 +514,21 @@ async function main() {
       .filter((j) => (j.st === 'antre' || j.st === 'jalan') && !tried.has(j.jid) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()))
       .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
     const d = queue[0];
-    if (!d) { log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`); break; }
+    if (!d) {
+      if (!idleLogged) log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`);
+      if (bgDone || hard.signal.aborted || elapsed() > SOFT - 2 * MIN) break;
+      if (!idleLogged) log('Subtitle/perapian masih jalan: antrean dicek tiap menit supaya pemindahan baru langsung dikerjakan');
+      idleLogged = true;
+      // Cek ringan (pesan terbaru saja) tiap menit; daftar lengkap dibaca lagi hanya kalau ada catatan baru
+      while (!bgDone && !hard.signal.aborted && elapsed() <= SOFT - 2 * MIN) {
+        await Promise.race([bg, sleep(IDLE_POLL)]);
+        if (bgDone) break;
+        const fresh = await drive.recentJobs().catch(() => []);
+        if (fresh.some((j) => j.st === 'antre' && !tried.has(j.jid))) break;
+      }
+      continue;
+    }
+    if (idleLogged) { log('Ada pemindahan baru di antrean'); idleLogged = false; }
     tried.add(d.jid);
     if (gauth && !gauth.dead() && !d.qg && (d.rr || d.qr)) {
       // Ditahan waktu masih tanpa login Google: mulai lagi sekarang dengan jatah coba ulang yang baru
@@ -527,8 +547,7 @@ async function main() {
     }
     if (elapsed() > SOFT) { chained = await chain('batas waktu'); break; }
   }
-  await tidying;
-  await subbing;
+  await bg;
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
     const left = await drive.jobs(0).then((l) => l.filter((j) => j.st === 'antre' || j.st === 'jalan'), () => []);
