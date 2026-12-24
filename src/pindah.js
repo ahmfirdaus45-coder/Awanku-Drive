@@ -29,7 +29,7 @@ async function acefileViaHp(u) {
       const d = typeof j.data === 'string' ? (() => { try { return JSON.parse(j.data); } catch { return null; } })() : j.data;
       if (typeof d?.data === 'string' && /^[\w-]{10,}$/.test(d.data)) id = d.data;
     }
-    return id ? `https://drive.google.com/file/d/${id}/view` : u;
+    return id ? `https://drive.google.com/file/d/${id}/view#ace=1` : u; // #ace: server tahu asalnya dari Acefile
   } catch {
     return u;
   }

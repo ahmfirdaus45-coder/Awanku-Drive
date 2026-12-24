@@ -117,23 +117,25 @@ jobs:
       - name: Pasang modul
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
-      - name: Pasang alat unduh
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq aria2 megatools ffmpeg > /dev/null
-          # Pembuka arsip (zip/7z dan rar). Gagal pasang tidak menghentikan pemindahan: arsip disimpan apa adanya
-          sudo apt-get install -y -qq p7zip-full unrar > /dev/null || echo "::warning::Alat pembuka arsip gagal dipasang"
-          python3 -m pip install --quiet --break-system-packages gdown || python3 -m pip install --quiet gdown
-          aria2c --version | head -1; megadl --version | head -1; python3 -m gdown --version
-
       - name: Siapkan ruang kerja
         run: |
           df -h / /mnt 2>/dev/null || true
           # Alat bawaan runner yang tidak dipakai dibuang di latar belakang (butuh 2-4 menit) supaya pemindahan
           # langsung mulai dan aplikasi segera dapat kabar. Selama berjalan, file penanda ada dan server menunggu
           # sebelum mengambil file yang lebih besar dari ruang kosong.
-          touch /tmp/awk-cleaning
+          # Alat unduh juga dipasang di latar belakang: server sudah login dan membaca Drive sementara itu (server/tools.js
+          # menunggu penanda awk-tools hilang sebelum alatnya dipakai). Gagal 3x = penanda .gagal, run dicoba lagi otomatis.
+          touch /tmp/awk-cleaning /tmp/awk-tools
           nohup setsid bash -c '
+            pasang() {
+              sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends aria2 megatools ffmpeg \
+                && { python3 -m pip install --quiet --break-system-packages gdown || python3 -m pip install --quiet gdown; } \
+                && command -v aria2c megadl ffmpeg && python3 -m gdown --version
+            }
+            pasang || { sleep 5; pasang; } || { sleep 15; pasang; } || touch /tmp/awk-tools.gagal
+            # Pembuka arsip (zip/7z dan rar). Gagal pasang tidak menghentikan pemindahan: arsip disimpan apa adanya
+            sudo apt-get install -y -qq p7zip-full unrar || true
+            rm -f /tmp/awk-tools
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
               /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium /usr/lib/jvm /opt/microsoft /opt/google \
               /usr/local/lib/node_modules /opt/az /usr/share/miniconda

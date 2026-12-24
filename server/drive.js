@@ -174,7 +174,9 @@ export class Drive {
   async load() {
     this.folders.clear();
     this.files.clear();
-    for await (const m of this.client.iterMessages(this.peer, {})) {
+    // waitTime: bawaan library menunggu 1 detik tiap 100 pesan (4.000 file = 40 detik). Batas Telegram tetap dihormati
+    // lewat floodSleepThreshold, jadi jedanya cukup kecil saja.
+    for await (const m of this.client.iterMessages(this.peer, { waitTime: 0.1 })) {
       const meta = parseMeta(m.message);
       if (!meta?.id) continue;
       if (meta.k === 'd') {

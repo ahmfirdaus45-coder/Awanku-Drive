@@ -11,7 +11,8 @@ import path from 'node:path';
 import tg from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { Drive, speedText } from './drive.js';
-import { resolveLink, walk, run as sh, QuotaError, safeName } from './sources.js';
+import { resolveLink, walk, run as sh, QuotaError, safeName, permanent } from './sources.js';
+import { toolsReady } from './tools.js';
 import { shortLink, classify } from './links.js';
 import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
@@ -26,7 +27,8 @@ const { TelegramClient } = tg;
 const env = process.env;
 const T0 = Date.now();
 const MIN = 60 * 1000;
-const IDLE_POLL = Number(env.AWK_IDLE_POLL || 60 * 1000);
+const IDLE_POLL = Number(env.AWK_IDLE_POLL || 10 * 1000);
+const WARM = Number(env.AWK_WARM_MIN ?? 15) * MIN; // setelah ada pemindahan, server tetap menyala selama ini supaya link berikutnya langsung jalan
 const SOFT = Number(env.AWK_SOFT_MIN || 320) * MIN; // jangan mulai file baru lewat dari ini
 const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang sedang jalan (job dibatasi 355 menit)
 const WORK = env.AWK_WORK || '/tmp/awk';
@@ -509,11 +511,12 @@ async function processJob(drive, d) {
     // File yang kena batas unduhan: ditunggu lalu dicoba lagi di putaran berikutnya
     if (quota.length) failures.push(...quota.map((e) => ({ n: e.name || 'file', e: 'Batas unduhan sumber tercapai, coba lagi nanti', q: 1 })));
     // Batas unduhan tidak pulih dalam hitungan menit: putaran ulang di run ini hanya untuk file yang gagal karena hal lain
-    if (!failures.some((f) => !f.q)) break;
+    // Akses ditutup, file dihapus, dll.: hasilnya pasti sama, jadi tidak ditunggu lalu diulang
+    if (!failures.some((f) => !f.q && !permanent(f.e))) break;
     if (pass < 3) {
-      const wait = MIN;
+      const wait = pass === 1 ? MIN / 4 : MIN;
       if (elapsed() + wait > SOFT) return 'waktu';
-      d.cur = { n: `Menunggu ${Math.round(wait / MIN)} menit sebelum mencoba lagi ${failures.length} file`, ph: 'tunggu' };
+      d.cur = { n: `Menunggu ${wait < MIN ? `${Math.round(wait / 1000)} detik` : `${Math.round(wait / MIN)} menit`} sebelum mencoba lagi ${failures.length} file`, ph: 'tunggu' };
       await job.save(true);
       await sleep(wait);
     }
@@ -551,6 +554,8 @@ async function main() {
   const sess = env.AWK_TG_SESSION || '';
   if (!sess) fatal('Login server belum disambungkan. Buka aplikasi > Pindah dari link > Siapkan.');
   if (!env.TG_API_ID || !env.TG_API_HASH) fatal('Secret TG_API_ID / TG_API_HASH belum diisi.');
+  // Alat gagal dipasang: run ini percuma dilanjutkan. Keluar supaya workflow menjalankan ulang; antrean tetap utuh.
+  toolsReady().catch((e) => { console.log(`AWK_FATAL ${e.message}`); process.exit(1); });
 
   const ss = new StringSession(sess);
   // Sesi dibuat di aplikasi (WebSocket). Di runner dipakai TCP ke alamat IP pusat data yang sama.
@@ -634,6 +639,8 @@ async function main() {
   const tried = new Set();
   let chained = false;
   let idleLogged = false;
+  let warmTill = 0;
+  const idle = () => bgDone && Date.now() >= warmTill;
   for (;;) {
     const want = Number(env.AWK_NOTE || 0);
     const all = await drive.jobs(want);
@@ -643,13 +650,13 @@ async function main() {
     const d = queue[0];
     if (!d) {
       if (!idleLogged) log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`);
-      if (bgDone || hard.signal.aborted || elapsed() > SOFT - 2 * MIN) break;
-      if (!idleLogged) log('Subtitle/perapian masih jalan: antrean dicek tiap menit supaya pemindahan baru langsung dikerjakan');
+      if (idle() || hard.signal.aborted || elapsed() > SOFT - 2 * MIN) break;
+      if (!idleLogged) log(`Server tetap menyala: antrean dicek tiap ${Math.round(IDLE_POLL / 1000)} detik supaya pemindahan baru langsung dikerjakan`);
       idleLogged = true;
       // Cek ringan (pesan terbaru saja) tiap menit; daftar lengkap dibaca lagi hanya kalau ada catatan baru
-      while (!bgDone && !hard.signal.aborted && elapsed() <= SOFT - 2 * MIN) {
-        await Promise.race([bg, sleep(IDLE_POLL)]);
-        if (bgDone) break;
+      while (!idle() && !hard.signal.aborted && elapsed() <= SOFT - 2 * MIN) {
+        await (bgDone ? sleep(IDLE_POLL) : Promise.race([bg, sleep(IDLE_POLL)]));
+        if (idle()) break;
         const fresh = await drive.recentJobs().catch(() => []);
         if (fresh.some((j) => j.st === 'antre' && !tried.has(j.jid))) break;
       }
@@ -665,6 +672,7 @@ async function main() {
     log(`Mulai ${samar(d.n, 'pemindahan')} (${(d.links || []).length} link)`);
     const r = await processJob(drive, d);
     log(`Hasil ${samar(d.n, 'pemindahan')}: ${r}`);
+    warmTill = Date.now() + WARM;
     if (r === 'waktu') {
       d.cur = { n: 'Melanjutkan di sesi server berikutnya…', ph: 'tunggu' };
       d.st = 'jalan';
