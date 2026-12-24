@@ -616,7 +616,7 @@ async function main() {
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
-      batch: env.GEMINI_API_KEY ? 150 : undefined,
+      batch: env.GEMINI_API_KEY ? 200 : undefined,
     }).then((r) => {
       console.log(`AWK_SUBS ${bersih(JSON.stringify(r))}`);
       log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);

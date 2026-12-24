@@ -92,7 +92,7 @@ test('Gemini: pilih Flash terbaru, tunggu saat jatah per menit, berhenti saat ja
     if (n === 1) return new Response(JSON.stringify({ error: { message: 'Resource exhausted per minute', details: [{ retryDelay: '3s' }] } }), { status: 429 });
     const body = JSON.parse(init.body);
     assert.match(body.systemInstruction.parts[0].text, /fansub/);
-    const lines = JSON.parse(body.contents[0].parts[0].text).lines;
+    const lines = Object.values(JSON.parse(body.contents[0].parts[0].text).lines);
     return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ t: lines.map((l) => 'ID ' + l) }) }] } }] }));
   };
   const waits = [];
@@ -113,7 +113,7 @@ test('Gemini: model tanpa jatah gratis dilewati, pindah ke model berikutnya', as
     const m = url.match(/models\/([^:]+):/)[1];
     used.push(m);
     if (m === 'gemini-3.8-flash') return new Response(JSON.stringify({ error: { message: 'You exceeded your current quota', details: [{ violations: [{ quotaId: 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', quotaValue: '0' }] }] } }), { status: 429 });
-    const lines = JSON.parse(JSON.parse(init.body).contents[0].parts[0].text).lines;
+    const lines = Object.values(JSON.parse(JSON.parse(init.body).contents[0].parts[0].text).lines);
     return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ t: lines }) }] } }] }));
   };
   const skipped = [];
@@ -133,4 +133,44 @@ test('Gemini: semua model habis jatah atau tidak tersedia -> berhenti (bukan vid
   const g = makeGemini({ key: 'k', fetchFn, wait: async () => {} });
   await assert.rejects(g({ lines: ['a'] }), (e) => e.stop && e.quota && /jatah gratis semua model habis/.test(e.message));
   await assert.rejects(g({ lines: ['b'] }), (e) => e.stop && e.quota);
+});
+
+/** Gemini tiruan: jawab(lines) -> teks jawaban. Mencatat nomor baris yang diminta tiap permintaan. */
+function geminiTiruan(jawab) {
+  const asked = [];
+  const g = makeGemini({ key: 'k', model: 'gemini-3.5-flash', wait: async () => {}, fetchFn: async (_u, init) => {
+    const q = JSON.parse(JSON.parse(init.body).contents[0].parts[0].text);
+    asked.push(Object.keys(q.lines).map(Number));
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: jawab(q.lines, asked.length, q) }] } }] }));
+  } });
+  return { g, asked };
+}
+const L200 = Array.from({ length: 200 }, (_, i) => `Line ${i + 1}`);
+const id = (lines, skip = () => false) => JSON.stringify({ t: Object.fromEntries(Object.entries(lines).filter(([k]) => !skip(Number(k))).map(([k, v]) => [k, 'ID ' + v])) });
+
+test('Gemini: baris yang terlewat saja yang diminta ulang, bukan seluruh kiriman', async () => {
+  const { g, asked } = geminiTiruan((l, n) => id(l, (k) => n === 1 && (k === 7 || k === 120)));
+  const r = await g({ lines: L200 });
+  assert.deepEqual(r.t, L200.map((x) => 'ID ' + x));
+  assert.deepEqual(asked.map((a) => a.length), [200, 2]);
+  assert.deepEqual(asked[1], [7, 120]);
+});
+
+test('Gemini: jawaban terpotong di tengah tetap dipakai', async () => {
+  const { g, asked } = geminiTiruan((l, n) => (n === 1 ? id(l).slice(0, 2000) : id(l)));
+  const r = await g({ lines: L200 });
+  assert.deepEqual(r.t, L200.map((x) => 'ID ' + x));
+  assert.equal(asked.length, 2); assert.ok(asked[1].length < 200);
+});
+
+test('Gemini: satu kalimat yang ditolak tidak menggagalkan kiriman; permintaan dibatasi', async () => {
+  const { g, asked } = geminiTiruan((l) => (Object.values(l).includes('Line 3') ? '' : id(l)));
+  const lines = L200.slice(0, 8);
+  const r = await g({ lines });
+  assert.deepEqual(r.t, lines.map((x) => (x === 'Line 3' ? x : 'ID ' + x)));
+  assert.ok(asked.length <= 14);
+  // ditolak semua: berhenti dalam batas wajar dan dianggap gagal
+  const no = geminiTiruan(() => 'maaf');
+  await assert.rejects(no.g({ lines: L200 }), /tidak cocok/);
+  assert.ok(no.asked.length <= 20, String(no.asked.length));
 });

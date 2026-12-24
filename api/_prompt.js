@@ -28,6 +28,33 @@ Masukan berupa JSON: "lines" = baris yang harus diterjemahkan; "konteks_sebelumn
 Pertahankan pemisah baris (\\n) di dalam tiap item kalau ada.
 Jawab HANYA JSON: {"t": [...]} berisi terjemahan dengan jumlah item persis sama dan urutan sama dengan "lines".`;
 
+/**
+ * Versi bernomor untuk Gemini: tiap baris punya nomor, jadi kalau ada yang terlewat atau tergabung, yang diminta ulang
+ * cukup baris itu saja, bukan seluruh kiriman (jatah gratis dihitung per permintaan).
+ */
+export const SYSTEM_NO = SYSTEM.slice(0, SYSTEM.indexOf('Masukan berupa JSON')) + `Masukan berupa JSON: "lines" = baris yang harus diterjemahkan, berupa objek {"nomor": "teks"}; "konteks_sebelumnya" dan "konteks_sesudahnya" = baris di sekitarnya, hanya untuk memahami alur (JANGAN diterjemahkan dan jangan dimasukkan ke jawaban).
+Terjemahkan TIAP nomor sendiri-sendiri. Jangan menggabungkan dua nomor, jangan melewati nomor, walau kalimatnya bersambung ke nomor berikutnya.
+Pertahankan pemisah baris (\\n) di dalam tiap item kalau ada.
+Jawab HANYA JSON: {"t": {"nomor": "terjemahan"}} dengan nomor yang persis sama dengan "lines".`;
+
+/** Jawaban bernomor -> Map(nomor -> teks). Jawaban yang terpotong di tengah tetap dipakai sampai baris utuh terakhir. */
+export function readNumbered(text, nos) {
+  const s = String(text || '');
+  const want = new Set(nos.map(String));
+  const out = new Map();
+  const put = (k, v) => { if (want.has(String(k)) && typeof v === 'string' && v.trim()) out.set(Number(k), v); };
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  let j = null;
+  try { j = JSON.parse(s.slice(a, b + 1)); } catch { /* terpotong: lihat bawah */ }
+  if (j) {
+    const t = j.t ?? j;
+    if (Array.isArray(t)) { if (t.length === nos.length) t.forEach((v, i) => put(nos[i], v)); } else for (const [k, v] of Object.entries(t || {})) put(k, v);
+    return out;
+  }
+  for (const m of s.matchAll(/"(\d+)"\s*:\s*("(?:[^"\\]|\\.)*")/g)) { try { put(m[1], JSON.parse(m[2])); } catch { /* lewati */ } }
+  return out;
+}
+
 /** Ambil {"t": [...]} dari jawaban model (kadang dibungkus ```json). */
 export function readAnswer(text, n) {
   const s = String(text || '');

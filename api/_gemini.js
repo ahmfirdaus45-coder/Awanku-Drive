@@ -1,7 +1,7 @@
 // Penerjemah lewat Gemini API Google (kunci gratis dari Google AI Studio, tanpa kartu kredit).
 // Dipakai server penerjemah massal di GitHub Actions (secret GEMINI_API_KEY) dan, kalau env yang sama diisi
 // di Vercel, juga oleh /api/translate. Model "flash" terbaru dipilih otomatis dari daftar model kunci itu.
-import { SYSTEM, readAnswer } from './_prompt.js';
+import { SYSTEM_NO, readAnswer, readNumbered } from './_prompt.js';
 
 /** Petunjuk OCR subtitel gambar (PGS/VobSub): salin teksnya apa adanya, jangan diterjemahkan. */
 export const OCR_SYSTEM = `Kamu membaca teks subtitle film/anime dari gambar (OCR). Tiap gambar berisi satu subtitle.
@@ -39,10 +39,11 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     if (!models.length) throw Object.assign(new Error('Gemini: tidak ada model Flash untuk kunci ini'), { stop: true });
     return models;
   };
-  /** Tanya model (urut dari yang terbaik, lewati yang mati). parts: isi pesan; n: jumlah jawaban yang diharapkan. */
-  const ask = async (system, parts, n, temperature) => {
-    let last = null;
+  /** Tanya model (urut dari yang terbaik, lewati yang mati). parts: isi pesan; read(teks) -> hasil, atau null kalau tidak terbaca. */
+  const ask = async (system, parts, read, temperature) => {
+    let last = null, miss = 0;
     for (const m of (await list()).filter((x) => !dead.has(x))) {
+      let here = 0;
       for (let a = 0; a < 6; a++) {
         const r = await fetchFn(`${API}/models/${m}:generateContent`, {
           method: 'POST',
@@ -56,9 +57,11 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
         const j = await r.json().catch(() => ({}));
         if (r.ok) {
           const text = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-          const t = readAnswer(text, n);
+          const t = read(text);
           if (t) return { t, model: m };
-          last = new Error('Gemini: jawaban tidak cocok');
+          last = Object.assign(new Error('Gemini: jawaban tidak cocok'), { mismatch: true });
+          if (++miss >= 3) throw last; // tetap tidak terbaca di dua model: jangan habiskan jatah
+          if (++here >= 2) break; // coba model berikutnya
           continue;
         }
         const msg = j?.error?.message || `HTTP ${r.status}`;
@@ -82,15 +85,44 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     throw last || new Error('Gemini gagal');
   };
   const translate = async (body) => {
-    const prompt = JSON.stringify({ ...(body.title ? { judul: body.title } : {}), ...(body.ctx?.length ? { konteks_sebelumnya: body.ctx } : {}), lines: body.lines, ...(body.after?.length ? { konteks_sesudahnya: body.after } : {}) });
-    return ask(SYSTEM, [{ text: prompt }], body.lines.length, 0.6);
+    const L = body.lines, N = L.length;
+    const got = new Map(); // indeks -> terjemahan
+    L.forEach((x, i) => { if (!String(x).trim()) got.set(i, x); });
+    let model = '', asked = 0;
+    const max = 6 + Math.ceil(N / 50); // batas permintaan untuk satu kiriman
+    // Minta sekumpulan baris; yang belum terjawab diminta lagi. Kalau tidak ada satu pun yang terjawab (mis. ada kalimat
+    // yang ditolak Gemini), kumpulannya dibelah dua supaya baris lain tetap dapat terjemahan.
+    const solve = async (ix) => {
+      if (!ix.length || asked >= max) return;
+      asked++;
+      const a = ix[0], b = ix[ix.length - 1], whole = b - a === N - 1;
+      const ctx = whole || a === 0 ? body.ctx || [] : L.slice(Math.max(0, a - 3), a);
+      const after = whole || b === N - 1 ? body.after || [] : L.slice(b + 1, b + 4);
+      const prompt = JSON.stringify({ ...(body.title ? { judul: body.title } : {}), ...(ctx.length ? { konteks_sebelumnya: ctx } : {}), lines: Object.fromEntries(ix.map((i) => [i + 1, L[i]])), ...(after.length ? { konteks_sesudahnya: after } : {}) });
+      let r = null;
+      try {
+        r = await ask(SYSTEM_NO, [{ text: prompt }], (text) => { const m = readNumbered(text, ix.map((i) => i + 1)); return m.size ? m : null; }, 0.6);
+      } catch (e) { if (!e.mismatch) throw e; }
+      if (r) { model = r.model; for (const [no, v] of r.t) got.set(no - 1, v); }
+      const rest = ix.filter((i) => !got.has(i));
+      if (!rest.length) return;
+      if (r) return solve(rest);
+      if (rest.length === 1) return; // satu baris yang tetap tidak terjawab: dibiarkan aslinya
+      const h = Math.ceil(rest.length / 2);
+      await solve(rest.slice(0, h));
+      await solve(rest.slice(h));
+    };
+    await solve(L.map((_, i) => i).filter((i) => !got.has(i)));
+    // Beberapa baris yang tetap kosong memakai teks aslinya; kalau banyak, hasilnya tidak layak disimpan
+    if (N - got.size > Math.max(1, N * 0.05)) throw new Error('Gemini: jawaban tidak cocok');
+    return { t: L.map((x, i) => got.get(i) ?? x), model };
   };
   /** Baca teks subtitel dari gambar PNG (OCR), tanpa diterjemahkan. -> { t: [...] } satu teks per gambar. */
   translate.ocr = async (pngs) => {
     const parts = [];
     pngs.forEach((b, i) => { parts.push({ text: `Gambar ${i + 1}:` }, { inlineData: { mimeType: 'image/png', data: Buffer.from(b).toString('base64') } }); });
     parts.push({ text: `Ada ${pngs.length} gambar. Jawab {"t": [...]} berisi ${pngs.length} teks, urut sesuai nomor gambar.` });
-    return ask(OCR_SYSTEM, parts, pngs.length, 0);
+    return ask(OCR_SYSTEM, parts, (text) => readAnswer(text, pngs.length), 0);
   };
   return translate;
 }
