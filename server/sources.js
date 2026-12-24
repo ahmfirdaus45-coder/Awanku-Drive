@@ -1,4 +1,5 @@
 // Sumber pemindahan: baca isi link (file atau folder) lalu unduh tiap file ke disk runner.
+import { toolsReady } from './tools.js';
 import { samar } from './samar.js';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -14,8 +15,17 @@ export class QuotaError extends Error {
   constructor(msg) { super(msg); this.quota = true; }
 }
 
+// Dipotong 120 huruf di catatan pemindahan, jadi harus singkat
+const NO_ACCESS = 'File Google Drive ini ditutup pemiliknya (tidak untuk "siapa saja yang punya link")';
+const ACE_CLOSED = 'Pemilik menutup file Google Drive di balik Acefile ini. Coba unduh dari halaman Acefile di browser HP';
+
+/** Galat yang hasilnya pasti sama kalau dicoba lagi (akses ditutup, file dihapus): jangan menunggu lalu mengulang. */
+export const permanent = (msg) => /ditutup pemiliknya|Pemilik menutup|tidak ditemukan|sudah dihapus|tidak bisa diunduh sebagai file|belum didukung|tidak dikenali|anti-bot|tidak dibagikan publik/i.test(String(msg || ''));
+
+
 /** Jalankan perintah; hasil { code, out } (stdout+stderr, dipangkas). Dibunuh saat signal batal. */
-export function run(cmd, args, { signal, cwd, quiet = false } = {}) {
+export async function run(cmd, args, { signal, cwd, quiet = false } = {}) {
+  await toolsReady();
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -106,7 +116,7 @@ export async function gdown(id, dir, { signal, onProg } = {}) {
     if (signal?.aborted) throw new Error('CANCELLED');
     if (r.code !== 0) {
       if (QUOTA_RE.test(r.out)) throw new QuotaError('Google membatasi unduhan file ini untuk sementara');
-      if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw new Error('File Google Drive ini tidak dibuka untuk "Siapa saja yang memiliki link", dan akun Google yang disambungkan juga tidak diberi akses. Minta pemiliknya membuka akses link, atau membagikannya ke akun Google kamu.');
+      if (/permission|cannot retrieve the public link|access denied/i.test(r.out)) throw new Error(NO_ACCESS);
       throw new Error(`Unduhan Google Drive gagal: ${lastLine(r.out)}`);
     }
   } finally {
@@ -302,6 +312,7 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
   if (c.kind === 'gdrive') {
     const q = new URL(c.url).searchParams;
     const id = q.get('id');
+    const ace = /#ace=/.test(link); // file ini ditemukan lewat link Acefile
     const fc = q.get('resourcekey') ? { ...cred, rk: `${id}/${q.get('resourcekey')}` } : cred;
     let name = null, size = null;
     if (await gAccess(fc)) {
@@ -322,11 +333,11 @@ export async function resolveLink(link, { gkey, gauth, tmp, signal, log = consol
       }
     }
     const title = name || 'File Google Drive';
-    return { title, folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, fc, dir, o) }] };
+    return { title, folder: false, entries: [{ key: `g:${id}`, rel: [], name, size, fetch: (dir, o) => gfetch(id, name, fc, dir, o).catch((e) => { throw ace && e.message === NO_ACCESS ? new Error(ACE_CLOSED) : e; }) }] };
   }
   if (c.kind === 'acefile') {
     const id = await acefileDrive(c.url, { signal });
-    return resolveLink(`https://drive.google.com/file/d/${id}/view`, { gkey, gauth, tmp, signal, log });
+    return resolveLink(`https://drive.google.com/file/d/${id}/view#ace=1`, { gkey, gauth, tmp, signal, log });
   }
   if (c.kind === 'mediafire') {
     return {
