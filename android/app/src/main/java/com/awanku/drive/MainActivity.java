@@ -1,6 +1,8 @@
 package com.awanku.drive;
 
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
@@ -8,8 +10,11 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
+
+    private static long lastGone;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -27,6 +32,19 @@ public class MainActivity extends BridgeActivity {
         // Jangan turunkan prioritas WebView saat aplikasi tidak terlihat (upload tetap jalan)
         WebView wv = getBridge().getWebView();
         if (wv != null) wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        // Memori HP penuh: Android bisa mematikan mesin tampilan. Bawaannya seluruh aplikasi ikut tertutup;
+        // di sini halamannya dimuat ulang, dan upload yang tertunda dilanjutkan dari catatannya.
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView webView, RenderProcessGoneDetail detail) {
+                long now = SystemClock.elapsedRealtime();
+                boolean loop = lastGone > 0 && now - lastGone < 15_000;
+                lastGone = now;
+                if (loop || isFinishing() || isDestroyed()) return false; // mati berulang: jangan berputar terus
+                recreate();
+                return true;
+            }
+        });
         // Tombol/gestur kembali: tanya aplikasi web dulu (tutup dialog, pratinjau, naik folder, dst).
         // Hanya kalau web bilang tidak ada lagi yang bisa ditutup, aplikasi dipindah ke latar.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
