@@ -123,3 +123,14 @@ test('Gemini: model tanpa jatah gratis dilewati, pindah ke model berikutnya', as
   assert.deepEqual(used, ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash']);
   assert.deepEqual(skipped, ['gemini-3.8-flash']);
 });
+
+test('Gemini: semua model habis jatah atau tidak tersedia -> berhenti (bukan video gagal)', async () => {
+  const fetchFn = async (url) => {
+    if (url.includes('/models?')) return new Response(JSON.stringify({ models: ['gemini-3.8-flash', 'gemini-2.5-flash'].map((n) => ({ name: 'models/' + n, supportedGenerationMethods: ['generateContent'] })) }));
+    if (url.includes('3.8')) return new Response(JSON.stringify({ error: { message: 'Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier' } }), { status: 429 });
+    return new Response(JSON.stringify({ error: { message: 'This model is no longer available to new users' } }), { status: 404 });
+  };
+  const g = makeGemini({ key: 'k', fetchFn, wait: async () => {} });
+  await assert.rejects(g({ lines: ['a'] }), (e) => e.stop && e.quota && /jatah gratis semua model habis/.test(e.message));
+  await assert.rejects(g({ lines: ['b'] }), (e) => e.stop && e.quota);
+});
