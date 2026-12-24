@@ -146,11 +146,11 @@ test('pemindahan penuh', { skip: !lengkap }, async (t) => {
       ambil.length = 0; await processJob(drive, d); assert.equal(ambil.length, 0); assert.deepEqual([d.fd, d.ft], [3, 3]);
     });
     await t.test('folder berisi arsip pecah, arsip biasa, dan arsip di dalam arsip', async () => {
-      folder = [...fs.readdirSync(A).filter((n) => n.startsWith('Film.part')), 'Bungkus.zip'];
+      const v = (x) => fs.readdirSync(A).filter((n) => n.startsWith(x));
+      folder = [...(ada('rar') ? v('Film.part') : v('Pecah')), 'Bungkus.zip'];
       const { r, d, drive } = await jalan(['https://1drv.ms/f/s!abc']);
       assert.equal(r, 'selesai', JSON.stringify(d.er));
-      const film = folder.length > 1 ? GOOD.map((x) => 'Koleksi/' + x) : [];
-      assert.deepEqual(drive.pohon(), [...film, ...GOOD.map((x) => 'Koleksi/Anime/' + x), ...(film.length ? [] : ['Koleksi/Eps 02.mkv'])].sort());
+      assert.deepEqual(drive.pohon(), [...GOOD.map((x) => 'Koleksi/' + x), ...GOOD.map((x) => 'Koleksi/Anime/' + x)].sort());
       assert.equal(d.fd, d.ft);
     });
     await t.test('dikunci sandi atau rusak: arsip disimpan apa adanya dengan catatan', async () => {
