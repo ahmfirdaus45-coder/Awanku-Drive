@@ -471,6 +471,7 @@ export function startDrive(root, { onLogout }) {
   const offScreen = (it) => st.tab === 'home' && !st.q && !st.loading && st.folder !== 'root' && pid(it) !== st.folder && !sel.size;
   let lastNav = '', navFlip = false;
   let win = null; // daftar bertahap yang sedang tampil
+  const cardEl = (id) => $('#out').querySelector(`[data-id="${CSS.escape(id)}"]`);
   function render() {
     treeC = null;
     // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
@@ -875,7 +876,7 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'folder') {
       if (it.t) return menu(it);
       sel.clear();
-      if (st.tab === 'home' && !st.q) scrollMem.set(st.folder, scrollY);
+      if (st.tab === 'home' && !st.q) { const c = cardEl(it.id); scrollMem.set(st.folder, { y: scrollY, id: it.id, top: c ? c.getBoundingClientRect().top : 0 }); }
       Object.assign(st, { tab: 'home', folder: it.id, q: '' });
       $('#q').value = ''; $('#qx').hidden = true;
       render(); scrollTo(0, 0);
@@ -3268,10 +3269,16 @@ export function startDrive(root, { onLogout }) {
       const f = items.get(st.folder);
       st.folder = f ? pid(f) : 'root';
       render();
-      const y = scrollMem.get(st.folder);
+      const m = scrollMem.get(st.folder);
       scrollMem.delete(st.folder);
-      if (y) win?.reach(y);
-      scrollTo(0, y || 0);
+      scrollTo(0, 0);
+      if (m?.y) {
+        win?.ensure(m.id);
+        // Patokannya kartu folder tadi, bukan angka gulir: tinggi kartu di luar layar baru perkiraan. Kalau sudah tidak ada, pakai angkanya
+        const back = () => { const c = cardEl(m.id); if (c) scrollBy(0, c.getBoundingClientRect().top - m.top); else { win?.reach(m.y); scrollTo(0, m.y); } };
+        back();
+        requestAnimationFrame(() => { back(); requestAnimationFrame(back); });
+      }
     } else if (step === 'home') { st.tab = 'home'; st.folder = 'root'; clearQ(); render(); scrollTo(0, 0); }
     return step;
   }
