@@ -106,7 +106,7 @@ final class TdUploader implements Td.Generator {
             TdApi.InputDocument doc = new TdApi.InputDocument();
             doc.document = input;
             doc.disableContentTypeDetection = true;
-            if (thumbB64 != null && !thumbB64.isEmpty() && thumbW > 0 && thumbH > 0) {
+            if (thumbB64 != null && !thumbB64.isEmpty()) {
                 try {
                     File tf = new File(work, "thumb.jpg");
                     try (FileOutputStream o = new FileOutputStream(tf)) {
@@ -116,8 +116,9 @@ final class TdUploader implements Td.Generator {
                     tl.path = tf.getAbsolutePath();
                     TdApi.InputThumbnail th = new TdApi.InputThumbnail();
                     th.thumbnail = tl;
-                    th.width = thumbW;
-                    th.height = thumbH;
+                    // Ukuran asli foto/video (bukan ukuran gambar kecil): biarkan Telegram membacanya sendiri
+                    th.width = thumbW > 0 && thumbW <= 320 ? thumbW : 0;
+                    th.height = thumbH > 0 && thumbH <= 320 ? thumbH : 0;
                     doc.thumbnail = th;
                 } catch (Exception e) {
                     doc.thumbnail = null;
