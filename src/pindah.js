@@ -155,6 +155,8 @@ export function openPindah(h) {
     const r = srv.runs?.[0];
     const pending = jobs.some((j) => j.st === 'antre' || j.st === 'jalan');
     if (gExpired()) return `<div class="pwarn">${ic('info')}<span>Login Google di server sudah tidak berlaku (dicabut, diganti, atau kedaluwarsa). Sambungkan ulang supaya Google Drive tidak cepat dibatasi.</span><button class="btn p" data-a="setup">Sambungkan ulang</button></div>`;
+    // Run lain masih bekerja (mis. menerjemahkan subtitle): run itu yang mengambil pemindahan baru dalam semenit-dua
+    if (r?.st === 'antre' && (srv.runs || []).some((x) => x.st === 'jalan')) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja (menerjemahkan subtitle atau pemindahan lain). Pemindahan baru diambil dalam 1-2 menit.</div>`;
     if (r?.st === 'antre') return `<div class="pok"><i class="dot on"></i>Server sedang dinyalakan di GitHub, biasanya kurang dari 1 menit</div>`;
     if (running()) return `<div class="pok"><i class="dot on"></i>Server sedang bekerja${r?.started ? `, mulai ${esc(ago(Date.parse(r.started)))}` : ''}</div>`;
     if (r?.st === 'gagal' && srv.fatal) return `<div class="pwarn">${ic('info')}<span>${esc(srv.fatal)}</span>${pending ? '<button class="btn" data-a="kick">Jalankan lagi</button>' : ''}</div>`;
