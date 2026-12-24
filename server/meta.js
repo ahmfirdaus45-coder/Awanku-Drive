@@ -16,6 +16,14 @@ export function clipName(n) {
   return n.slice(0, 200 - ext.length - 1) + '…' + ext;
 }
 
+/** `name`, atau "nama (2).mp4", "nama (3).mp4", … kalau `taken(nama)` bilang sudah dipakai. */
+export function freeName(name, taken) {
+  if (!taken(name)) return name;
+  const dot = name.lastIndexOf('.');
+  const [a, b] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  for (let i = 2; ; i++) if (!taken(`${a} (${i})${b}`)) return `${a} (${i})${b}`;
+}
+
 export function parseMeta(text) {
   // Tanda asli selalu sesudah baris kosong; nama file yang memuat "#awkdrive " tidak boleh mengecoh
   const t = text || '';

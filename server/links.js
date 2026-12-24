@@ -16,11 +16,11 @@ export function takeBatch(links, { max = 20, chars = 2600 } = {}) {
   return { take, rest: links.slice(take.length) };
 }
 
-/** Pecah teks tempelan jadi daftar link unik (satu per baris / dipisah spasi). */
+/** Pecah teks tempelan jadi daftar link unik (satu per baris / dipisah spasi, koma, atau titik koma). */
 export function splitLinks(text, max = 20) {
   const out = [];
-  for (const raw of String(text || '').split(/[\s]+/)) {
-    const s = raw.trim().replace(/^[<("']+|[>)"',.]+$/g, '');
+  for (const raw of String(text || '').split(/\s+|[,;|]+(?=https?:\/\/)/i)) {
+    const s = raw.trim().replace(/^[<("']+|[>)"',.;|]+$/g, '');
     if (!/^https?:\/\//i.test(s)) continue;
     if (!out.includes(s)) out.push(s);
     if (out.length >= max) break;
@@ -30,7 +30,7 @@ export function splitLinks(text, max = 20) {
 
 /**
  * Jenis link -> { kind, url, label }.
- * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | acefile | mediafire | mediafire-folder | direct (Dropbox & Pixeldrain diubah jadi link langsung)
+ * kind: gdrive | gdrive-folder | onedrive | sharepoint | mega | acefile | mediafire | mediafire-folder | pixeldrain-list | direct (Dropbox & Pixeldrain diubah jadi link langsung)
  */
 export function classify(input) {
   let u;
@@ -42,6 +42,7 @@ export function classify(input) {
     const folder = /\/folders\/([\w-]{10,})/.exec(u.pathname);
     if (folder) return { kind: 'gdrive-folder', url: `https://drive.google.com/drive/folders/${folder[1]}`, label: 'Google Drive (folder)' };
     const id = /\/d\/([\w-]{10,})/.exec(u.pathname)?.[1] || u.searchParams.get('id');
+    if (/\/(?:folderview|embeddedfolderview)$/.test(u.pathname) && /^[\w-]{10,}$/.test(id || '')) return { kind: 'gdrive-folder', url: `https://drive.google.com/drive/folders/${id}`, label: 'Google Drive (folder)' };
     // resourcekey: file lama yang dibagikan lewat link perlu kunci ini, kalau tidak Google menjawab "tidak ditemukan"
     const rk = u.searchParams.get('resourcekey');
     if (id && /^[\w-]{10,}$/.test(id)) return { kind: 'gdrive', url: `https://drive.google.com/uc?id=${id}${rk && /^[\w-]+$/.test(rk) ? `&resourcekey=${rk}` : ''}`, label: 'Google Drive' };
@@ -79,6 +80,8 @@ export function classify(input) {
   if (host === 'pixeldrain.com' || host === 'pixeldra.in') {
     const id = /^\/(?:u|api\/file)\/([\w-]+)/.exec(u.pathname)?.[1];
     if (id) return { kind: 'direct', url: `https://pixeldrain.com/api/file/${id}?download`, label: 'Pixeldrain' };
+    const list = /^\/(?:l|api\/list)\/([\w-]+)/.exec(u.pathname)?.[1];
+    if (list) return { kind: 'pixeldrain-list', url: `https://pixeldrain.com/api/list/${list}`, label: 'Pixeldrain (daftar)' };
   }
   return { kind: 'direct', url: u.href, label: host };
 }
@@ -92,6 +95,11 @@ export function shortLink(input, max = 60) {
   } catch {
     return String(input).slice(0, max);
   }
+}
+
+/** ID Google Drive dari nama rusak "download?id=<ID>&confirm=t..." (sisa gdown yang kehilangan nama asli), atau ''. */
+export function brokenDriveName(name) {
+  return /^(?:download|uc)[?_](?:[\w-]+=[\w-]*[&_])*?id=([\w-]{20,}?)(?=[&.]|_(?:confirm|export|uuid|authuser|at)=|$)/.exec(String(name || ''))?.[1] || '';
 }
 
 /** Nama file aman untuk disk (dipakai saat nama dari server tidak ada). */

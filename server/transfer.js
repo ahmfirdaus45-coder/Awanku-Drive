@@ -11,11 +11,11 @@ import path from 'node:path';
 import tg from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { Drive, speedText } from './drive.js';
-import { resolveLink, walk, run as sh, QuotaError, safeName, permanent } from './sources.js';
+import { resolveLink, walk, run as sh, QuotaError, safeName, permanent, gMeta, gPublicInfo } from './sources.js';
 import { toolsReady } from './tools.js';
-import { shortLink, classify } from './links.js';
+import { shortLink, classify, brokenDriveName } from './links.js';
 import { googleAuth } from './gauth.js';
-import { clipName } from './meta.js';
+import { clipName, freeName } from './meta.js';
 import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 import { samar, bersih } from './samar.js';
@@ -784,8 +784,29 @@ async function tidy(drive, budget) {
   const dir = path.join(WORK, 'rapikan');
   await fs.mkdir(dir, { recursive: true });
   const live = [...drive.files.values()].filter((f) => !f.broken && f.doc && f.meta);
-  let renamed = 0, thumbs = 0, failed = 0;
+  let renamed = 0, thumbs = 0, failed = 0, restored = 0;
   const left = () => budget - (Date.now() - t0);
+
+  // Nama rusak "download?id=..." dikembalikan ke nama aslinya di Google Drive (ID-nya masih ada di nama itu)
+  for (const f of live) {
+    if (left() <= 0 || hard.signal.aborted) break;
+    const id = brokenDriveName(f.n);
+    if (!id || f.meta.rn) continue;
+    try {
+      const real = (await gMeta(id, { key: env.GDRIVE_API_KEY || '', auth: gauth }, { signal: hard.signal }).catch(() => null))?.name
+        || (await gPublicInfo(id, { signal: hard.signal }))?.name;
+      if (real) {
+        const name = freeName(real, (n) => !!drive.existing(f.p, n));
+        await drive.setMeta(f, { n: name, m: guessMime(name) });
+        restored++;
+      } else await drive.setMeta(f, { rn: 1 }); // file aslinya sudah tidak ada: jangan ditanya lagi tiap run
+      await sleep(TIDY_GAP);
+    } catch (e) {
+      failed++;
+      log('Gagal mengembalikan nama', samar(f.n), '-', e.errorMessage || e.message);
+    }
+  }
+  if (restored) log(`${restored} file dikembalikan ke nama aslinya`);
 
   for (const f of live) {
     if (left() <= 0 || hard.signal.aborted) break;
