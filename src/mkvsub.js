@@ -155,7 +155,7 @@ function parseBlock(b, el) {
 }
 
 /** Pembaca dengan cache jendela 64 KB di atas read(off, len). */
-function windowed(read, size) {
+export function windowed(read, size) {
   const W = 64 * 1024;
   const win = new Map();
   const get = (i) => {

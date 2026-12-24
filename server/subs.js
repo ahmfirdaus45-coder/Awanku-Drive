@@ -2,7 +2,8 @@
 // pemindahan di GitHub Actions bersamaan dengan pemindahan & perapian, lewat login Telegram yang sama.
 // Hasilnya sama persis dengan terjemahan di aplikasi: "<nama video>.id.ass" / ".id.srt" di folder yang sama.
 //   - subtitel terpisah bahasa asing (.srt/.vtt/.ass bernama sama) diterjemahkan;
-//   - kalau tidak ada, subtitel teks bawaan MKV diambil (lihat src/mkvsub.js);
+//   - kalau tidak ada, subtitel teks yang tertanam di MKV/MP4 diambil (lihat src/mkvsub.js & src/mp4sub.js); yang
+//     sudah bahasa Indonesia di MP4 cukup dikeluarkan jadi file, karena pemutar web tidak bisa menampilkannya;
 //   - video yang sudah punya subtitel Indonesia dilewati; video tanpa subtitel teks ditandai (meta sb) supaya
 //     tidak diperiksa ulang tiap run;
 //   - MKV tanpa subtitel teks tapi punya subtitel gambar (PGS/VobSub) dibaca dengan OCR Gemini (server/imgsub.js),
@@ -15,7 +16,7 @@ import tg from 'telegram';
 import bigIntMod from 'big-integer';
 import { findSubs, SUB_MAX } from '../src/subs.js';
 import { pickSource, targetName, translateCues, buildFile } from '../src/subtr.js';
-import { embeddedSub } from '../src/mkvsub.js';
+import { embeddedText, EMBED, MP4 } from '../src/mp4sub.js';
 import { readImageSub } from './imgsub.js';
 export { makeGemini } from '../api/_gemini.js';
 
@@ -30,7 +31,7 @@ const asItem = (f) => ({ id: f.id, n: f.n, k: 'file', s: f.s, t: f.t, broken: f.
 
 /**
  * Daftar pekerjaan: video yang belum punya subtitel Indonesia, urut per folder & nama.
- * Hasil [{ f, subs }]: subs = subtitel terpisah yang ditemukan (bisa kosong -> coba subtitel bawaan MKV).
+ * Hasil [{ f, subs }]: subs = subtitel terpisah yang ditemukan (bisa kosong -> coba subtitel bawaan MKV/MP4).
  */
 export function plan(files) {
   const live = files.filter((f) => !f.broken && !f.t && f.n);
@@ -41,7 +42,7 @@ export function plan(files) {
     if (!VIDEO.test(f.n)) continue;
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((s) => s.lang === 'id')) continue;
-    if (!subs.length && (!/\.mkv$/i.test(f.n) || f.meta?.sb)) continue;
+    if (!subs.length && (!EMBED.test(f.n) || f.meta?.sb)) continue;
     if (subs.length && f.meta?.sb === 2) continue; // subtitel terpisahnya sudah dicek: bukan bahasa asing / kosong
     out.push({ f, subs });
   }
@@ -152,10 +153,12 @@ export async function translateAll(drive, { budget, translate, log = console.log
     await fs.writeFile(file, text);
     await drive.uploadFile(file, { name, parent: f.p, mime: 'text/plain', signal });
   };
-  let done = 0, none = 0, failed = 0, k = 0, stopped = '';
+  let done = 0, none = 0, failed = 0, k = 0, stopped = '', wait = 0;
   for (; k < jobs.length; k++) {
     if (Date.now() - t0 > textBudget || signal?.aborted) break;
     const { f, subs } = jobs[k];
+    // Penerjemah sudah menolak (jatah habis): sisanya hanya MP4 yang subtitelnya sudah Indonesia, itu tidak perlu penerjemah
+    if (stopped && (subs.length || !MP4.test(f.n))) { wait++; continue; }
     try {
       let src = null;
       if (subs.length) {
@@ -167,21 +170,22 @@ export async function translateAll(drive, { budget, translate, log = console.log
         src = pickSource(L);
         if (!src) { await drive.setMeta(f, { sb: 2 }); none++; await sleep(gap); continue; }
       } else {
-        src = await embeddedSub(telegramReader(drive, f), f.s, { signal });
+        src = await embeddedText(f.n, telegramReader(drive, f), f.s, { signal, indoOnly: !!stopped });
+        if (src === undefined) { wait++; await sleep(gap); continue; }
         if (!src) { await drive.setMeta(f, { sb: 1 }); none++; log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
       const name = targetName(f.n, src.ext);
       if (exists(f, name)) continue;
-      const text = await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
+      const text = src.indo ? buildFile(src.text, src.ext, []) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
       await upload(f, name, src.ext, text);
       done++;
-      log(`Subtitle Indonesia dibuat: ${samar(name)}`);
+      log(`Subtitle Indonesia ${src.indo ? 'dikeluarkan dari dalam video' : 'dibuat'}: ${samar(name)}`);
       await sleep(gap);
     } catch (e) {
       if (signal?.aborted || e.message === 'CANCELLED') break;
       failed++;
       log(`Subtitle gagal untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
-      if (e.stop) { stopped = e.message; break; } // penerjemah menolak: tidak ada gunanya lanjut di run ini
+      if (e.stop) { stopped = e.message; wait++; } // penerjemah menolak: lanjut hanya untuk yang tidak perlu diterjemahkan
     }
   }
   const img = { done: 0, none: 0, failed: 0, left: 0, ocr: 0 };
@@ -222,7 +226,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
     img.left = ij.length - i;
   }
   await fs.rm(work, { recursive: true, force: true });
-  return { done, none, failed, left: jobs.length - k, stopped, img };
+  return { done, none, failed, left: jobs.length - k + wait, stopped, img };
 }
 
 /**
