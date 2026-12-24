@@ -1,0 +1,64 @@
+name: Rilis ke Vercel
+
+# Merge ke main TIDAK langsung membangun situs di Vercel (paket gratis: 100 deployment per hari untuk semua proyek).
+# Perubahan dikumpulkan, lalu dirilis sekaligus sekitar pukul 09.00 dan 15.00 WIB kalau memang ada yang baru.
+# Perlu cepat: tab Actions > "Rilis ke Vercel" > Run workflow.
+#
+# Caranya: Vercel membaca vercel.json dari tiap commit. Di main nilai git.deploymentEnabled.main = false (tanpa
+# deployment). Alur ini mengirim satu commit bernilai true (Vercel membangun produksi), lalu mengembalikannya ke false.
+on:
+  schedule:
+    - cron: '57 1 * * *' # 08.57 WIB
+    - cron: '57 7 * * *' # 14.57 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rilis-vercel
+  cancel-in-progress: false
+
+jobs:
+  rilis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Siapkan
+        run: |
+          git config user.name "ahmfirdaus45-coder"
+          git config user.email "312505891+ahmfirdaus45-coder@users.noreply.github.com"
+          cat > "$RUNNER_TEMP/saklar.sh" <<'EOF'
+          # saklar.sh <true|false> <pesan>: ubah saklar di main. main bisa berubah di tengah jalan, jadi ambil ulang dan coba lagi
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard FETCH_HEAD
+            jq --argjson v "$1" '.git.deploymentEnabled.main = $v' vercel.json > "$RUNNER_TEMP/v.json"
+            cp "$RUNNER_TEMP/v.json" vercel.json
+            if git diff --quiet; then exit 0; fi
+            git commit -qam "$2"
+            if git push -q origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+          EOF
+      - name: Rilis kalau ada perubahan
+        run: |
+          set -euo pipefail
+          last=$(git log -1 --format=%H --grep='^Rilis ke Vercel$')
+          setelan() { git show "$1:vercel.json" | jq -S 'del(.git)'; }
+          if [ -n "$last" ] && [ "$(setelan "$last")" = "$(setelan HEAD)" ] &&
+             git diff --quiet "$last" HEAD -- . ':(exclude)vercel.json' ':(exclude)android' ':(exclude)test' ':(exclude).github' ':(exclude)README.md' ':(exclude)CLAUDE.md'; then
+            echo "Tidak ada perubahan sejak rilis terakhir, tidak membangun apa pun"
+            exit 0
+          fi
+          bash "$RUNNER_TEMP/saklar.sh" true "Rilis ke Vercel"
+          echo "Rilis dikirim ke Vercel"
+          sleep 45 # beri waktu Vercel membaca commit di atas
+      - name: Matikan lagi saklarnya
+        if: always()
+        run: bash "$RUNNER_TEMP/saklar.sh" false "Kumpulkan perubahan untuk rilis berikutnya"

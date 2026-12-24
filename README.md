@@ -3,6 +3,12 @@
 Penyimpanan cloud pribadi ala Google Drive dengan **kapasitas tanpa batas**, memakai akun Telegram kamu sebagai tempat penyimpanan.
 Satu kode untuk **Web**, **Android (APK)**, dan **Desktop** (install dari browser).
 
+## Rilis ke Vercel (dikumpulkan)
+
+Merge ke `main` tidak langsung membangun situs. Perubahan dikumpulkan lalu dirilis sekali jalan sekitar pukul
+**09.00 dan 15.00 WIB** (workflow `Rilis ke Vercel`), supaya batas 100 deployment per hari tidak cepat habis.
+Kalau perlu cepat: tab **Actions > Rilis ke Vercel > Run workflow**. Branch dan Pull Request tidak dibangun di Vercel.
+
 ## Cara kerja singkat
 - Login pakai akun Telegram (nomor HP + kode OTP, plus kata sandi 2 langkah kalau ada).
 - App membuat channel privat **"Awanku Drive"** di akunmu. Semua file & folder disimpan sebagai pesan di sana.
@@ -39,6 +45,10 @@ Menu **Baru > Tambah dari link**: tempel link Google Drive (file atau folder), M
 atau link unduhan langsung. Server GitHub Actions (workflow `Pindah dari link`, `server/transfer.js`) yang
 mengunduh lalu mengunggah ke Drive dengan format yang sama seperti aplikasi, jadi tetap jalan walau HP mati
 dan tidak memakai kuota HP. Folder ikut dengan semua subfoldernya.
+
+Arsip (`.zip`, `.rar`, `.7z`, `.tar` dan turunannya, termasuk yang terbagi part) dibongkar di server GitHub dan hanya
+isinya yang masuk ke folder tujuan; arsipnya sendiri tidak ikut tersimpan. Arsip yang terkunci sandi, rusak, atau
+kurang part disimpan apa adanya dengan catatan alasannya (`server/arsip.js`).
 
 - Antrean disimpan sebagai pesan catatan `#awkjob` di channel Drive. Aplikasi menambah catatan dan memicu
   workflow lewat `api/transfer.js` di Vercel; token GitHub tidak pernah ada di APK.

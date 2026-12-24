@@ -21,6 +21,7 @@ export function jobText(j) {
   const data = { ...j };
   const head = () => `${ST_TEXT[data.st] || data.st} · Pemindahan Awanku Drive\n${String(data.n || '').slice(0, 80)}\n\n${JOB_TAG} `;
   let s = head() + JSON.stringify(data);
+  while (s.length > 4000 && data.ax?.length) { data.ax = data.ax.slice(Math.ceil(data.ax.length / 4)); s = head() + JSON.stringify(data); } // arsip terlama cukup dicek ulang
   while (s.length > 4000 && data.er?.length) { data.er = data.er.slice(0, -1); s = head() + JSON.stringify(data); }
   if (s.length > 4000 && data.cur?.n) { data.cur = { ...data.cur, n: data.cur.n.slice(0, 60) }; s = head() + JSON.stringify(data); }
   if (s.length > 4000 && data.links?.length > 1) { data.links = data.links.slice(0, 5); s = head() + JSON.stringify(data); }

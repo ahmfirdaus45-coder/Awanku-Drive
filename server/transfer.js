@@ -11,7 +11,7 @@ import path from 'node:path';
 import tg from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { Drive, speedText } from './drive.js';
-import { resolveLink, walk, run as sh, QuotaError } from './sources.js';
+import { resolveLink, walk, run as sh, QuotaError, safeName } from './sources.js';
 import { shortLink, classify } from './links.js';
 import { googleAuth } from './gauth.js';
 import { clipName } from './meta.js';
@@ -19,6 +19,7 @@ import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker } from './slot
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
+import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
 import { telegramReader, translateAll, makeTranslator, makeGemini } from './subs.js';
 
 const { TelegramClient } = tg;
@@ -196,6 +197,8 @@ async function processJob(drive, d) {
   // Sisa upload setengah jadi dari run sebelumnya: buang supaya tidak dobel
   if (d.it && drive.files.get(d.it)?.broken) { log('Membersihkan upload yang terputus'); await drive.removeItem(d.it); }
   d.it = null;
+  // Sisa arsip dari pemindahan sebelumnya di run yang sama
+  for (const x of ['vol', 'isi']) await fs.rm(path.join(WORK, x), { recursive: true, force: true });
 
   const dest0 = d.p && d.p !== 'root' && drive.folders.get(d.p) && !drive.folders.get(d.p).t ? d.p : 'root';
   const folderCache = new Map();
@@ -222,6 +225,131 @@ async function processJob(drive, d) {
     // Rincian yang tampil di aplikasi selama berjalan: ditahan batas unduhan (nq) dan gagal (nx) di putaran ini
     d.nq = 0; d.nx = 0;
     const tally = () => { d.nq = quota.length; d.nx = failures.length; };
+    // Unggah satu file dari disk ke folder `fid`. Hasil 'waktu' kalau run harus berhenti, 'gagal', atau ''.
+    const put = async (f, fid, name, k, dir) => {
+      let bad = '';
+      const size = (await fs.stat(f.abs)).size;
+      if (drive.existing(fid, name, size)) { done++; doneB += size; d.fd = done; d.bd = doneB; return ''; }
+      const mime = guessMime(name);
+      d.cur = { k, n: name, ph: 'unggah', b: 0, s: size };
+      const thumb = await makeThumb(f.abs, mime, dir);
+      log(`Mengunggah ${samar(name)} (${fmtB(size)})${thumb ? ' + gambar kecil' : ''}`);
+      const itemId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      d.it = itemId;
+      await job.save(true);
+      const t1 = Date.now();
+      try {
+        await uploadVia(drive, f.abs, {
+          name, parent: fid, mime, thumb, itemId, workers: UP_WORKERS, signal: hard.signal,
+          onProg: (b) => { if (d.cur) { d.cur.b = b; d.cur.v = Math.round(b / Math.max(1, (Date.now() - t1) / 1000)); } job.save(); },
+        });
+        d.it = null;
+        done++;
+        doneB += size;
+        job.up += size;
+        log(`Selesai: ${samar(name)} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk, ${speedText(size, Date.now() - t1)})`);
+        const gone = await drive.dropBroken(fid, name, itemId).catch(() => 0);
+        if (gone) log(`Sisa upload ${samar(name)} yang belum utuh dihapus (${gone})`);
+      } catch (err) {
+        if (hard.signal.aborted) return 'waktu';
+        if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(err.errorMessage || '')) throw err;
+        await drive.removeItem(itemId).catch(() => {});
+        d.it = null;
+        bad = 'gagal';
+        failures.push({ n: name, e: err.errorMessage || err.message });
+        tally();
+        log('Gagal unggah:', samar(name), '-', err.errorMessage || err.message);
+      }
+      d.fd = done; d.bd = doneB;
+      await job.save();
+      return bad;
+    };
+
+    // ---- arsip: isinya yang diunggah, arsipnya tidak ----
+    const unpacked = (e) => { const x = (d.ax || []).find((v) => v.startsWith(mark(e.key) + ':')); return x ? Number(x.slice(8)) || 0 : null; };
+    const stash = new Map(); // bagian-bagian arsip yang dipecah, menunggu lengkap: id -> { fid, list: [{ abs, name, i, e }] }
+    /**
+     * Keluarkan isi arsip lalu unggah ke folder tempat arsip itu berada. `vols`: [{ abs, name, e }] urut (satu untuk arsip
+     * biasa). Tidak bisa dibuka (dikunci sandi, rusak): arsipnya diunggah apa adanya supaya tidak ada yang hilang.
+     */
+    const openArchive = async (vols, fid0, k, dir, { named = '', wait = false } = {}) => {
+      const name = vols[0].name;
+      const title = archiveTitle(name);
+      d.cur = { k, n: `Mengeluarkan isi ${name}`, ph: 'baca' };
+      log(`Mengeluarkan isi ${samar(name)}${vols.length > 1 ? ` (${vols.length} bagian)` : ''}`);
+      await job.save();
+      const tick = setInterval(() => { job.save(); }, 15000);
+      const out = path.join(WORK, 'isi', mark(k + name));
+      let fid = null, n = 0, bad = false, cnt = 0;
+      try {
+        for await (const { info, files } of unpack(vols[0].abs, out, { signal: hard.signal, free: () => freeBytes(WORK), volumes: vols.map((v) => v.abs) })) {
+          if (fid == null) {
+            cnt = info.n;
+            total += cnt - vols.length;
+            totalB += info.size - vols.reduce((a, v) => a + (v.e?.size || 0), 0);
+            d.ft = Math.max(d.ft || 0, total); d.bt = Math.max(d.bt || 0, totalB);
+            // Biasanya langsung di folder yang sama. Dibuatkan folder kalau banyak file lepas akan berserakan di Drive utama,
+            // atau namanya bentrok dengan file lain yang sudah ada di sana.
+            const clash = info.top.some((x) => drive.existing(fid0, x.name) && !drive.existing(fid0, x.name, x.size));
+            const wrap = named && cnt > 1 ? named : clash || (fid0 === 'root' && info.top.length > 1) ? title : '';
+            fid = wrap ? await folderFor(fid0, [clipName(wrap)]) : fid0;
+          }
+          for (const f of files) {
+            if (job.cancelled) return '';
+            if (elapsed() > SOFT) return 'waktu';
+            const nm = named && cnt === 1 ? withExt(named, f.name) : f.name;
+            const r = await put(f, await folderFor(fid, f.rel.map(clipName)), nm, k, dir);
+            if (r === 'waktu') return r;
+            if (r) bad = true;
+            n++;
+            await fs.rm(f.abs, { force: true });
+          }
+        }
+        if (!bad) {
+          // Tandai selesai supaya putaran/run berikutnya tidak mengunduh arsip ini lagi
+          d.ax = [...(d.ax || []), ...vols.filter((v) => v.e?.key).map((v, i) => `${mark(v.e.key)}:${i ? 0 : n}`)];
+          await job.save();
+        }
+        log(`Isi ${samar(name)} selesai: ${n} file`);
+        return '';
+      } catch (err) {
+        if (hard.signal.aborted) return 'waktu';
+        if (!err.why) throw err;
+        log(`${samar(name)} tidak dikeluarkan isinya: ${err.message}`);
+        if (wait && err.why !== 'sandi') {
+          // Bagian lain gagal diunduh: jangan simpan potongannya, semua bagian dicoba lagi bersama
+          failures.push({ n: name, e: 'Bagian arsip lain belum terunduh', ...(quota.length ? { q: 1 } : {}) });
+          tally();
+          return '';
+        }
+        let kept = 0;
+        for (const v of vols) {
+          if (!(await fs.stat(v.abs).catch(() => null))) continue; // arsip sudah dihapus: isinya sudah keluar semua
+          const r = await put(v, fid0, v.name, k, dir);
+          if (r === 'waktu') return r;
+          kept++;
+        }
+        if (!kept) failures.push({ n: name, e: err.message });
+        else {
+          const note = `${name}: ${err.message.toLowerCase()}, jadi disimpan sebagai arsip`;
+          if (!(d.notes || []).includes(note)) d.notes = [...(d.notes || []), note].slice(-5);
+        }
+        tally();
+        return '';
+      } finally {
+        clearInterval(tick);
+        await fs.rm(out, { recursive: true, force: true });
+      }
+    };
+    const openStash = async (id) => {
+      const g = stash.get(id);
+      stash.delete(id);
+      g.list.sort((x, y) => x.i - y.i);
+      const r = await openArchive(g.list, g.fid, g.k, g.dir, { named: g.named, wait: quota.length > 0 || (failures.length > 0 && pass < 3) });
+      await fs.rm(g.dir, { recursive: true, force: true });
+      return r;
+    };
+
     for (let li = 0; li < links.length; li++) {
       const link = links[li];
       if (job.cancelled) return 'batal';
@@ -264,6 +392,7 @@ async function processJob(drive, d) {
         return p;
       };
       const knownDone = async (e) => {
+        if (unpacked(e) != null) return true;
         if (!e.name) return false;
         const fid = await folderFor(base, e.rel.map(clipName));
         return !!drive.existing(fid, e.name, e.size);
@@ -276,6 +405,7 @@ async function processJob(drive, d) {
         if (job.cancelled) return 'batal';
         if (elapsed() > SOFT) return 'waktu';
         if (e.skip) { skipped++; done++; d.fd = done; d.sk = skipped; continue; }
+        if (unpacked(e) != null) { const n = unpacked(e); total += n - 1; done += n; doneB += e.size || 0; d.fd = done; d.bd = doneB; await job.save(); continue; }
         if (await knownDone(e)) { done++; doneB += e.size || 0; d.fd = done; d.bd = doneB; await job.save(); continue; }
         // Sumber masih membatasi unduhan: tahan tanpa meminta (hemat menit GitHub Actions)
         if (e.key && breaker.skip(e.key)) {
@@ -328,56 +458,53 @@ async function processJob(drive, d) {
           continue;
         }
 
+        // Nama lain di folder yang sama, untuk mengenali pasangan seperti film.rar + film.r00
+        const near = (rel) => src.entries.filter((x) => x.name && x.rel.join('/') === rel.join('/')).map((x) => x.name).concat(files.map((f) => f.name));
+        // Satu entri berisi banyak file (folder Mega): tanda selesai per arsip tidak bisa dipakai, seluruh entri dicek ulang
+        const src1 = files.length === 1 ? e : null;
         for (const f of files) {
           if (job.cancelled) break;
           // Mega: satu file (walau dari link folder) langsung ke folder tujuan
           const rel = src.bulk ? (files.length === 1 ? [] : f.rel) : e.rel;
           const fid = await folderFor(base, rel.map(clipName));
           let name = files.length === 1 && e.name ? e.name : f.name;
-          if (single && files.length === 1 && src.entries.length === 1 && d.name) name = withExt(d.name, name);
-          if (!hasKnownExt(name)) {
+          const lone = single && files.length === 1 && src.entries.length === 1;
+          if (!hasKnownExt(name) && !volume(name)) {
             // Nama tanpa ekstensi (umum dari Google Drive): beri ekstensi dari isi file, misalnya .mkv atau .jpg
             const fixed = nameWithExt(name, await readHead(f.abs));
             if (fixed !== name) { log(`Ekstensi ditambahkan: ${samar(name)} -> ${samar(fixed)}`); name = fixed; }
           }
-          const size = (await fs.stat(f.abs)).size;
-          if (drive.existing(fid, name, size)) { done++; doneB += size; continue; }
-          const mime = guessMime(name);
-          d.cur = { k, n: name, ph: 'unggah', b: 0, s: size };
-          const thumb = await makeThumb(f.abs, mime, dir);
-          log(`Mengunggah ${samar(name)} (${fmtB(size)})${thumb ? ' + gambar kecil' : ''}`);
-          const itemId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-          d.it = itemId;
-          await job.save(true);
-          const t1 = Date.now();
-          try {
-            await uploadVia(drive, f.abs, {
-              name, parent: fid, mime, thumb, itemId, workers: UP_WORKERS, signal: hard.signal,
-              onProg: (b) => { if (d.cur) { d.cur.b = b; d.cur.v = Math.round(b / Math.max(1, (Date.now() - t1) / 1000)); } job.save(); },
-            });
-            d.it = null;
-            done++;
-            doneB += size;
-            job.up += size;
-            log(`Selesai: ${samar(name)} (${fmtB(size)}, ${Math.round((Date.now() - t1) / 1000)} dtk, ${speedText(size, Date.now() - t1)})`);
-            const gone = await drive.dropBroken(fid, name, itemId).catch(() => 0);
-            if (gone) log(`Sisa upload ${samar(name)} yang belum utuh dihapus (${gone})`);
-          } catch (err) {
-            if (hard.signal.aborted) return 'waktu';
-            if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(err.errorMessage || '')) throw err;
-            await drive.removeItem(itemId).catch(() => {});
-            d.it = null;
-            failures.push({ n: name, e: err.errorMessage || err.message });
-            tally();
-            log('Gagal unggah:', samar(name), '-', err.errorMessage || err.message);
+          const v = volume(name, near(e.rel));
+          if (v || isArchive(name)) {
+            // Alat arsip mengenali jenis dan urutan bagian dari nama file: samakan nama di disk
+            const id = v ? `${fid}/${v.id}` : '';
+            const at = v ? path.join(WORK, 'vol', mark(id)) : path.dirname(f.abs);
+            await fs.mkdir(at, { recursive: true });
+            const abs = path.join(at, safeName(name));
+            if (abs !== f.abs) await fs.rename(f.abs, abs);
+            if (v) {
+              if (!stash.has(id)) stash.set(id, { fid, dir: at, k, id: `${e.rel.join('/')}/${v.id}`, list: [], named: single && src.entries.length === 1 ? d.name || '' : '' });
+              stash.get(id).list.push({ abs, name, i: v.i, e: src1 });
+              continue;
+            }
+            if (await openArchive([{ abs, name, e: src1 }], fid, k, dir, { named: lone ? d.name || '' : '' }) === 'waktu') return 'waktu';
+            continue;
           }
-          d.fd = done; d.bd = doneB;
-          await job.save();
+          if (lone && d.name) name = withExt(d.name, name);
+          if (await put(f, fid, name, k, dir) === 'waktu') return 'waktu';
+        }
+        // Semua bagian arsip dari folder ini sudah terunduh: keluarkan sekarang supaya disk cepat lega lagi.
+        // Bagian yang datang dari link terpisah ditunggu sampai semua link selesai diunduh.
+        if (src.entries.length > 1 || files.length > 1) {
+          const rest = new Set(src.entries.slice(ei + 1).map((x) => { const w = volume(x.name, near(x.rel)); return w && `${x.rel.join('/')}/${w.id}`; }).filter(Boolean));
+          for (const [id, g] of [...stash]) if (!rest.has(g.id) && !job.cancelled && await openStash(id) === 'waktu') return 'waktu';
         }
         await fs.rm(dir, { recursive: true, force: true });
       }
       if (ahead) { await ahead.p.catch(() => {}); ahead = null; }
     }
+    for (const id of [...stash.keys()]) if (!job.cancelled && await openStash(id) === 'waktu') return 'waktu';
+    if (job.cancelled) return 'batal';
     d.ft = total; d.bt = Math.max(totalB, doneB); d.fd = done; d.bd = doneB; d.sk = skipped;
     // File yang kena batas unduhan: ditunggu lalu dicoba lagi di putaran berikutnya
     if (quota.length) failures.push(...quota.map((e) => ({ n: e.name || 'file', e: 'Batas unduhan sumber tercapai, coba lagi nanti', q: 1 })));
@@ -742,7 +869,10 @@ async function uji() {
   }
 }
 
-(env.AWK_UJI === 'true' ? uji() : main()).then(
+export { processJob };
+
+// AWK_TES: berkas ini diimpor oleh tes, jangan jalankan server
+if (env.AWK_TES !== '1') (env.AWK_UJI === 'true' ? uji() : main()).then(
   () => process.exit(0),
   (e) => {
     if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e?.errorMessage || '')) output('fatal', '1');
