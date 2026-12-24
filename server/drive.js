@@ -62,13 +62,6 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
   }
 }
 
-/** Nomor pesan top..1 (terbaru dulu) dalam kelompok berisi `size`. */
-export function ranges(top, size = 100) {
-  const out = [];
-  for (let hi = top; hi > 0; hi -= size) out.push(Array.from({ length: Math.min(size, hi) }, (_, i) => hi - i));
-  return out;
-}
-
 export class Drive {
   constructor(client, { log = console.log } = {}) {
     this.client = client;
@@ -177,32 +170,57 @@ export class Drive {
     throw new Error('akun kedua belum bergabung di channel Awanku Drive');
   }
 
-  /** Baca seluruh isi Drive (folder & file) untuk mencari folder tujuan dan file yang sudah ada. */
-  /**
-   * Semua pesan channel, terbaru dulu, diambil per nomor pesan (100 per permintaan, 4 bersamaan).
-   * Riwayat biasa (GetHistory) dibatasi Telegram sekitar 30 permintaan lalu disuruh menunggu, jadi Drive berisi ribuan
-   * file baru terbaca setelah setengah menit lebih.
-   */
-  async allMessages(lanes = 4) {
-    const [last] = await this.client.getMessages(this.peer, { limit: 1 });
-    if (!last) return [];
-    const cuts = ranges(last.id);
-    const got = new Array(cuts.length);
-    let next = 0;
-    await Promise.all(Array.from({ length: lanes }, async () => {
-      while (next < cuts.length) {
-        const k = next++;
-        const list = await this.client.getMessages(this.peer, { ids: cuts[k] });
-        got[k] = list.filter((m) => m?.id && m.className !== 'MessageEmpty');
-      }
-    }));
-    return got.flat();
+  /** Pesan bernomor lo+1..hi, terbaru dulu, lewat `client`. */
+  async span(client, peer, lo, hi) {
+    const out = [];
+    for await (const m of client.iterMessages(peer, { minId: lo, maxId: hi + 1, waitTime: 0.05 })) out.push(m);
+    return out;
   }
 
-  async load() {
+  /**
+   * Semua pesan channel, terbaru dulu. Telegram menahan sekitar 24 detik setelah 30 permintaan riwayat per akun
+   * (100 pesan per permintaan), jadi separuh yang lama dibaca akun pengunggah kedua (`second`: { client, peer }) kalau ada.
+   * Kalau akun kedua gagal atau jumlahnya kurang dari total di Telegram, akun utama membaca sendiri.
+   */
+  async allMessages(second = null) {
+    const newest = await this.client.getMessages(this.peer, { limit: 1 });
+    if (!newest[0]) return [];
+    const top = newest[0].id;
+    if (second && top > 600) {
+      const mid = Math.round(top * 0.55), half = Math.round(mid / 2), up = Math.round((mid + top) / 2);
+      const mine = [this.span(this.client, this.peer, up, top), this.span(this.client, this.peer, mid, up)];
+      const theirs = [this.span(second.client, second.peer, half, mid), this.span(second.client, second.peer, 0, half)];
+      const [a, b] = await Promise.all([
+        Promise.all(mine),
+        Promise.all(theirs).catch((e) => { this.log('Akun kedua gagal ikut membaca Drive:', e.errorMessage || e.message); return null; }),
+      ]);
+      if (b) {
+        const old = b.flat();
+        for (const m of old) m.viaSecond = true;
+        const all = [...a.flat(), ...old];
+        if (all.length >= (newest.total || 0)) return all;
+        this.log(`Bacaan dua akun kurang lengkap (${all.length} dari ${newest.total} pesan), dibaca ulang lewat akun utama`);
+      } else return [...a.flat(), ...await this.span(this.client, this.peer, 0, mid)];
+    }
+    return this.span(this.client, this.peer, 0, top);
+  }
+
+  /** Data unduhan (accessHash) hanya berlaku untuk akun yang membacanya: ambil ulang kalau dibaca akun kedua. */
+  async ownDoc(f) {
+    if (f.foreign) {
+      const [m] = await this.client.getMessages(this.peer, { ids: [f.parts[0].msgId] });
+      if (!m?.media?.document) throw new Error('file tidak ditemukan di Telegram');
+      f.doc = m.media.document;
+      f.foreign = false;
+    }
+    return f.doc;
+  }
+
+  /** Baca seluruh isi Drive (folder & file) untuk mencari folder tujuan dan file yang sudah ada. */
+  async load(second = null) {
     this.folders.clear();
     this.files.clear();
-    for (const m of await this.allMessages()) {
+    for (const m of await this.allMessages(second)) {
       const meta = parseMeta(m.message);
       if (!meta?.id) continue;
       if (meta.k === 'd') {
@@ -213,7 +231,7 @@ export class Drive {
         const i = meta.i || 0;
         if (!f.parts.some((p) => p.i === i)) f.parts.push({ i, msgId: m.id, size: Number(m.media.document.size) });
         else f.parts.find((p) => p.i === i).dup = (f.parts.find((p) => p.i === i).dup || []).concat(m.id);
-        if (i === 0) Object.assign(f, { n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c: meta.c || 1, m: meta.m || '', meta, doc: m.media.document, thumb: realThumb(m.media.document) || !!meta.tm });
+        if (i === 0) Object.assign(f, { n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c: meta.c || 1, m: meta.m || '', meta, doc: m.media.document, foreign: !!m.viaSecond, thumb: realThumb(m.media.document) || !!meta.tm });
       }
     }
     for (const f of this.files.values()) {
@@ -241,7 +259,7 @@ export class Drive {
 
   /** Simpan `bytes` byte awal file ke `path` (cukup untuk tanda ekstensi atau satu gambar video). */
   async headTo(f, path, bytes) {
-    const doc = f.doc;
+    const doc = await this.ownDoc(f);
     const req = 512 * 1024;
     const fh = await fs.open(path, 'w');
     let got = 0;
