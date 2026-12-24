@@ -184,6 +184,56 @@ export async function tdSave(item, path, onProg, signal) {
   }
 }
 
+// ---------- upload ----------
+const TD_MAX = 1950 * 1024 * 1024; // file lebih besar dipecah, tetap lewat cara lama
+let upWired = null;
+const upProg = new Map();
+const b64 = (buf) => {
+  const u = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+/**
+ * Upload file dari HP (menu Bagikan / pemilih file) lewat TDLib. Hasil ringkasan item, atau null kalau
+ * mesin native belum siap / file tidak cocok (pemanggil memakai cara lama). Batal: error 'CANCELLED'.
+ */
+export async function tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState }) {
+  if (!TD || !tdReady() || !file?.shared || !(file.size > 0) || file.size > TD_MAX) return null;
+  // Upload yang sudah mulai lewat cara lama dilanjutkan dengan cara itu juga
+  if (resume && !resume.td) return null;
+  if (!upWired) upWired = TD.addListener('up', ({ jid, done, total }) => upProg.get(jid)?.(total ? Math.min(1, done / total) : 0));
+  await upWired;
+  const { meta, caption, chan } = await tg.remote('tdUpMeta', { name, parent, mime, size: file.size, itemId: resume?.itemId, cr: resume?.cr });
+  const st = { itemId: meta.id, cr: meta.cr, piecesDone: 0, cur: null, td: 1 };
+  onState?.(st);
+  if (resume?.td) {
+    // Aplikasi sempat mati: mungkin sudah terkirim
+    const hit = await tg.remote('tdUpFind', meta.id).catch(() => null);
+    if (hit) return tg.remote('tdUpDone', { meta, msgId: hit.msgId, size: hit.size });
+  }
+  const jid = String(jobId);
+  upProg.set(jid, (p) => onProg?.(p));
+  try {
+    const r = await TD.upload({
+      jid, shareId: file.id, name: meta.n, size: file.size, chan, caption,
+      ...(thumb?.buf ? { thumb: b64(thumb.buf), tw: thumb.w, th: thumb.h } : {}),
+    });
+    onProg?.(1);
+    return await tg.remote('tdUpDone', { meta, msgId: r.msgId, size: file.size });
+  } catch (e) {
+    if (/CANCELLED/.test(e?.message || '')) throw new Error('CANCELLED');
+    throw e;
+  } finally {
+    upProg.delete(jid);
+  }
+}
+
+export function tdCancelUpload(jobId) {
+  if (TD) TD.cancelUpload({ jid: String(jobId) }).catch(() => {});
+}
+
 export async function tdLogout() {
   if (!TD) return;
   try { await TD.logout(); } catch {}

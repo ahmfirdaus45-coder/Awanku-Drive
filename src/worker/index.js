@@ -96,6 +96,9 @@ const api = {
   tdChannel: core.tdChannel,
   tdInfo: core.tdInfo,
   tdAccept: core.tdAccept,
+  tdUpMeta: core.tdUpMeta,
+  tdUpDone: core.tdUpDone,
+  tdUpFind: core.tdUpFind,
   linkServer: remote.linkServer,
   linkServerPassword: remote.linkServerPassword,
   cancelLinkServer: remote.cancelLinkServer,
@@ -137,7 +140,7 @@ const api = {
 };
 
 // Fungsi yang butuh daftar item lengkap: tunggu pemuatan pertama selesai.
-const NEED_STORE = new Set(['getConfig', 'saveConfig', 'listJobs', 'subStatus', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'publishManifest', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
+const NEED_STORE = new Set(['tdUpDone', 'tdUpFind', 'getConfig', 'saveConfig', 'listJobs', 'subStatus', 'addJob', 'editJob', 'deleteJobs', 'copyFile', 'shareTo', 'publishManifest', 'editMeta', 'deleteItems', 'thumb', 'readAt', 'uploadFile']);
 
 self.onmessage = async (e) => {
   const m = e.data;

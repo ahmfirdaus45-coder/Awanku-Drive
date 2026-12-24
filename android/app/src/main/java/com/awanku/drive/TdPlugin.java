@@ -33,11 +33,14 @@ public class TdPlugin extends Plugin implements Td.Listener {
     private final ExecutorService dl = Executors.newFixedThreadPool(3);
     private final Set<String> cancelled = ConcurrentHashMap.newKeySet();
     private Td td;
+    private TdUploader up;
+    private final ExecutorService ups = Executors.newFixedThreadPool(3);
 
     @Override
     public void load() {
         td = Td.get(getContext());
         td.addListener(this);
+        up = new TdUploader(getContext(), td);
     }
 
     @Override
@@ -45,6 +48,7 @@ public class TdPlugin extends Plugin implements Td.Listener {
         if (td != null) td.removeListener(this);
         bg.shutdown();
         dl.shutdown();
+        ups.shutdown();
     }
 
     static String name(TdApi.AuthorizationState s) {
@@ -334,6 +338,61 @@ public class TdPlugin extends Plugin implements Td.Listener {
     public void cancelSave(PluginCall call) {
         String jid = call.getString("jid", "");
         if (!jid.isEmpty()) cancelled.add(jid);
+        call.resolve();
+    }
+
+    // ---------- upload ----------
+
+    /**
+     * Unggah file terdaftar (menu Bagikan / pemilih file, lihat ShareInPlugin) ke channel Drive.
+     * Data: { jid, shareId, name, size, chan, caption, thumb (base64 jpg), tw, th }. Progres: event "up".
+     * Hasil: { msgId } (id pesan server).
+     */
+    @PluginMethod
+    public void upload(PluginCall call) {
+        String jid = call.getString("jid", "");
+        String shareId = call.getString("shareId", "");
+        String name = call.getString("name", "file");
+        String caption = call.getString("caption", "");
+        String thumb = call.getString("thumb");
+        int tw = call.getData().optInt("tw", 0);
+        int th = call.getData().optInt("th", 0);
+        long size = call.getData().optLong("size", -1);
+        long chan;
+        try {
+            chan = Long.parseLong(call.getString("chan", "0"));
+        } catch (NumberFormatException e) {
+            call.reject("Id channel tidak valid");
+            return;
+        }
+        ShareInPlugin si = ShareInPlugin.current;
+        Uri uri = si != null ? si.uriOf(shareId) : null;
+        if (uri == null || caption.isEmpty() || size <= 0 || chan <= 0) {
+            call.reject("File sumber tidak tersedia");
+            return;
+        }
+        ups.execute(() -> {
+            try {
+                long msgId = up.upload(jid, uri, name, size, chan, caption, thumb, tw, th, (done, total) -> {
+                    JSObject o = new JSObject();
+                    o.put("jid", jid);
+                    o.put("done", done);
+                    o.put("total", total);
+                    notifyListeners("up", o);
+                });
+                call.resolve(new JSObject().put("msgId", msgId));
+            } catch (IOException e) {
+                call.reject(e.getMessage());
+            } catch (Throwable t) {
+                call.reject(String.valueOf(t.getMessage()));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelUpload(PluginCall call) {
+        String jid = call.getString("jid", "");
+        if (!jid.isEmpty()) up.cancel(jid);
         call.resolve();
     }
 

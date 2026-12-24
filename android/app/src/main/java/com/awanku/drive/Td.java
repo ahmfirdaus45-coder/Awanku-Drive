@@ -191,9 +191,84 @@ final class Td {
                 }
                 break;
             }
+            case TdApi.UpdateMessageSendSucceeded.CONSTRUCTOR: {
+                TdApi.UpdateMessageSendSucceeded u = (TdApi.UpdateMessageSendSucceeded) o;
+                sent(u.oldMessageId, u.message);
+                break;
+            }
+            case TdApi.UpdateMessageSendFailed.CONSTRUCTOR: {
+                TdApi.UpdateMessageSendFailed u = (TdApi.UpdateMessageSendFailed) o;
+                sent(u.oldMessageId, u.error);
+                break;
+            }
+            case TdApi.UpdateFileGenerationStart.CONSTRUCTOR: {
+                Generator g = generator;
+                TdApi.UpdateFileGenerationStart u = (TdApi.UpdateFileGenerationStart) o;
+                if (g != null) g.start(u.generationId, u.originalPath, u.destinationPath, u.conversion);
+                else failGeneration(u.generationId, "Tidak ada pembuat file");
+                break;
+            }
+            case TdApi.UpdateFileGenerationStop.CONSTRUCTOR: {
+                Generator g = generator;
+                if (g != null) g.stop(((TdApi.UpdateFileGenerationStop) o).generationId);
+                break;
+            }
             default:
                 break;
         }
+    }
+
+    // ---------- hasil kiriman pesan (upload) ----------
+
+    interface SendResult {
+        /** message (berhasil) atau error (gagal). */
+        void done(TdApi.Object r);
+    }
+
+    private final ConcurrentHashMap<Long, SendResult> sendWaiters = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, TdApi.Object> sendEarly = new ConcurrentHashMap<>();
+
+    private void sent(long oldId, TdApi.Object r) {
+        SendResult w = sendWaiters.remove(oldId);
+        if (w != null) w.done(r);
+        else sendEarly.put(oldId, r);
+    }
+
+    /** Tunggu hasil kiriman pesan sementara `tmpId` (bisa saja sudah datang lebih dulu). */
+    void onSent(long tmpId, SendResult w) {
+        TdApi.Object early = sendEarly.remove(tmpId);
+        if (early != null) {
+            w.done(early);
+            return;
+        }
+        sendWaiters.put(tmpId, w);
+        early = sendEarly.remove(tmpId);
+        if (early != null && sendWaiters.remove(tmpId) != null) w.done(early);
+    }
+
+    void forgetSent(long tmpId) {
+        sendWaiters.remove(tmpId);
+        sendEarly.remove(tmpId);
+    }
+
+    // ---------- file buatan aplikasi (upload dari content://) ----------
+
+    interface Generator {
+        void start(long generationId, String originalPath, String destinationPath, String conversion);
+
+        void stop(long generationId);
+    }
+
+    volatile Generator generator;
+
+    void failGeneration(long generationId, String msg) {
+        TdApi.FinishFileGeneration f = new TdApi.FinishFileGeneration();
+        f.generationId = generationId;
+        TdApi.Error e = new TdApi.Error();
+        e.code = 400;
+        e.message = msg;
+        f.error = e;
+        send(f, null);
     }
 
     private void onAuth(TdApi.AuthorizationState s) {

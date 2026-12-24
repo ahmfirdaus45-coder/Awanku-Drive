@@ -911,6 +911,30 @@ export async function tdAccept(link) {
   return 'ok';
 }
 
+/** Upload lewat TDLib: id item + keterangan, formatnya sama dengan uploadFile() (satu bagian). */
+export function tdUpMeta({ name, parent, mime, size, itemId, cr }) {
+  const now = Date.now();
+  const meta = { id: itemId || rid(), k: 'f', i: 0, c: 1, n: clipName(name), p: parent, m: mime, s: size, st: false, t: false, cr: cr || now, e: now };
+  return { meta, caption: caption(meta), chan: tdChannel() };
+}
+
+/** Upload TDLib selesai: catat item di daftar (data dokumen diambil dari pesannya). */
+export async function tdUpDone({ meta, msgId, size }) {
+  const part = { i: 0, msgId, size };
+  await refreshPart(part).catch(() => {});
+  if (part.doc) part.size = Number(part.doc.size);
+  const item = { id: meta.id, k: 'file', parts: [part], extra: [], msgId, meta, msg: part.msg, ...pick(meta), broken: false };
+  item.s = part.size;
+  remember(item);
+  return summary(item);
+}
+
+/** Upload TDLib yang mungkin sudah terkirim sebelum aplikasi sempat mencatatnya. */
+export async function tdUpFind(id) {
+  const m = await findSent(id, 0);
+  return m ? { msgId: m.id, size: Number(m.media.document.size) } : null;
+}
+
 export async function thumb(id) {
   const item = get(id);
   // Gambar kecil yang dibuat belakangan oleh server untuk file lama: foto kecil terpisah, ditautkan lewat meta.tm
