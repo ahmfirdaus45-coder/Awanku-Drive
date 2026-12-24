@@ -27,6 +27,7 @@ export function rankModels(names) {
 
 export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onModel = null } = {}) {
   let models = model ? [model] : null;
+  let quotaHit = false;
   const dead = new Set(); // model yang jatahnya habis (atau tidak ada jatah gratis) selama sesi ini
   const list = async () => {
     if (models) return models;
@@ -65,7 +66,7 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
           // Jatah harian habis, atau model ini tidak punya jatah gratis (limit 0): pakai model berikutnya.
           // Jatah per menit: tunggu sebentar lalu ulangi.
           const raw = JSON.stringify(j);
-          if (quotaGone(raw) || a >= 3) { dead.add(m); last = Object.assign(new Error(`Gemini: jatah habis (${msg.slice(0, 160)})`), { stop: true, quota: true }); onModel?.(m, 'jatah habis'); break; }
+          if (quotaGone(raw) || a >= 3) { dead.add(m); quotaHit = true; last = Object.assign(new Error(`Gemini: jatah habis (${msg.slice(0, 160)})`), { stop: true, quota: true }); onModel?.(m, 'jatah habis'); break; }
           const d = Number(raw.match(/"retryDelay":"(\d+)/)?.[1] || 20);
           await wait((d + 2) * 1000);
           continue;
@@ -76,6 +77,8 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
         throw Object.assign(new Error(`Gemini: ${msg}`), { stop: true }); // 401/403: kunci salah
       }
     }
+    // Semua model mati (jatah habis atau tidak tersedia): berhenti di run ini, jangan dihitung sebagai video gagal
+    if ((await list()).every((x) => dead.has(x))) throw Object.assign(new Error(`Gemini: jatah gratis semua model habis untuk hari ini${quotaHit ? '' : ' (tidak ada model yang bisa dipakai)'}`), { stop: true, quota: quotaHit });
     throw last || new Error('Gemini gagal');
   };
   const translate = async (body) => {
