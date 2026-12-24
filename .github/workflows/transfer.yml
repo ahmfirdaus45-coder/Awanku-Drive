@@ -121,6 +121,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq aria2 megatools ffmpeg > /dev/null
+          # Pembuka arsip (zip/7z dan rar). Gagal pasang tidak menghentikan pemindahan: arsip disimpan apa adanya
+          sudo apt-get install -y -qq p7zip-full unrar > /dev/null || echo "::warning::Alat pembuka arsip gagal dipasang"
           python3 -m pip install --quiet --break-system-packages gdown || python3 -m pip install --quiet gdown
           aria2c --version | head -1; megadl --version | head -1; python3 -m gdown --version
 
