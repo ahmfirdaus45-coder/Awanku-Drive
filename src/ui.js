@@ -135,7 +135,7 @@ export function fmt(b) {
   let i = 0;
   b = +b;
   while (b >= 1024 && i < 4) { b /= 1024; i++; }
-  return (i ? b.toFixed(b < 10 ? 1 : 0) : b) + ' ' + u[i];
+  return (i ? b.toFixed(b < 10 ? 1 : 0).replace('.', ',') : b) + ' ' + u[i];
 }
 // Formatter & pembanding dibuat sekali: toLocaleDateString/localeCompare dengan opsi membuat formatter baru tiap panggilan
 // (puluhan kali lebih lambat), padahal dipanggil untuk setiap kartu di setiap render.

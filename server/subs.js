@@ -43,11 +43,15 @@ export function plan(files) {
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((s) => s.lang === 'id')) continue;
     if (!subs.length && (!EMBED.test(f.n) || f.meta?.sb)) continue;
+    if ((f.meta?.tf || 0) >= TEXT_TRIES) continue;
     if (subs.length && f.meta?.sb === 2) continue; // subtitel terpisahnya sudah dicek: bukan bahasa asing / kosong
     out.push({ f, subs });
   }
   return out.sort((a, b) => String(a.f.p).localeCompare(String(b.f.p)) || a.f.n.localeCompare(b.f.n, undefined, { numeric: true }));
 }
+
+/** Video yang terjemahannya ditolak/tidak cocok sebanyak ini tidak dicoba lagi: tiap percobaan memakan jatah harian. */
+const TEXT_TRIES = 3;
 
 /** Bagian waktu tiap run untuk subtitel gambar kalau masih ada antrean subtitel teks. */
 export const IMG_SHARE = 0.25;
@@ -66,6 +70,15 @@ export function planImages(files) {
     .filter((f) => /\.mkv$/i.test(f.n) && f.meta?.sb === 1 && !f.meta?.si && (f.meta?.sf || 0) < IMG_TRIES)
     .filter((f) => !findSubs(asItem(f), byParent.get(f.p) || []).some((x) => x.lang === 'id'))
     .sort((a, b) => String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
+}
+
+/** Berapa video di Drive, dan berapa yang sudah punya subtitle Indonesia. */
+export function countSubs(files) {
+  const live = files.filter((f) => !f.broken && !f.t && f.n);
+  const byParent = new Map();
+  for (const f of live) { const l = byParent.get(f.p) || []; l.push(asItem(f)); byParent.set(f.p, l); }
+  const vids = live.filter((f) => VIDEO.test(f.n));
+  return { vid: vids.length, have: vids.filter((f) => findSubs(asItem(f), byParent.get(f.p) || []).some((x) => x.lang === 'id')).length };
 }
 
 /** Pembaca byte file Drive di Telegram (potongan 512 KB, menyeberangi bagian file 1,95 GB). */
@@ -137,12 +150,23 @@ async function readText(drive, f) {
  * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
  * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, onStatus }) {
   const t0 = Date.now();
   const left = () => budget - (Date.now() - t0);
   const ocrOn = typeof translate.ocr === 'function';
   const jobs = plan([...drive.files.values()]);
   const imgCount = ocrOn ? planImages([...drive.files.values()]).length : 0;
+  // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir
+  const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs([...drive.files.values()]), cur: null, last: [], why: '' };
+  const tell = (p = {}) => { Object.assign(S, p); onStatus?.({ ...S, last: [...S.last] }); };
+  const step = (kind, n) => { // satu video beres: dibuat / tanpa subtitle / gagal
+    S[kind]++;
+    if (kind === 'done') S.have++;
+    if (kind !== 'none') S.last = [{ n, ok: kind === 'done' ? 1 : 0 }, ...S.last].slice(0, 5);
+    tell({ i: Math.min(S.tot, S.i + 1), cur: null });
+  };
+  const prog = (n, ph) => (a, b) => tell({ cur: { n, ph, a, b } });
+  tell();
   log(`Subtitle: ${jobs.length} video belum punya subtitle Indonesia${imgCount ? `, ${imgCount} video dengan subtitle gambar menunggu dibaca` : ''}`);
   // Subtitel teks didahulukan; kalau subtitel gambar juga mengantre, teks memakai sebagian waktu run saja
   const textBudget = imgCount ? budget * (1 - imgShare) : budget;
@@ -159,6 +183,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
     const { f, subs } = jobs[k];
     // Penerjemah sudah menolak (jatah habis): sisanya hanya MP4 yang subtitelnya sudah Indonesia, itu tidak perlu penerjemah
     if (stopped && (subs.length || !MP4.test(f.n))) { wait++; continue; }
+    tell({ cur: { n: f.n, ph: 'cek' } });
     try {
       let src = null;
       if (subs.length) {
@@ -168,22 +193,25 @@ export async function translateAll(drive, { budget, translate, log = console.log
           if (sf && sf.s <= SUB_MAX) L.push({ ...s, text: await readText(drive, sf) });
         }
         src = pickSource(L);
-        if (!src) { await drive.setMeta(f, { sb: 2 }); none++; await sleep(gap); continue; }
+        if (!src) { await drive.setMeta(f, { sb: 2 }); none++; step('none', f.n); await sleep(gap); continue; }
       } else {
         src = await embeddedText(f.n, telegramReader(drive, f), f.s, { signal, indoOnly: !!stopped });
         if (src === undefined) { wait++; await sleep(gap); continue; }
-        if (!src) { await drive.setMeta(f, { sb: 1 }); none++; log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
+        if (!src) { await drive.setMeta(f, { sb: 1 }); none++; step('none', f.n); log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
       const name = targetName(f.n, src.ext);
-      if (exists(f, name)) continue;
-      const text = src.indo ? buildFile(src.text, src.ext, []) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
+      if (exists(f, name)) { step('none', f.n); continue; }
+      const text = src.indo ? buildFile(src.text, src.ext, []) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
       await upload(f, name, src.ext, text);
       done++;
+      step('done', f.n);
       log(`Subtitle Indonesia ${src.indo ? 'dikeluarkan dari dalam video' : 'dibuat'}: ${samar(name)}`);
       await sleep(gap);
     } catch (e) {
       if (signal?.aborted || e.message === 'CANCELLED') break;
       failed++;
+      if (!e.stop) step('failed', f.n);
+      if (/tidak cocok/.test(e.message)) await drive.setMeta(f, { tf: (f.meta?.tf || 0) + 1 }).catch(() => {});
       log(`Subtitle gagal untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
       if (e.stop) { stopped = e.message; wait++; } // penerjemah menolak: lanjut hanya untuk yang tidak perlu diterjemahkan
     }
@@ -191,33 +219,38 @@ export async function translateAll(drive, { budget, translate, log = console.log
   const img = { done: 0, none: 0, failed: 0, left: 0, ocr: 0 };
   if (ocrOn) {
     const ij = planImages([...drive.files.values()]); // termasuk yang baru ditandai tanpa subtitel teks di run ini
+    tell({ tot: S.i + (jobs.length - k + wait) + ij.length, cur: null });
     let i = 0;
     for (; i < ij.length; i++) {
       if (stopped || left() <= 0 || signal?.aborted) break;
       const f = ij[i];
       const name = targetName(f.n, 'srt');
-      if (exists(f, name)) continue;
+      if (exists(f, name)) { step('none', f.n); continue; }
+      tell({ cur: { n: f.n, ph: 'gambar' } });
       try {
-        const r = await readImageSub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal });
+        const r = await readImageSub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, onProg: prog(f.n, 'gambar') });
         if (r) img.ocr += r.requests;
         if (!r || r.lines < 3) {
           await drive.setMeta(f, { si: 1 });
           img.none++;
+          step('none', f.n);
           log(`Subtitle: tidak ada subtitle gambar yang terbaca di ${samar(f.n)}`);
           await sleep(gap);
           continue;
         }
         const text = r.lang === 'id'
           ? buildFile(r.text, 'srt', []) // sudah bahasa Indonesia: cukup dikeluarkan, tidak diterjemahkan ulang
-          : await translateCues({ text: r.text, ext: 'srt' }, translate, { title: f.n.replace(/\.[^.]+$/, ''), ...(batch ? { size: batch } : {}) });
+          : await translateCues({ text: r.text, ext: 'srt' }, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
         await upload(f, name, 'srt', text);
         await drive.setMeta(f, { si: 2 }).catch(() => {});
         img.done++;
+        step('done', f.n);
         log(`Subtitle Indonesia dari subtitle gambar dibuat${r.lang === 'id' ? ' (sudah Indonesia, tanpa terjemahan)' : ''}: ${samar(name)}`);
         await sleep(gap);
       } catch (e) {
         if (signal?.aborted || e.message === 'CANCELLED') break;
         img.failed++;
+        if (!e.stop) step('failed', f.n);
         log(`Subtitle gambar gagal untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
         if (e.stop) { stopped = e.message; break; }
         await drive.setMeta(f, { sf: (f.meta?.sf || 0) + 1 }).catch(() => {});
@@ -226,7 +259,9 @@ export async function translateAll(drive, { budget, translate, log = console.log
     img.left = ij.length - i;
   }
   await fs.rm(work, { recursive: true, force: true });
-  return { done, none, failed, left: jobs.length - k + wait, stopped, img };
+  const rest = jobs.length - k + wait + img.left;
+  tell({ st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
+  return { done, none, failed, left: jobs.length - k + wait, stopped, img, status: S };
 }
 
 /**

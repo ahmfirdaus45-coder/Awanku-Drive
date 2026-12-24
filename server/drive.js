@@ -11,6 +11,7 @@ const { Api } = tg;
 const bigInt = bigIntMod;
 const { generateRandomLong } = Helpers;
 import { JOB_TAG, parseJob, jobText } from '../src/jobs.js';
+import { SUB_TAG, parseSub, subText } from '../src/substatus.js';
 import { hasKnownExt, stripKnownExt } from '../src/mime.js';
 export { JOB_TAG, parseJob, jobText };
 const CH_TITLE = 'Awanku Drive';
@@ -244,7 +245,9 @@ export class Drive {
 
   /** Ubah metadata bagian pertama file (nama, tipe, gambar kecil) tanpa mengunggah ulang. */
   async setMeta(f, patch) {
-    const meta = { ...f.meta, ...patch, e: Date.now() };
+    // Tanda dari server (sudah dicek subtitlenya, dll) bukan perubahan oleh pemilik: tanggal Diubah dibiarkan, supaya
+    // tab Terbaru tidak penuh video yang tidak disentuh
+    const meta = { ...f.meta, ...patch, ...(patch.n != null || patch.p != null ? { e: Date.now() } : {}) };
     if (patch.n != null) meta.n = clipName(patch.n);
     try {
       await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: f.parts[0].msgId, message: caption(meta) })), this.rt(`ubah ${f.n}`));
@@ -555,6 +558,35 @@ export class Drive {
     const out = [];
     for (const m of await this.client.getMessages(this.peer, { search: JOB_TAG, limit: 100 })) { const j = m && parseJob(m.message); if (j) out.push({ ...j, msgId: m.id }); }
     return out;
+  }
+
+  /**
+   * Penyimpan kabar subtitle ke satu pesan di channel. push(s): simpan yang terbaru, paling sering tiap `every` ms,
+   * tanpa menahan terjemahannya; flush(s): simpan kabar terakhir. Gagal menyimpan tidak pernah menghentikan apa pun.
+   */
+  subNote({ every = 15000 } = {}) {
+    let id = 0, latest = null, busy = null, at = 0, timer = 0, end = false;
+    const save = async () => {
+      const text = subText({ ...latest, upd: Date.now() });
+      at = Date.now();
+      try {
+        if (!id) {
+          const old = await this.client.getMessages(this.peer, { search: SUB_TAG, limit: 5 });
+          id = (old || []).find((m) => parseSub(m?.message))?.id || 0;
+        }
+        if (id) await this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id, message: text }));
+        else id = (await this.client.sendMessage(this.peer, { message: text, linkPreview: false })).id;
+      } catch (e) {
+        if (e.errorMessage === 'MESSAGE_ID_INVALID') id = 0;
+        if (e.seconds) at = Date.now() + e.seconds * 1000;
+        else if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') this.log?.(`Kabar subtitle gagal disimpan: ${e.errorMessage || e.message}`);
+      }
+    };
+    const run = () => { timer = 0; if (!busy) busy = save().finally(() => { busy = null; }); };
+    return {
+      push: (s) => { latest = s; if (!timer && !busy && !end) { timer = setTimeout(run, Math.max(0, at + every - Date.now())); timer.unref?.(); } },
+      flush: async (s) => { end = true; latest = s; clearTimeout(timer); if (busy) await busy; await save(); },
+    };
   }
 
   async job(msgId, o = {}) {

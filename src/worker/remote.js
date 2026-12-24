@@ -4,6 +4,7 @@ import { StringSession } from 'telegram/sessions';
 import { computeCheck } from 'telegram/Password';
 import { live } from './core.js';
 import { JOB_TAG, parseJob, jobText, newJob } from '../jobs.js';
+import { SUB_TAG, parseSub } from '../substatus.js';
 import { CFG_TAG, parseCfg, cfgText } from '../cfg.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -216,6 +217,13 @@ export async function listJobs() {
   for await (const m of client.iterMessages(peer, { limit: 60 })) add(m);
   try { for await (const m of client.iterMessages(peer, { search: JOB_TAG, limit: 100 })) add(m); } catch {}
   return [...out.values()];
+}
+
+/** Kabar terjemahan subtitle terakhir dari server, atau null. */
+export async function subStatus() {
+  const { client, peer } = need();
+  const L = await client.getMessages(peer, { search: SUB_TAG, limit: 5 });
+  return (L || []).map((m) => parseSub(m?.message)).filter(Boolean).sort((a, b) => (b.upd || 0) - (a.upd || 0))[0] || null;
 }
 
 export async function addJob(opts) {

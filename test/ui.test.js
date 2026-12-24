@@ -16,8 +16,8 @@ test('kelompok jenis file', () => {
 
 test('format ukuran', () => {
   assert.equal(fmt(0), '0 B');
-  assert.equal(fmt(1536), '1.5 KB');
-  assert.equal(fmt(5 * 1024 ** 3), '5.0 GB');
+  assert.equal(fmt(1536), '1,5 KB');
+  assert.equal(fmt(5 * 1024 ** 3), '5,0 GB');
   assert.equal(kind({ k: 'file', n: 'x.srt' }), 'text');
 });
 

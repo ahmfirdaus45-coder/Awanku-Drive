@@ -5,6 +5,7 @@ import { remote, errText } from './tg.js';
 import { get as savedGet } from './session.js';
 import { splitLinks, classify, takeBatch, acefileFromHtml } from '../server/links.js';
 import { jobView, etaText, overdueWait } from './jobs.js';
+import { subView } from './substatus.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
 import './pindah.css';
@@ -124,6 +125,8 @@ export function openPindah(h) {
   let timer = 0;
   let alive = true;
   let changed = false;
+  let sub = null; // kabar terjemahan subtitle dari server
+  let subOpen = false;
   const prev = new Map();
 
   const close = () => h.close();
@@ -226,8 +229,8 @@ export function openPindah(h) {
     const errs = (j.er || []).slice(0, 4).map((e) => `<li><b>${esc(e.n)}</b> ${esc(e.e)}</li>`).join('');
     return `<div class="pjob s-${esc(j.st)}">
       <div class="pjh">${ic(j.st === 'selesai' ? 'check' : 'folder')}<div><b>${esc(j.n)}</b><small>${esc(j.where ? `Ke ${j.where} · ` : '')}${esc(ago(j.t || Date.now()))}</small></div><span class="pst">${esc({ antre: 'Antre', jalan: 'Jalan', selesai: 'Selesai', gagal: 'Gagal', batal: 'Batal' }[j.st] || j.st)}</span></div>
-      ${pct != null && j.st !== 'antre' ? `<div class="pbar${v.stale ? ' idle' : ''}${v.boot ? ' run' : ''}"><u style="width:${Math.max(2, v.pct * 100)}%"></u></div>` : j.st === 'jalan' ? '<div class="pbar run"><u></u></div>' : ''}
-      <p class="pl">${esc(v.line)}</p>
+      ${pct != null && j.st !== 'antre' && j.st !== 'selesai' ? `<div class="pbar${v.stale ? ' idle' : ''}${v.boot ? ' run' : ''}"><u style="width:${Math.max(2, v.pct * 100)}%"></u></div>` : j.st === 'jalan' ? '<div class="pbar run"><u></u></div>' : ''}
+      ${j.st === 'selesai' && !j.nf && !j.er?.length ? '' : `<p class="pl${j.st === 'gagal' ? ' full' : ''}">${esc(v.line)}</p>`}
       ${curL ? `<div class="pbar sm"><u style="width:${Math.max(2, Math.round(v.cur.pct * 100))}%"></u></div><p class="pm">File ini: ${esc(curL)}</p>` : ''}
       ${pct != null && j.st === 'jalan' ? `<p class="pm">Total: ${pct}%</p>` : ''}
       ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
@@ -236,6 +239,37 @@ export function openPindah(h) {
       ${j.notes?.length ? `<p class="pm">${esc(j.notes.join(' '))}</p>` : ''}
       <div class="pacts">${acts.join('')}</div></div>`;
   }
+
+  // Terjemahan subtitle di server: sampai video ke berapa, sedang apa, dan hasil terakhir
+  function subCard() {
+    const v = subView(sub);
+    if (!v) return '';
+    const p = v.parts;
+    const L = [];
+    if (p.vid) L.push(`<li class="ok"><b>${p.have}</b> dari ${p.vid} video sudah punya subtitle Indonesia</li>`);
+    if (p.done) L.push(`<li class="ok"><b>${p.done}</b> dibuat di putaran ini</li>`);
+    if (p.none) L.push(`<li><b>${p.none}</b> tidak punya subtitle untuk diterjemahkan</li>`);
+    if (p.failed) L.push(`<li class="bad"><b>${p.failed}</b> gagal</li>`);
+    if (p.left) L.push(`<li><b>${p.left}</b> belum diproses</li>`);
+    const pct = v.pct == null ? '' : `${pctText(v.pct)}%`;
+    const meta = [v.count, v.live ? pct : '', v.sub, sub.upd ? `diperbarui ${ago(sub.upd)}` : ''].filter(Boolean).join(' · ');
+    return `<div class="pjob s-${v.st}">
+      <div class="pjh">${ic('text')}<div><b>Subtitle Indonesia</b><small>Diterjemahkan otomatis di server</small></div><span class="pst">${v.label}</span></div>
+      ${v.live ? `<div class="pbar${v.pct == null ? ' run' : ''}"><u style="width:${Math.max(2, (v.pct || 0) * 100)}%"></u></div>` : ''}
+      <p class="pl full">${esc(v.line)}</p>
+      ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
+      ${L.length ? `<ul class="pparts">${L.join('')}</ul>` : ''}
+      ${v.last.length ? `<details data-k="sublast"${subOpen ? ' open' : ''}><summary>Terakhir dikerjakan</summary><ul>${v.last.map((x) => `<li>${x.ok ? '' : '<b class="bad">Gagal</b> '}${esc(x.n)}</li>`).join('')}</ul></details>` : ''}</div>`;
+  }
+  // Rincian yang sedang dibuka tidak ikut tertutup waktu kartunya digambar ulang
+  const paintSub = () => {
+    const el = body()?.querySelector('#psub');
+    if (!el) return;
+    const d = el.querySelector('details');
+    if (d) subOpen = d.open;
+    const h2 = subCard();
+    if (el._h !== h2) { el._h = h2; el.innerHTML = h2; }
+  };
 
   function renderMain() {
     const draft = body().querySelector('#plk')?.value ?? '';
@@ -250,8 +284,10 @@ export function openPindah(h) {
         <p class="pnote">Disimpan ke <b>${esc(h.folder.name)}</b>. Proses jalan di server, tidak memakai kuota HP, dan tetap lanjut walau app ditutup.</p>
         <button class="btn p" id="pgo" ${setupOk() ? '' : 'disabled'}>${ic('cloud')}Mulai pindahkan</button>
       </form>
+      <div id="psub"></div>
       <div class="psec"><span>Pemindahan</span><button class="lnk" data-a="setup">Pengaturan server</button></div>
       <div id="plist">${jobs.length ? jobs.map(jobCard).join('') : '<p class="pnote empty">Belum ada pemindahan.</p>'}</div>`;
+    paintSub();
     const ta = body().querySelector('#plk');
     const chips = () => {
       const L = splitLinks(ta.value);
@@ -309,6 +345,7 @@ export function openPindah(h) {
       }
     } catch (e) { console.error(e); }
   }
+  async function refreshSub() { try { sub = await remote('subStatus'); } catch (e) { console.warn('kabar subtitle', e); } }
   async function refreshSrv() {
     const hadGoogle = srv?.ready ? !!srv.ready.google : null;
     try { srv = await api('GET'); srvErr = null; } catch (e) { srvErr = e; srv = null; }
@@ -348,7 +385,7 @@ export function openPindah(h) {
   async function poll() {
     if (!alive) return;
     const busy = jobs.some((j) => j.st === 'jalan' || j.st === 'antre');
-    await Promise.all([refreshJobs(), tick % 3 === 0 ? refreshSrv() : null]);
+    await Promise.all([refreshJobs(), tick % 3 === 0 ? refreshSrv() : null, tick % (busy ? 4 : 1) === 0 ? refreshSub() : null]);
     tick++;
     // jangan menimpa input yang sedang diketik di layar pengaturan
     if (alive && !(view === 'setup' && body().contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) {
@@ -356,6 +393,7 @@ export function openPindah(h) {
         const list = body().querySelector('#plist');
         const sl = body().querySelector('.pwarn, .pok, .pnote');
         if (list) list.innerHTML = jobs.length ? jobs.map(jobCard).join('') : '<p class="pnote empty">Belum ada pemindahan.</p>';
+        paintSub();
         if (sl && sl.parentElement === body()) sl.outerHTML = serverLine();
         const go = body().querySelector('#pgo');
         if (go) go.disabled = !setupOk();
