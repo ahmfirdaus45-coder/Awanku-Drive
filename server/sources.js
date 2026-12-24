@@ -109,6 +109,7 @@ export async function aria2(url, dir, { name, signal, onProg, conns = 16, header
     '--dir', dir, '-x', String(conns), '-s', String(conns), '-k', '8M', '--file-allocation=none',
     '--max-tries=8', '--retry-wait=15', '--timeout=60', '--connect-timeout=30',
     '--console-log-level=warn', '--summary-interval=0', '--download-result=hide',
+    '--disk-cache=1M', // bawaan 16 MB: unduhan pelan lama tidak menulis ke disk dan disangka macet
     '--allow-overwrite=true', '--auto-file-renaming=false', '--content-disposition-default-utf8=true',
     '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AwankuDrive',
   ];
