@@ -62,6 +62,14 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
   }
 }
 
+/** Bagi id pesan 1..top jadi `n` rentang [batas bawah (tidak ikut), batas atas], dari yang terbaru. */
+export function ranges(top, n) {
+  const step = Math.ceil(top / n);
+  const out = [];
+  for (let hi = top; hi > 0; hi -= step) out.push([Math.max(0, hi - step), hi]);
+  return out;
+}
+
 export class Drive {
   constructor(client, { log = console.log } = {}) {
     this.client = client;
@@ -171,12 +179,26 @@ export class Drive {
   }
 
   /** Baca seluruh isi Drive (folder & file) untuk mencari folder tujuan dan file yang sudah ada. */
+  /**
+   * Semua pesan channel, terbaru dulu. Telegram memberi 100 pesan per permintaan dan tiap balasan butuh hampir 1 detik
+   * dari server di AS, jadi rentang id dibagi dan dibaca bersamaan (jumlah permintaannya tetap sama).
+   */
+  async allMessages(lanes = 6) {
+    const [last] = await this.client.getMessages(this.peer, { limit: 1 });
+    if (!last) return [];
+    const cuts = ranges(last.id, last.id < 600 ? 1 : lanes);
+    const got = await Promise.all(cuts.map(async ([lo, hi]) => {
+      const out = [];
+      for await (const m of this.client.iterMessages(this.peer, { minId: lo, maxId: hi + 1, waitTime: 0.05 })) out.push(m);
+      return out;
+    }));
+    return got.flat();
+  }
+
   async load() {
     this.folders.clear();
     this.files.clear();
-    // waitTime: bawaan library menunggu 1 detik tiap 100 pesan (4.000 file = 40 detik). Batas Telegram tetap dihormati
-    // lewat floodSleepThreshold, jadi jedanya cukup kecil saja.
-    for await (const m of this.client.iterMessages(this.peer, { waitTime: 0.1 })) {
+    for (const m of await this.allMessages()) {
       const meta = parseMeta(m.message);
       if (!meta?.id) continue;
       if (meta.k === 'd') {

@@ -113,7 +113,8 @@ function fakeClient() {
       }
       throw new Error('tak didukung ' + k);
     },
-    async *iterMessages() { for (const m of msgs) yield m; },
+    async getMessages() { return msgs.slice(0, 1); },
+    async *iterMessages(_p, { minId = 0, maxId = Infinity } = {}) { for (const m of msgs) if (m.id > minId && m.id < maxId) yield m; },
   };
 }
 
@@ -248,7 +249,8 @@ test('file lama dirapikan: nama diberi ekstensi dan gambar kecil ditautkan tanpa
   const msgs = [{ id: 10, message: caption(meta), media: { document: { id: 1, accessHash: 2, fileReference: Buffer.alloc(0), dcId: 4, size: 9, thumbs: [] } } }];
   const edits = [], sends = [];
   const client = {
-    async *iterMessages() { for (const m of msgs) yield m; },
+    async getMessages() { return msgs.slice(0, 1); },
+    async *iterMessages(_p, { minId = 0, maxId = Infinity } = {}) { for (const m of msgs) if (m.id > minId && m.id < maxId) yield m; },
     async *iterDownload({ limit }) { assert.equal(limit, 1); yield head; },
     async invoke(req) {
       if (req.className === 'messages.EditMessage') { edits.push(parseMeta(req.message)); return {}; }
