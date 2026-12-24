@@ -33,3 +33,9 @@
 
 /* Judul folder yang panjang di HP: dipotong rapi dengan "…" di akhir, bukan huruf awalnya terpotong di tepi kiri */
 .crumbs button:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none!important}
+
+/* HP: blur di bilah bawah dihitung ulang setiap frame saat menggulir; warna padat jauh lebih ringan dan nyaris sama */
+@media (max-width:899px){
+  .nav{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:var(--card)!important}
+}
+.lmore{height:1px}

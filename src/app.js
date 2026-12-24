@@ -47,6 +47,7 @@ import { resumeAt } from './resume.js';
 import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches, purgeSet } from './versions.js';
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 import { docType, renderPdf, renderDocx, docError } from './docview.js';
+import { mountChunks } from './chunks.js';
 import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold } from './docindex.js';
 
 const LS = {
@@ -346,9 +347,9 @@ export function startDrive(root, { onLogout }) {
     const now = new Date();
     for (const it of L) {
       const d = new Date(it.e || 0);
-      const label = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? 'Bulan ini'
-        : monthYear(d);
-      if (!out.length || out[out.length - 1].label !== label) out.push({ label, items: [] });
+      const key = d.getFullYear() * 12 + d.getMonth();
+      // Nama bulan (Intl, lambat) hanya dibuat saat bulannya berganti, bukan untuk setiap foto
+      if (!out.length || out[out.length - 1].key !== key) out.push({ key, label: key === now.getFullYear() * 12 + now.getMonth() ? 'Bulan ini' : monthYear(d), items: [] });
       out[out.length - 1].items.push(it);
     }
     return out;
@@ -469,6 +470,7 @@ export function startDrive(root, { onLogout }) {
   /** Item baru ini tidak akan terlihat di layar sekarang (folder lain di Drive Saya, tanpa pencarian, bukan di akar). */
   const offScreen = (it) => st.tab === 'home' && !st.q && !st.loading && st.folder !== 'root' && pid(it) !== st.folder && !sel.size;
   let lastNav = '', navFlip = false;
+  let win = null; // daftar bertahap yang sedang tampil
   function render() {
     treeC = null;
     // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
@@ -511,12 +513,14 @@ export function startDrive(root, { onLogout }) {
     const out = $('#out');
     // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
     thObs.disconnect();
+    win?.stop();
     if (st.loading && !items.size) { out.innerHTML = skeleton(st.view); return; }
     renderChips();
     const L = rows();
     countKids();
     // Pindah folder/tab: daftar baru muncul dengan transisi halus (hanya opacity/transform, ringan di HP)
     const navKey = `${st.tab}|${st.folder}|${st.q ? 'q' : ''}`;
+    const keepN = navKey === lastNav && win && scrollY > innerHeight ? win.shown : 0;
     if (navKey !== lastNav) { lastNav = navKey; navFlip = !navFlip; out.classList.toggle('enter1', navFlip); out.classList.toggle('enter2', !navFlip); }
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
@@ -535,13 +539,19 @@ export function startDrive(root, { onLogout }) {
     }
     const F = L.filter((x) => x.k === 'folder'), Fi = L.filter((x) => x.k !== 'folder');
     const lc = colsOn() ? ' cols' : '';
-    const block = (xs) => (st.view === 'grid' ? `<div class="grid">${xs.map(card).join('')}</div>` : `<div class="list${lc}">${xs.map(card).join('')}</div>`);
-    if (st.tab === 'photos' && !st.q) out.innerHTML = top + `<p class="pcount">${L.length} foto & video</p>` + byMonth(L).map((g) => `<div class="sec">${esc(g.label)}<small>${g.items.length}</small></div><div class="pgrid">${g.items.map(photoTile).join('')}</div>`).join('');
-    else if (st.tab === 'recent' && !st.q) out.innerHTML = top + groupByWhen(L, (x) => x.e).map((g) => `<div class="sec">${esc(g.label)}</div>${block(g.items)}`).join('');
-    else out.innerHTML = top + (st.view === 'grid'
-      ? (F.length ? `<div class="sec">Folder</div><div class="grid">${F.map(card).join('')}</div>` : '') + (Fi.length ? `<div class="sec">File</div><div class="grid">${Fi.map(card).join('')}</div>` : '')
-      : `<div class="list${lc}">${listHead()}${L.map(card).join('')}</div>`);
-    if (st.tab === 'home' && !st.q) out.insertAdjacentHTML('beforeend', footHTML(F.length, Fi.length));
+    // Hanya kartu di sekitar layar yang digambar; sisanya menyusul saat digulir (lihat chunks.js)
+    const wrapOpen = st.view === 'grid' ? '<div class="grid">' : `<div class="list${lc}">`;
+    let secs, tail = '';
+    if (st.tab === 'photos' && !st.q) {
+      top += `<p class="pcount">${L.length} foto & video</p>`;
+      secs = byMonth(L).map((g) => ({ head: `<div class="sec">${esc(g.label)}<small>${g.items.length}</small></div>`, open: '<div class="pgrid">', items: g.items, fn: photoTile }));
+    } else if (st.tab === 'recent' && !st.q) secs = groupByWhen(L, (x) => x.e).map((g) => ({ head: `<div class="sec">${esc(g.label)}</div>`, open: wrapOpen, items: g.items, fn: card }));
+    else if (st.view === 'grid') secs = [['Folder', F], ['File', Fi]].filter((x) => x[1].length).map(([h, xs]) => ({ head: `<div class="sec">${h}</div>`, open: wrapOpen, items: xs, fn: card }));
+    else secs = [{ open: wrapOpen, lead: listHead(), items: L, fn: card }];
+    if (st.tab === 'home' && !st.q) tail = footHTML(F.length, Fi.length);
+    // Layar yang sama digambar ulang (mis. upload selesai) saat sedang digulir ke bawah: jumlah kartunya dipertahankan
+    // supaya posisi gulir tidak meloncat. Di dekat atas cukup potongan pertama.
+    win = mountChunks(out, { top, secs, tail, count: keepN, onAdd: (el) => el.querySelectorAll('[data-th]').forEach((x) => thObs.observe(x)) });
     // Akses cepat: file terbaru di atas Drive Saya (hanya di akar, tanpa filter, di luar mode pilih)
     quickL = [];
     if (st.tab === 'home' && !st.q && st.folder === 'root' && !st.type && !sel.size) {
@@ -554,7 +564,7 @@ export function startDrive(root, { onLogout }) {
     }
     $('#empt')?.addEventListener('click', emptyTrash);
     $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
-    out.querySelectorAll('[data-th]').forEach((el) => thObs.observe(el));
+    out.querySelectorAll('.quickw [data-th]').forEach((el) => thObs.observe(el));
   }
   const thObs = new IntersectionObserver((ents) => {
     for (const e of ents) {
@@ -1070,6 +1080,7 @@ export function startDrive(root, { onLogout }) {
       Object.assign(st, { tab: 'home', folder: p, q: '' });
       $('#q').value = ''; $('#qx').hidden = true;
       render(); scrollTo(0, 0);
+      win?.ensure(it.id);
       requestAnimationFrame(() => { const el = $('#out').querySelector(`[data-id="${CSS.escape(it.id)}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } });
     };
   }
@@ -3259,6 +3270,7 @@ export function startDrive(root, { onLogout }) {
       render();
       const y = scrollMem.get(st.folder);
       scrollMem.delete(st.folder);
+      if (y) win?.reach(y);
       scrollTo(0, y || 0);
     } else if (step === 'home') { st.tab = 'home'; st.folder = 'root'; clearQ(); render(); scrollTo(0, 0); }
     return step;
@@ -3274,6 +3286,8 @@ export function startDrive(root, { onLogout }) {
       return true;
     };
   } else {
+    // Posisi gulir diatur aplikasi; tanpa ini browser menimpanya dan kembali dari folder selalu loncat ke atas
+    try { history.scrollRestoration = 'manual'; } catch {}
     history.pushState({ awk: 1 }, '');
     window.addEventListener('popstate', () => {
       if (goBack() !== 'exit') history.pushState({ awk: 1 }, '');
