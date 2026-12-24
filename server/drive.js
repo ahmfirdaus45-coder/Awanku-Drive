@@ -202,7 +202,15 @@ export class Drive {
   async load() {
     this.folders.clear();
     this.files.clear();
-    for (const m of await this.allMessages()) {
+    let t0 = Date.now();
+    const A = await this.allMessages();
+    this.log(`UKUR per nomor: ${A.length} pesan, ${Date.now() - t0} ms`);
+    t0 = Date.now();
+    const B = [], jeda = []; let tt = Date.now();
+    for await (const m of this.client.iterMessages(this.peer, {})) { if (Date.now() - tt > 3000) jeda.push(`${B.length}:${Date.now() - tt}`); B.push(m); tt = Date.now(); }
+    const sama = A.length === B.length && A.every((m, i) => m.id === B[i].id && m.message === B[i].message && String(m.media?.document?.id) === String(B[i].media?.document?.id));
+    this.log(`UKUR riwayat: ${B.length} pesan, ${Date.now() - t0} ms, jeda panjang [${jeda}], isi sama: ${sama}`);
+    for (const m of A) {
       const meta = parseMeta(m.message);
       if (!meta?.id) continue;
       if (meta.k === 'd') {
