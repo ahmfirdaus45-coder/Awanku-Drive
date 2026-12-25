@@ -66,6 +66,18 @@ Pengaturan sekali:
 3. Di aplikasi: **Sambungkan login server**. Opsional: kunci Google API (Drive API aktif) supaya folder
    Google Drive besar terbaca semua; tanpa kunci hanya 50 item per folder.
 
+### Jalankan di VPS sendiri (opsional, bisa pilih negara)
+Mesin GitHub selalu di Amerika. Supaya pemindahan jalan dari negara lain (misalnya Singapura, dekat server Telegram untuk akun Indonesia):
+1. Buat VPS **Ubuntu 24.04**, region Singapura, RAM minimal 1 GB. Disk menentukan ukuran file terbesar yang bisa dipindah.
+2. **Wajib dulu, karena repo ini publik:** Settings > Actions > General > *Require approval for all external contributors*,
+   supaya PR orang lain tidak bisa menjalankan kode di VPS. Jangan setujui run dari PR yang tidak dikenal.
+3. Settings > Actions > Runners > **New self-hosted runner** > Linux, salin token di baris `--token` (berlaku 1 jam).
+4. Di VPS (sebagai root): `curl -fsSLO https://raw.githubusercontent.com/ahmfirdaus45-coder/awanku-drive/main/server/vps-setup.sh && bash vps-setup.sh TOKEN`
+5. Settings > Secrets and variables > Actions > **Variables** > `AWK_RUNNER` = `awanku`.
+
+Hapus variable `AWK_RUNNER` untuk kembali ke mesin GitHub. Lakukan juga kalau VPS-nya mati, karena pemindahan akan
+terus menunggu VPS itu menyala.
+
 ## Web (Vercel) & Desktop
 Project Vercel: **awanku-drive** → https://awanku-drive.vercel.app
 1. Environment Variables (Production & Preview):

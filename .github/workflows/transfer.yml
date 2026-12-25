@@ -104,7 +104,9 @@ jobs:
   pindah:
     needs: cek
     if: always() && (github.event_name != 'schedule' || needs.cek.outputs.lanjut == '1')
-    runs-on: ubuntu-latest
+    # Bawaan: mesin GitHub (Amerika). Isi variable repo AWK_RUNNER dengan "awanku" supaya pemindahan jalan di VPS sendiri
+    # (server/vps-setup.sh, bisa pilih negara). Hapus variable itu untuk kembali ke mesin GitHub.
+    runs-on: ${{ vars.AWK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 355
     # Satu login server tidak boleh dipakai dua mesin sekaligus: satu run jalan, satu menunggu.
     concurrency:
@@ -122,8 +124,21 @@ jobs:
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
       - name: Siapkan ruang kerja
+        env:
+          HOSTED: ${{ runner.environment == 'github-hosted' }}
         run: |
           df -h / /mnt 2>/dev/null || true
+          if [ "$HOSTED" != "true" ]; then
+            # VPS sendiri: tidak ada yang dihapus dari sistem dan tidak perlu sudo; alatnya sudah dipasang vps-setup.sh.
+            # Sisa run sebelumnya dibuang karena disk VPS tidak dikosongkan otomatis seperti mesin GitHub.
+            rm -f /tmp/awk-cleaning /tmp/awk-tools /tmp/awk-tools.gagal
+            for t in aria2c megadl ffmpeg ffprobe gh jq; do
+              command -v "$t" >/dev/null || { echo "::error::$t belum ada di VPS. Jalankan ulang server/vps-setup.sh"; exit 1; }
+            done
+            python3 -m gdown --version
+            rm -rf "$HOME/awk" && mkdir -p "$HOME/awk" && echo "AWK_WORK=$HOME/awk" >> "$GITHUB_ENV"
+            exit 0
+          fi
           # Alat bawaan runner yang tidak dipakai dibuang di latar belakang (butuh 2-4 menit) supaya pemindahan
           # langsung mulai dan aplikasi segera dapat kabar. Selama berjalan, file penanda ada dan server menunggu
           # sebelum mengambil file yang lebih besar dari ruang kosong.
