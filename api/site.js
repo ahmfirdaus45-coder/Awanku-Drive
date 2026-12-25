@@ -139,13 +139,16 @@ function listPage(res, man, tok, dir) {
     ...dirs.map((d) => `<a class="row" href="${base}${encPath(dir ? `${dir}/${d}` : d)}/"><span class="ic d">&#128193;</span><span class="n">${esc(d)}</span></a>`),
     ...files.map((f) => `<a class="row" href="${base}${encPath(f.path)}"${safeInline(typeOf(f.path)) ? ' target="_blank" rel="noopener"' : ' download'}><span class="ic">&#128196;</span><span class="n">${esc(f.name)}</span><span class="s">${esc(fmtSize(f.size))}</span></a>`),
   ].join('');
-  const total = Object.values(man.f).reduce((a, v) => a + v[1], 0);
+  // Jumlah & ukuran isi folder yang dibuka saja (termasuk subfoldernya), bukan seluruh situs
+  const pre = dir ? `${dir}/` : '';
+  const inDir = Object.entries(man.f).filter(([k]) => k.startsWith(pre));
+  const total = inDir.reduce((a, [, v]) => a + v[1], 0);
   return send(res, 200, shell(dir ? segs[segs.length - 1] : man.n, `<h1>${esc(dir ? segs[segs.length - 1] : man.n)}</h1>
-<p class="m">${Object.keys(man.f).length} file · ${esc(fmtSize(total))}</p>${segs.length ? `<nav class="crumb">${crumb}</nav>` : ''}
+<p class="m">${inDir.length} file · ${esc(fmtSize(total))}</p>${segs.length ? `<nav class="crumb">${crumb}</nav>` : ''}
 <div class="list">${rows || '<div class="empty">Folder ini kosong.</div>'}</div>`), cacheHeaders('x.html'));
 }
 
-async function serveFile(req, res, man, tok, path, { status = 200, index = false } = {}) {
+async function serveFile(req, res, man, tok, path, { status = 200, index = false, base = index } = {}) {
   const [fid] = man.f[path];
   const loc = await filePath(fid);
   if (!loc) return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
@@ -174,7 +177,9 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   else for (const [k, v] of Object.entries(ch)) res.setHeader(k, v);
   if (html) {
     let text = await up.text();
-    if (index) {
+    // <base> untuk index folder dan halaman 404: keduanya bisa tersaji di alamat subfolder,
+    // jadi aset relatif (css/app.css) harus dihitung dari folder file itu sendiri
+    if (base) {
       const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
       text = withBase(text, `/w/${tok}/${encPath(dir.replace(/\/$/, ''))}${dir ? '/' : ''}`);
     }
@@ -250,16 +255,25 @@ export default async function handler(req, res) {
   const info = checkSite(tok, KEY());
   if (!info || !BOT()) return notFound(res);
   if (expired(info)) return notFound(res, 'Masa berlaku alamat ini sudah habis.');
-  let p = String(q.p || '');
-  try { p = decodeURIComponent(p); } catch {}
+  const raw = String(q.p || '');
   try {
     const man = await manifest(info);
     if (man === BUSY) return busyPage(res);
     if (!man) return notFound(res);
-    const r = resolve(man, p);
+    // Jalur apa adanya dulu: nama file yang memang berisi "%" (mis. "Diskon 50%.pdf") tidak boleh di-decode lagi.
+    // Hanya kalau tidak ketemu, coba versi yang di-decode (alamat yang ter-encode dua kali). cleanPath ada di resolve.
+    let r = resolve(man, raw);
+    if (r.missing) {
+      let dec = null;
+      try { dec = decodeURIComponent(raw); } catch {}
+      if (dec != null && dec !== raw) {
+        const r2 = resolve(man, dec);
+        if (!r2.missing) r = r2;
+      }
+    }
     if (r.file) return await serveFile(req, res, man, tok, r.file, { index: !!r.index });
     if (r.list != null) return listPage(res, man, tok, r.list);
-    if (r.page) return await serveFile(req, res, man, tok, r.page, { status: 404 });
+    if (r.page) return await serveFile(req, res, man, tok, r.page, { status: 404, base: true });
     return notFound(res, 'Halaman ini tidak ada di situs.');
   } catch (e) {
     console.error('situs', e);
