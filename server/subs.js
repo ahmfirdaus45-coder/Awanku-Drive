@@ -120,62 +120,67 @@ export function countSubs(files) {
 
 /** Pembaca byte file Drive di Telegram (potongan 512 KB, menyeberangi bagian file 1,95 GB). */
 /**
- * Unduh file Drive utuh ke `file` secepatnya: tiap bagian dipecah jadi beberapa rentang 1 MB-an yang diunduh bersamaan,
- * masing-masing sebagai satu aliran (bukan satu permintaan per potongan seperti telegramReader). Dipakai untuk hardsub,
- * yang perlu seluruh isi video.
+ * Unduh file Drive utuh ke `file` secepatnya. Tiap bagian dipecah jadi potongan 32 MB yang diambil bergiliran oleh
+ * beberapa "jalur" (sambungan Telegram), masing-masing sebagai satu aliran 1 MB per permintaan. Satu sambungan hanya
+ * bisa satu permintaan sekaligus, dan Telegram membatasi kecepatan per akun, jadi jalurnya memakai semua sambungan
+ * akun utama dan (kalau ada) akun kedua. lanes: [{ client, peer, acct }] (acct membedakan akun: referensi file per akun).
  */
-export async function telegramDownload(drive, f, file, { signal, streams = 4, onBytes } = {}) {
+export async function telegramDownload(drive, f, file, { signal, lanes = null, onBytes, piece = 32 * 1024 * 1024 } = {}) {
   const REQ = 1024 * 1024;
-  const docs = new Map(f.foreign ? [] : [[0, f.doc]]);
-  const docOf = async (i, fresh = false) => {
-    if (!fresh && docs.has(i)) return docs.get(i);
-    const [m] = await drive.client.getMessages(drive.peer, { ids: [f.parts[i].msgId] });
+  const L = lanes?.length ? lanes : [{ client: drive.client, peer: drive.peer, acct: 'utama' }];
+  const docs = new Map(f.foreign ? [] : [[`utama:0`, f.doc]]);
+  const docOf = async (lane, i, fresh = false) => {
+    const k = `${lane.acct}:${i}`;
+    if (!fresh && docs.has(k)) return docs.get(k);
+    const [m] = await lane.client.getMessages(lane.peer, { ids: [f.parts[i].msgId] });
     if (!m?.media?.document) throw new Error('bagian file tidak ditemukan');
-    docs.set(i, m.media.document);
+    docs.set(k, m.media.document);
     return m.media.document;
   };
+  // Daftar potongan: [bagian, mulai, akhir, letak di file hasil]
+  const todo = [];
+  let base = 0;
+  for (let i = 0; i < f.parts.length; i++) {
+    const size = f.parts[i].size;
+    for (let a = 0; a < size; a += piece) todo.push([i, a, Math.min(size, a + piece), base]);
+    base += size;
+  }
   const fh = await fs.open(file, 'w');
   let got = 0;
-  try {
-    let base = 0;
-    for (let i = 0; i < f.parts.length; i++) {
-      const size = f.parts[i].size;
-      const per = Math.max(REQ, Math.ceil(size / streams / REQ) * REQ);
-      const ranges = [];
-      for (let a = 0; a < size; a += per) ranges.push([a, Math.min(size, a + per)]);
-      const at = base;
-      await Promise.all(ranges.map(async ([a, b]) => {
-        let pos = a;
-        for (let t = 0; pos < b; t++) {
+  const fetchPiece = async (lane, [i, a, b, at]) => {
+    let pos = a;
+    for (let t = 0; pos < b; t++) {
+      if (signal?.aborted) throw new Error('CANCELLED');
+      const d = await docOf(lane, i, t > 0);
+      try {
+        const it = lane.client.iterDownload({
+          file: new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: '' }),
+          offset: bigInt(pos), requestSize: REQ, limit: Math.ceil((b - pos) / REQ), fileSize: bigInt(d.size), dcId: d.dcId,
+        });
+        for await (const c of it) {
           if (signal?.aborted) throw new Error('CANCELLED');
-          const d = await docOf(i, t > 0);
-          try {
-            const it = drive.client.iterDownload({
-              file: new Api.InputDocumentFileLocation({ id: d.id, accessHash: d.accessHash, fileReference: d.fileReference, thumbSize: '' }),
-              offset: bigInt(pos), requestSize: REQ, limit: Math.ceil((b - pos) / REQ), fileSize: bigInt(d.size), dcId: d.dcId,
-            });
-            for await (const c of it) {
-              if (signal?.aborted) throw new Error('CANCELLED');
-              const u = new Uint8Array(c).subarray(0, b - pos);
-              if (!u.length) break;
-              await fh.write(u, 0, u.length, at + pos);
-              pos += u.length;
-              got += u.length;
-              onBytes?.(got);
-              t = 0;
-              if (pos >= b) break;
-            }
-            if (pos < b) throw new Error('unduhan terputus');
-          } catch (e) {
-            if (e.message === 'CANCELLED') throw e;
-            if (e.seconds) { await sleep(e.seconds * 1000 + 500); continue; }
-            if (t >= 4) throw e;
-            await sleep(1500 * (t + 1));
-          }
+          const u = new Uint8Array(c).subarray(0, b - pos);
+          if (!u.length) break;
+          await fh.write(u, 0, u.length, at + pos);
+          pos += u.length;
+          got += u.length;
+          onBytes?.(got);
+          t = 0;
+          if (pos >= b) break;
         }
-      }));
-      base += size;
+        if (pos < b) throw new Error('unduhan terputus');
+      } catch (e) {
+        if (e.message === 'CANCELLED') throw e;
+        if (e.seconds) { await sleep(e.seconds * 1000 + 500); continue; }
+        if (t >= 4) throw e;
+        await sleep(1500 * (t + 1));
+      }
     }
+  };
+  try {
+    await Promise.all(L.map(async (lane) => {
+      for (let p = todo.shift(); p; p = todo.shift()) await fetchPiece(lane, p);
+    }));
   } finally { await fh.close(); }
 }
 
@@ -247,7 +252,7 @@ export async function readText(drive, f) {
  * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
  * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, hsShare = HS_SHARE, onStatus, claudeOnly = () => false, scope = () => true, hardsub = () => false }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, hsShare = HS_SHARE, onStatus, claudeOnly = () => false, scope = () => true, hardsub = () => false, dlLanes = null }) {
   const t0 = Date.now();
   const left = () => budget - (Date.now() - t0);
   const ocrOn = typeof translate.ocr === 'function';
@@ -384,7 +389,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       if (exists(f, name)) { await drive.setMeta(f, { hs: 2 }).catch(() => {}); step('none', f.n); continue; }
       tell({ cur: { n: f.n, ph: 'hardsub' } });
       try {
-        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub'), fetchTo: drive.client ? (file) => telegramDownload(drive, f, file, { signal, onBytes: (b) => prog(f.n, 'hardsub')(Math.min(0.99, b / f.s), 3) }) : null });
+        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub'), fetchTo: drive.client ? (file) => telegramDownload(drive, f, file, { signal, lanes: dlLanes?.(), onBytes: (b) => prog(f.n, 'hardsub')(Math.min(0.99, b / f.s), 3) }) : null });
         hs.ocr += r.requests;
         Object.assign(S.hs, { found: r.found, lines: r.lines }); // angka baris video terakhir (tanpa nama), untuk kabar
         if (!r.text) {

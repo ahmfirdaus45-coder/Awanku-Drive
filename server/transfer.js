@@ -679,6 +679,11 @@ async function main() {
       scope: inScope,
       // Hardsub Indonesia di Anime/Movie dibaca Gemini jadi subtitle terpisah (tampil saat zoom)
       hardsub: inClaude,
+      // Video hardsub diunduh utuh: pakai semua sambungan akun utama dan akun kedua (batas kecepatan per akun)
+      dlLanes: () => [
+        ...[drive.client, ...drive.ups.map((u) => u.c)].map((client) => ({ client, peer: drive.peer, acct: 'utama' })),
+        ...(helper ? [helper.drive.client, ...helper.drive.ups.map((u) => u.c)].map((client) => ({ client, peer: helper.drive.peer, acct: 'kedua' })) : []),
+      ],
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
       batch: env.GEMINI_API_KEY ? 200 : undefined,
     }).then(async (r) => {
