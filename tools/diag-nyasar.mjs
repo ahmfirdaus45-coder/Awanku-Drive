@@ -45,6 +45,14 @@ for (const f of mabo) {
 const orphan = [...d.files.values()].filter((f) => f.p && f.p !== 'root' && !d.folders.has(f.p) && !f.t);
 const orphF = [...d.folders.values()].filter((f) => f.p && f.p !== 'root' && !d.folders.has(f.p) && !f.t);
 console.log(`file yatim (folder induk tidak ada): ${orphan.length}, folder yatim: ${orphF.length}`);
+for (const [i, j] of jobs.entries()) {
+  if ((j.t || 0) < now - 30 * H) continue;
+  const f = d.folders.get(j.p);
+  let cr = null;
+  if (f?.msgId) { const [m] = await c.getMessages(d.peer, { ids: [f.msgId] }); cr = Number(/"cr":(\d+)/.exec(m?.message || '')?.[1]) || null; }
+  const mine = [...d.files.values()].filter((x) => { const t = x.meta?.cr || 0; return t >= (j.t0 || j.t) - 30e3 && t <= (j.t1 || now) + 30e3 && !/\.(ass|srt)$/i.test(x.n || ''); });
+  console.log(`#${i} folder tujuan dibuat ${iso(cr)} (sebelum mulai: ${cr ? Math.round(((j.t0 || j.t) - cr) / 60000) : '?'} mnt) | file di jendela: ${mine.length}, di tujuan: ${mine.filter((x) => x.p === j.p).length}, dipindah sesudah dibuat: ${mine.filter((x) => x.meta?.e && x.meta.e - x.meta.cr > 60e3).length}`);
+}
 console.log(`siap dipindah: ${plan.length}`);
 if (env.PINDAH === '1') {
   let n = 0;
