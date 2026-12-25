@@ -967,6 +967,12 @@ export function startDrive(root, { onLogout }) {
     if (it.k === 'file' && offlineSupported) A.push(isOffline(it.id)
       ? { i: 'offline', t: 'Hapus dari offline', f: () => removeOffline(it.id).then(() => toast(`"${it.n}" tidak lagi tersedia offline`)) }
       : { i: 'offline', t: 'Tersedia offline', f: () => toOffline(it) });
+    if (it.k === 'folder' && offlineSupported) {
+      const fs = folderFiles(it.id);
+      if (fs.length) A.push(fs.every((x) => isOffline(x.id))
+        ? { i: 'offline', t: 'Hapus isi folder dari offline', f: () => folderOfflineOff(it, fs) }
+        : { i: 'offline', t: 'Simpan isi folder offline', f: () => folderOffline(it) });
+    }
     if (it.k === 'file' && !it.broken) A.push({ i: 'link', t: 'Bagikan link', f: () => linkDlg(it) });
     if (it.k === 'folder') A.push({ i: 'globe', t: siteOf(it.id) ? 'Situs & link folder (aktif)' : 'Publikasikan sebagai situs/link', f: () => siteDlg(it) });
     A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
@@ -2146,6 +2152,37 @@ export function startDrive(root, { onLogout }) {
       if (e.message !== 'CANCELLED') j.retry = () => toOffline(items.get(it.id) || it);
     }
     showJobs();
+  }
+  /** File (bukan versi lama/rusak/di sampah) di dalam folder dan subfoldernya. */
+  const folderFiles = (id) => desc(id).filter((x) => x.k === 'file' && !x.vh && !x.broken && !x.t && alive(x));
+  /** Seperti "Selalu simpan di perangkat ini" di OneDrive: semua file di folder disimpan offline satu per satu. */
+  function folderOffline(it) {
+    const todo = folderFiles(it.id).filter((x) => !isOffline(x.id));
+    if (!todo.length) return toast(`Semua file di "${it.n}" sudah tersedia offline`);
+    const bytes = todo.reduce((a, x) => a + (x.s || 0), 0);
+    ov.className = 'ov c';
+    ov.innerHTML = `<div class="dlg"><h3>Simpan isi folder offline?</h3><p>${todo.length} file (${esc(fmt(bytes))}) dari "${esc(it.n)}" disimpan di perangkat ini supaya bisa dibuka tanpa internet. Pastikan ruang penyimpanan HP cukup.</p><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">Simpan</button></div></div>`;
+    showOv();
+    $('#dc').onclick = close;
+    $('#dk').onclick = async () => {
+      close();
+      toast(`Menyimpan ${todo.length} file dari "${it.n}" untuk offline`);
+      let n = 0;
+      for (const x of todo) {
+        const f = items.get(x.id);
+        if (!f || isOffline(f.id) || !alive(f)) continue;
+        await toOffline(f);
+        if (isOffline(f.id)) { n++; continue; }
+        // Dibatalkan dari panel transfer: sisa file folder ini juga tidak dilanjutkan
+        const j = [...jobs].reverse().find((y) => y.off && y.itemId === f.id);
+        if (j?.msg === 'Dibatalkan') break;
+      }
+      toast(`${n} dari ${todo.length} file "${it.n}" tersedia offline`);
+    };
+  }
+  function folderOfflineOff(it, fs) {
+    Promise.all(fs.map((x) => removeOffline(x.id).catch(() => {})))
+      .then(() => toast(`Isi "${it.n}" tidak lagi tersedia offline`));
   }
   onOffline(() => render());
   /** Buka file offline dari daftar: pratinjau kalau file masih ada di Drive, kalau tidak buka langsung. */
