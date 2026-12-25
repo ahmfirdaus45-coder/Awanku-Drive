@@ -76,6 +76,9 @@ export function startDrive(root, { onLogout }) {
   const saveCache = () => { clearTimeout(cacheT); cacheT = setTimeout(() => idle(() => LS.set(CKEY, [...items.values()])), 1500); };
   const sel = new Set(); // item yang sedang dipilih
   const scrollMem = new Map(); // posisi gulir folder induk, dipulihkan saat kembali
+  // Daftar terakhir yang digambar: dipakai mode pilih supaya tiap ketukan/geser tidak menyaring & mengurutkan ulang semua item
+  let lastL = null;
+  let upRT = 0, upRAt = 0; // renderSoon()
   const pref = LS.get('awk_pref') || {};
   const st = { tab: 'home', folder: 'root', view: pref.view || 'grid', sort: pref.sort || 'name', rev: !!pref.rev, q: '', type: '', when: '', loading: true };
   const savePref = () => { LS.set('awk_pref', { view: st.view, sort: st.sort, rev: st.rev }); cfgChanged(); };
@@ -470,6 +473,14 @@ export function startDrive(root, { onLogout }) {
     q.setAttribute('aria-label', `${fmt(used)} terpakai, ${count} file, kapasitas tanpa batas. Lihat pemakaian penyimpanan`);
     return { used, count };
   }
+  // Upload beruntun (cadangan galeri, banyak file) yang terlihat di layar: paling sering sekali per 1,2 detik digambar
+  // ulang, bukan tiap file. File pertama tetap langsung tampil.
+  function renderSoon() {
+    if (upRT) return;
+    const wait = upRAt + 1200 - Date.now();
+    if (wait <= 0) { upRAt = Date.now(); render(); return; }
+    upRT = setTimeout(() => { upRT = 0; upRAt = Date.now(); render(); }, wait);
+  }
   /** Item baru ini tidak akan terlihat di layar sekarang (folder lain di Drive Saya, tanpa pencarian, bukan di akar). */
   const offScreen = (it) => st.tab === 'home' && !st.q && !st.loading && st.folder !== 'root' && pid(it) !== st.folder && !sel.size;
   const srvHide = () => !!st.q || (st.tab !== 'home' && st.tab !== 'recent');
@@ -550,6 +561,7 @@ export function startDrive(root, { onLogout }) {
     if (st.loading && !items.size) { win = null; out.innerHTML = skeleton(st.view); return; }
     renderChips();
     const L = rows();
+    lastL = L;
     countKids();
     // Pindah folder/tab: daftar baru muncul dengan transisi halus (hanya opacity/transform, ringan di HP)
     const navKey = `${st.tab}|${st.folder}|${st.q ? 'q' : ''}`;
@@ -657,7 +669,7 @@ export function startDrive(root, { onLogout }) {
   }
 
   // ---------- pilih banyak ----------
-  function renderSel(L = rows()) {
+  function renderSel(L = lastL || rows()) {
     $('#out').classList.toggle('selmode', sel.size > 0);
     const bar = $('#sb');
     bar.hidden = !sel.size;
@@ -1970,7 +1982,7 @@ export function startDrive(root, { onLogout }) {
       j.resume = null;
       // Folder tujuan tidak sedang dibuka (mis. cadangan galeri ratusan foto): cukup perbarui angka pemakaian,
       // jangan bangun ulang seluruh daftar & thumbnail untuk setiap file yang selesai
-      if (offScreen(it)) { paintQuota(); saveCache(); } else render();
+      if (offScreen(it)) { paintQuota(); saveCache(); } else renderSoon();
     } catch (e) {
       console.error(e);
       if (j.cancelled) endCancel(j);
@@ -3019,8 +3031,10 @@ export function startDrive(root, { onLogout }) {
   function dragTo(id) {
     if (!dragSel || id === dragSel.last) return;
     dragSel.last = id;
-    const order = [...$('#out').querySelectorAll('[data-id]')].map((x) => x.dataset.id);
-    const a = order.indexOf(dragSel.from), b = order.indexOf(id);
+    // Urutan kartu dihitung sekali per geseran; dihitung ulang hanya kalau kartu baru menyusul tergambar
+    if (!dragSel.idx?.has(id)) dragSel.order = [...$('#out').querySelectorAll('[data-sx] [data-id]')].map((x) => x.dataset.id), dragSel.idx = new Map(dragSel.order.map((x, i) => [x, i]));
+    const order = dragSel.order;
+    const a = dragSel.idx.get(dragSel.from) ?? -1, b = dragSel.idx.get(id) ?? -1;
     if (a < 0 || b < 0) return;
     sel.clear();
     dragSel.base.forEach((x) => sel.add(x));
