@@ -17,6 +17,9 @@ let lastLink = '';
 let autoQr = false;   // login otomatis sudah dicoba sekali di sesi ini
 let pwAsked = false;  // kata sandi sudah ditanyakan otomatis sekali
 let accepting = false;
+let autoAcceptOff = false; // persetujuan otomatis gagal bukan karena token kedaluwarsa: jangan diulang tiap link QR baru
+let pwOpen = null;          // dialog kata sandi yang sedang terbuka (supaya tidak muncul dua kali)
+let note = null;            // galat terakhir jalur native yang membuat upload/unduh beralih ke cara lama
 let hooks = { onChange() {}, toast() {}, ask: null };
 
 const changed = () => { try { hooks.onChange(); } catch {} };
@@ -49,6 +52,9 @@ async function accept(link) {
     const m = e?.errorMessage || '';
     // Token kedaluwarsa: TDLib sendiri akan memberi link baru
     if (!/AUTH_TOKEN_EXPIRED|AUTH_TOKEN_INVALID/.test(m)) {
+      // Gagal karena alasan lain (mis. sesi terlalu baru): link QR berikutnya tidak disetujui otomatis lagi
+      // sampai pengguna memilih "Coba lagi" di Pengaturan
+      autoAcceptOff = true;
       fail = /SESSION_TOO_FRESH/.test(m)
         ? 'Login aplikasi ini masih terlalu baru untuk menyetujui perangkat lain. Coba lagi besok, atau masuk pakai kode.'
         : 'Login otomatis gagal: ' + msgOf(e);
@@ -68,7 +74,7 @@ async function onState(s) {
     autoQr = true;
     TD.qr().catch((e) => { fail = 'Login otomatis gagal: ' + msgOf(e); changed(); });
   } else if (s.state === 'qr') {
-    accept(s.link);
+    if (!autoAcceptOff) accept(s.link);
   } else if (s.state === 'password' && !pwAsked) {
     pwAsked = true;
     askPassword();
@@ -77,23 +83,33 @@ async function onState(s) {
   }
 }
 
-async function askPassword(err = '') {
+/** Minta kata sandi Telegram. Kalau dialognya sedang terbuka (dari onState dan codeLogin), pakai yang sama. */
+function askPassword(err = '') {
+  if (!pwOpen) pwOpen = askPasswordNow(err).finally(() => { pwOpen = null; });
+  return pwOpen;
+}
+
+async function askPasswordNow(err) {
   if (!hooks.ask) return;
-  const pw = await hooks.ask({
-    title: 'Kata sandi Telegram',
-    text: `Pemutar video sekarang memakai mesin Telegram native yang lebih cepat. Akun kamu memakai verifikasi 2 langkah, jadi masukkan kata sandi Telegram sekali saja.${st.hint ? ` Petunjuk: ${st.hint}` : ''}`,
-    type: 'password',
-    ok: 'Sambungkan',
-    err,
-  });
-  if (!pw) return;
-  try {
-    await TD.password({ password: pw });
-    hooks.toast('Mesin native tersambung');
-  } catch (e) {
-    if (/PASSWORD_HASH_INVALID/.test(e?.message || '')) return askPassword('Kata sandi salah, coba lagi.');
-    fail = msgOf(e);
-    changed();
+  for (;;) {
+    const pw = await hooks.ask({
+      title: 'Kata sandi Telegram',
+      text: `Pemutar video sekarang memakai mesin Telegram native yang lebih cepat. Akun kamu memakai verifikasi 2 langkah, jadi masukkan kata sandi Telegram sekali saja.${st.hint ? ` Petunjuk: ${st.hint}` : ''}`,
+      type: 'password',
+      ok: 'Sambungkan',
+      err,
+    });
+    if (!pw) return;
+    try {
+      await TD.password({ password: pw });
+      hooks.toast('Mesin native tersambung');
+      return;
+    } catch (e) {
+      if (/PASSWORD_HASH_INVALID/.test(e?.message || '')) { err = 'Kata sandi salah, coba lagi.'; continue; }
+      fail = msgOf(e);
+      changed();
+      return;
+    }
   }
 }
 
@@ -234,15 +250,58 @@ export function tdCancelUpload(jobId) {
   if (TD) TD.cancelUpload({ jid: String(jobId) }).catch(() => {});
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Keluarkan login mesin native. Juga kalau mesinnya belum dihidupkan di sesi ini (mis. "Lupa PIN" di layar kunci
+ * sebelum Drive terbuka): dihidupkan dulu sebentar supaya login lama yang tersimpan di HP ikut terhapus.
+ */
 export async function tdLogout() {
   if (!TD) return;
-  try { await TD.logout(); } catch {}
+  try {
+    let s = (await TD.state())?.state;
+    if (s === 'off') {
+      const apiId = Number(import.meta.env.VITE_TG_API_ID || 0);
+      const apiHash = String(import.meta.env.VITE_TG_API_HASH || '');
+      if (!apiId || !apiHash) return;
+      s = (await TD.init({ apiId, apiHash }))?.state;
+      for (let i = 0; i < 12 && (s === 'off' || s === 'none' || s === 'starting'); i++) {
+        await sleep(250);
+        s = (await TD.state())?.state;
+      }
+    }
+    if (s === 'closing' || s === 'closed') return;
+    await TD.logout();
+  } catch {}
+}
+
+/**
+ * Catat galat jalur native yang membuat upload/unduh beralih ke cara lama (tampil singkat di Pengaturan).
+ * kind: 'upload' / 'unduhan'. Dibatalkan pengguna atau file sudah terkirim (e.sent) tidak dicatat.
+ */
+export function tdNote(err, kind) {
+  if (!err || /CANCELLED/.test(err?.message || '') || err?.sent) return;
+  let why = String(msgOf(err) || 'galat tidak dikenal').replace(/\s+/g, ' ').trim();
+  if (why.length > 60) why = why.slice(0, 59).trimEnd() + '…';
+  note = { kind, why };
+  changed();
+}
+
+/** Bungkus panggilan native (tdUpload/tdSave): gagal dicatat lewat tdNote, berhasil menghapus catatan jenis itu. */
+export function tdTrack(p, kind) {
+  return p.then(
+    (v) => { if (v && note?.kind === kind) { note = null; changed(); } return v; },
+    (e) => { tdNote(e, kind); throw e; },
+  );
 }
 
 /** Ringkasan untuk Pengaturan. */
 export function tdSummary() {
   const s = st.state;
-  if (s === 'ready') return chatOk ? 'Aktif. Video diputar langsung lewat TDLib, lebih cepat dan ringan.' : (fail || 'Membaca channel Drive…');
+  if (s === 'ready') {
+    if (!chatOk) return fail || 'Membaca channel Drive…';
+    return note ? `Aktif · ${note.kind} terakhir pakai cara lama: ${note.why}` : 'Aktif. Video diputar langsung lewat TDLib, lebih cepat dan ringan.';
+  }
   if (s === 'password') return 'Butuh kata sandi Telegram sekali (verifikasi 2 langkah). Ketuk untuk menyambungkan.';
   if (s === 'code') return 'Masukkan kode dari Telegram. Ketuk untuk melanjutkan.';
   if (fail) return fail + ' Ketuk untuk mencoba lagi.';
@@ -271,6 +330,7 @@ export async function tdOpen() {
   }
   fail = '';
   lastLink = '';
+  autoAcceptOff = false;
   changed();
   if (s === 'qr') return accept(st.link);
   autoQr = true;
