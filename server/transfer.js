@@ -683,6 +683,7 @@ async function main() {
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   let bgDone = false;
+  subbing.finally(() => { subDone = true; });
   const bg = Promise.all([tidying, subbing, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
   const turn = runQueue();
   let chained = false;
@@ -822,6 +823,7 @@ async function uploadVia(drive, file, opts) {
  *   "ambil <kunci publik> [maks]"  : kumpulkan subtitle kategori Claude, simpan terenkripsi untuk artifact run;
  *   "simpan <kunci publik> [maks]" : unggah hasil Claude dari branch claude-subs, lalu kumpulkan kiriman berikutnya.
  */
+let subDone = false;
 async function claudeOps(drive, inCat, scope) {
   // Kabar langkah ke branch claude-subs (tanpa nama file), supaya sesi Claude tahu sampai mana tanpa menunggu log run
   const kabar = (st, extra = {}) => pushBranchFile('status.json', JSON.stringify({ t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st, ...extra }), `Status kiriman: ${st}`).catch((e) => log('Status Claude gagal ditulis:', e.message));
@@ -858,8 +860,16 @@ async function claudeWork(drive, inCat, scope, kabar) {
       },
     });
   }
-  let last = 0;
-  const got = await collect(drive, { inCat, scope, onProg: (p) => { if (Date.now() - last > 60000) { last = Date.now(); kabar('mengumpulkan', p); } }, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
+  // Video yang belum dicek dibaca putaran subtitle biasa (yang sudah Indonesia langsung dikeluarkan, yang asing ditandai
+  // antre Claude), jadi di sini cukup mengambil yang sudah antre dan subtitel gambar. Selama putaran itu masih jalan,
+  // kiriman kosong ditunggu dan dicek lagi tiap 10 menit.
+  let last = 0, got;
+  for (let round = 0; ; round++) {
+    got = await collect(drive, { inCat, scope, onProg: (p) => { if (Date.now() - last > 60000) { last = Date.now(); kabar('mengumpulkan', p); } }, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
+    if (got.jobs.length || subDone || round >= 30) break;
+    await kabar('menunggu', { stats: got.stats });
+    await new Promise((r) => setTimeout(r, 10 * 60 * 1000));
+  }
   log(`Claude: ${got.jobs.length} video dikirim (${got.jobs.filter((j) => j.kind === 'image').length} subtitle gambar), ${got.left} menunggu kiriman berikutnya. Ringkasan: ${JSON.stringify(got.stats)}`);
   const body = JSON.stringify({ ...wrapFor(pub, key, got), req });
   await fs.writeFile(path.join(WORK, 'claude-ambil.json'), body);

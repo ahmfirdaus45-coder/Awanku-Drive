@@ -75,7 +75,7 @@ export function stats(files, inCat) {
  * Kumpulkan pekerjaan Claude: video kategori itu yang ditandai antre (meta cq) atau punya subtitel gambar yang
  * belum dibaca. Hasil { stats, jobs: [{ id, kind: 'text'|'image', ... }] } (maks `max` video, sampai `bytes`).
  */
-export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 1024 * 1024, signal, log = console.log, readText, scope = () => true, budget = 15 * 60 * 1000, onProg }) {
+export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 1024 * 1024, signal, log = console.log, readText, scope = () => true, budget = 15 * 60 * 1000, onProg, withFresh = false }) {
   const t0 = Date.now();
   const files = [...drive.files.values()].filter(scope);
   const live = files.filter((f) => !f.broken && !f.t && f.n && VIDEO.test(f.n) && inCat(f));
@@ -90,7 +90,7 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((x) => x.lang === 'id')) return false;
     const m = f.meta || {};
-    return m.cq === 1 || fresh.has(f.id) || (m.sb === 1 && !m.si && (m.sf || 0) < 3 && /\.mkv$/i.test(f.n));
+    return m.cq === 1 || (withFresh && fresh.has(f.id)) || (m.sb === 1 && !m.si && (m.sf || 0) < 3 && /\.mkv$/i.test(f.n));
   }).sort((a, b) => rank(a) - rank(b) || String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
   const jobs = [];
   let size = 0;
