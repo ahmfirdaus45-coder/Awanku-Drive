@@ -21,6 +21,8 @@ const GH_ISS = 'https://token.actions.githubusercontent.com';
 export const GH_AUD = 'awanku-drive-translate';
 const REPO = () => (process.env.AWK_GITHUB_REPO || 'ahmfirdaus45-coder/awanku-drive').toLowerCase();
 let jwks = null; // { at, keys }
+let jwksTry = 0; // waktu terakhir JWKS diambil ulang karena kunci (kid) tak dikenal atau sudah lama, berhasil atau tidak
+const JWKS_RETRY = 5 * 60e3;
 const b64u = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 
 /** Periksa token OIDC GitHub Actions. keys: daftar JWK (untuk tes); kalau kosong diambil dari GitHub. */
@@ -31,11 +33,21 @@ export async function githubOk(token, { keys = null, now = Date.now() } = {}) {
   try { head = JSON.parse(b64u(parts[0])); claims = JSON.parse(b64u(parts[1])); } catch { return false; }
   if (head.alg !== 'RS256') return false;
   if (!keys) {
-    if (!jwks || now - jwks.at > 3600e3 || !jwks.keys.some((k) => k.kid === head.kid)) {
-      const r = await fetch(`${GH_ISS}/.well-known/jwks`, { signal: AbortSignal.timeout(8000) });
-      jwks = { at: now, keys: (await r.json()).keys || [] };
+    // Sudah punya salinan: kid tak dikenal (bisa token palsu) atau salinan lebih dari 1 jam hanya memicu
+    // pengambilan ulang paling sering sekali per 5 menit, supaya token acak tidak membanjiri GitHub.
+    const want = !jwks || ((now - jwks.at > 3600e3 || !jwks.keys.some((k) => k.kid === head.kid)) && now - jwksTry > JWKS_RETRY);
+    if (want) {
+      if (jwks) jwksTry = now;
+      try {
+        const r = await fetch(`${GH_ISS}/.well-known/jwks`, { signal: AbortSignal.timeout(8000) });
+        const j = r.ok ? await r.json().catch(() => null) : null;
+        // Salinan hanya diganti dengan daftar kunci yang benar; galat atau daftar kosong tidak menghapus kunci lama
+        if (Array.isArray(j?.keys) && j.keys.length) jwks = { at: now, keys: j.keys };
+      } catch (e) {
+        if (!jwks) throw e;
+      }
     }
-    keys = jwks.keys;
+    keys = jwks?.keys || [];
   }
   const jwk = keys.find((k) => k.kid === head.kid);
   if (!jwk) return false;
@@ -50,6 +62,10 @@ const MODELS = () => (process.env.AWK_TRANSLATE_MODEL || 'google/gemini-3.8-flas
   .split(',').map((s) => s.trim()).filter(Boolean);
 const MAX_LINES = 80;
 const MAX_CHARS = 400;
+// Fungsi ini dibatasi 60 dtk (vercel.json maxDuration). Terjemahan berhenti rapi sekitar 45 dtk dengan jawaban
+// 429 "sibuk" (app menunggu lalu mencoba lagi), daripada diputus Vercel tanpa jawaban JSON.
+export const DEADLINE_MS = 45000;
+const busy = (res, detail) => res.status(429).json({ error: 'sibuk', detail: String(detail || 'waktu server hampir habis').slice(0, 200) });
 
 
 
@@ -58,7 +74,7 @@ export function token(req) {
 }
 
 
-async function ask(model, key, body) {
+async function ask(model, key, body, ms = 45000) {
   const r = await fetch('https://ai-gateway.vercel.sh/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -68,7 +84,7 @@ async function ask(model, key, body) {
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(body) }],
     }),
-    signal: AbortSignal.timeout(45000),
+    signal: AbortSignal.timeout(ms),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -80,6 +96,7 @@ async function ask(model, key, body) {
 }
 
 export default async function handler(req, res) {
+  const deadline = Date.now() + DEADLINE_MS;
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Awk-Key, Authorization');
@@ -107,9 +124,11 @@ export default async function handler(req, res) {
   // Kunci Gemini (Google AI Studio, gratis) didahulukan kalau diisi di Vercel
   if (process.env.GEMINI_API_KEY) {
     try {
-      const r = await makeGemini({ key: process.env.GEMINI_API_KEY, model: process.env.AWK_GEMINI_MODEL || '' })({ lines, ctx, after, title });
+      const r = await makeGemini({ key: process.env.GEMINI_API_KEY, model: process.env.AWK_GEMINI_MODEL || '', deadline })({ lines, ctx, after, title });
       return res.status(200).json(r);
     } catch (e) {
+      // Tenggat tercapai: tidak ada waktu untuk mencoba AI Gateway
+      if (e.busy) return busy(res, e.message);
       if (!token(req)) return res.status(e.quota ? 429 : 502).json({ error: e.quota ? 'sibuk' : 'ai_gagal', detail: String(e.message).slice(0, 200) });
     }
   }
@@ -120,11 +139,14 @@ export default async function handler(req, res) {
   let last = null;
   for (const model of MODELS()) {
     for (let tryNo = 0; tryNo < 2; tryNo++) {
+      const left = deadline - Date.now();
+      if (left < 3000) return busy(res);
       try {
-        const t = readAnswer(await ask(model, key, body), lines.length);
+        const t = readAnswer(await ask(model, key, body, Math.min(45000, left)), lines.length);
         if (t) return res.status(200).json({ t, model });
         last = { status: 502, error: 'jawaban_tidak_cocok' };
       } catch (e) {
+        if (!e.status && Date.now() >= deadline - 1000) return busy(res);
         last = { status: e.status || 502, error: e.status === 429 ? 'sibuk' : e.status === 401 || e.status === 403 ? 'ai_ditolak' : 'ai_gagal', detail: String(e.message || e).slice(0, 200) };
         if (e.status === 429) return res.status(429).json(last);
         break; // model ini tidak bisa dipakai (mis. bukan model paket gratis): coba model berikutnya
