@@ -2944,9 +2944,22 @@ export function startDrive(root, { onLogout }) {
     };
   }
   function closePv() {
+    const last = cur?.id;
     clearPv();
     $('#pv').hidden = true;
     cur = null;
+    // Dibuka dari daftar lalu digeser ke file lain: daftar menunjukkan file terakhir yang dilihat (seperti Google Foto/Drive)
+    if (last && pvRet?.id && last !== pvRet.id && items.has(last)) {
+      win?.ensure(last);
+      const c = cardEl(last);
+      if (c) {
+        const r = c.getBoundingClientRect(), hb = root.querySelector('header')?.getBoundingClientRect().bottom || 0;
+        if (r.top < hb || r.bottom > innerHeight) c.scrollIntoView({ block: 'center' });
+        c.classList.add('flash');
+        setTimeout(() => c.classList.remove('flash'), 1600);
+        pvRet = { el: null, id: last, m: null };
+      }
+    }
     refocus(pvRet);
     pvRet = null;
   }
