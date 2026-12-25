@@ -44,6 +44,7 @@ export function plan(files) {
     if (subs.some((s) => s.lang === 'id')) continue;
     if (!subs.length && (!EMBED.test(f.n) || (f.meta?.sb && !rescan(f)))) continue;
     if ((f.meta?.tf || 0) >= TEXT_TRIES) continue;
+    if (f.meta?.cq === 1) continue; // menunggu diterjemahkan Claude (server/claude.js)
     if (subs.length && f.meta?.sb === 2) continue; // subtitel terpisahnya sudah dicek: bukan bahasa asing / kosong
     out.push({ f, subs });
   }
@@ -146,7 +147,7 @@ export function telegramReader(drive, f) {
 }
 
 /** Isi file kecil (subtitel terpisah) sebagai teks. */
-async function readText(drive, f) {
+export async function readText(drive, f) {
   const u = await telegramReader(drive, f)(0, f.s);
   return new TextDecoder().decode(u).replace(/^\uFEFF/, '');
 }
@@ -156,12 +157,12 @@ async function readText(drive, f) {
  * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
  * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, onStatus }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, onStatus, claudeOnly = () => false }) {
   const t0 = Date.now();
   const left = () => budget - (Date.now() - t0);
   const ocrOn = typeof translate.ocr === 'function';
   const jobs = plan([...drive.files.values()]);
-  const imgCount = ocrOn ? planImages([...drive.files.values()]).length : 0;
+  const imgCount = ocrOn ? planImages([...drive.files.values()]).filter((f) => !claudeOnly(f)).length : 0;
   // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir
   const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs([...drive.files.values()]), cur: null, last: [], why: '' };
   const tell = (p = {}) => { Object.assign(S, p); onStatus?.({ ...S, last: [...S.last] }); };
@@ -210,6 +211,9 @@ export async function translateAll(drive, { budget, translate, log = console.log
       }
       const name = targetName(f.n, src.ext);
       if (exists(f, name)) { await drive.setMeta(f, { sb: 2 }); step('none', f.n); continue; }
+      // Kategori yang dikerjakan Claude (Anime): yang sudah Indonesia tetap dikeluarkan di sini (tanpa penerjemah),
+      // yang perlu diterjemahkan ditandai antre untuk Claude (server/claude.js)
+      if (!src.indo && claudeOnly(f)) { await drive.setMeta(f, { cq: 1 }); step('none', f.n); log(`Subtitle: ${samar(f.n)} diantrekan untuk Claude`); await sleep(gap); continue; }
       const text = src.indo ? keepFile(src) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
       await upload(f, name, src.ext, text);
       done++;
@@ -227,7 +231,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   }
   const img = { done: 0, none: 0, failed: 0, left: 0, ocr: 0 };
   if (ocrOn) {
-    const ij = planImages([...drive.files.values()]); // termasuk yang baru ditandai tanpa subtitel teks di run ini
+    const ij = planImages([...drive.files.values()]).filter((f) => !claudeOnly(f)); // termasuk yang baru ditandai tanpa subtitel teks di run ini; kategori Claude dibaca Claude
     tell({ tot: S.i + (jobs.length - k + wait) + ij.length, cur: null });
     let i = 0;
     for (; i < ij.length; i++) {
