@@ -7,7 +7,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import * as tg from './tg.js';
 import { transferKey, serverBase } from './pindah.js';
-import { encodePayload, sigText, sigEncode, botChatId, BOT_MAX, EXPIRY, expiryAt, expired } from '../server/sharelink.js';
+import { encodePayload, sigText, sigEncode, botChatId, BOT_MAX, EXPIRY, expiryAt, expired, longExpired } from '../server/sharelink.js';
 import { esc, ic, fmt } from './ui.js';
 import './sharelink.css';
 
@@ -35,7 +35,9 @@ export async function signLink(payload, key) {
 }
 
 export function shareSummary() {
-  const n = shareList().length;
+  // Link privat yang sudah kedaluwarsa tidak dihitung aktif (tidak bisa dibuka lagi)
+  const n = shareList().filter((r) => !expired(r)).length;
+  sweepExpired();
   const c = shareCfg();
   if (n) return `${n} link aktif`;
   if (c.bot || c.pub) return 'Siap membagikan link';
@@ -73,6 +75,28 @@ async function stopShare(rec) {
   keep(shareList().filter((r) => !(r.id === rec.id && r.kind === rec.kind && r.at === rec.at)));
 }
 
+// Link privat yang kedaluwarsa lebih dari sehari: salinannya di channel bot dihapus diam-diam dan
+// catatannya dibuang. Jalan di belakang (tidak menahan tampilan), paling sering tiap 10 menit.
+let sweeping = null; // daftar yang menunggu hasil pembersihan yang sedang jalan
+let sweptAt = 0;
+function sweepExpired(after) {
+  if (sweeping) { if (after) sweeping.push(after); return; }
+  const now = Date.now();
+  if (now - sweptAt < 10 * 60 * 1000) return;
+  const old = shareList().filter((r) => r.kind === 'bot' && longExpired(r, now));
+  if (!old.length) return;
+  sweptAt = now;
+  const wait = (sweeping = after ? [after] : []);
+  (async () => {
+    let n = 0;
+    for (const r of old) {
+      try { await stopShare(r); n++; } catch (e) { console.warn('bersihkan link kedaluwarsa', r.n, e); }
+    }
+    sweeping = null;
+    if (n) for (const f of wait) { try { f(); } catch (e) { console.warn(e); } }
+  })().catch((e) => { sweeping = null; console.warn(e); });
+}
+
 /** File dihapus permanen: link bagikannya ikut dihentikan (salinan di channel bagikan dihapus). */
 export async function stopSharesOf(ids) {
   const want = new Set(ids);
@@ -100,7 +124,7 @@ async function botStatus() {
 const untilText = (x) => new Date(x).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const recRow = (r) => `<div class="srow${expired(r) ? ' exp' : ''}"><span class="sk ${r.kind}">${ic(r.kind === 'bot' ? 'lock' : 'link')}</span>
   <span class="st"><b>${esc(r.n)}</b><small>${r.kind === 'bot' ? 'Link privat' : 'Channel publik'} · ${esc(fmt(r.s || 0))}${r.x ? (expired(r) ? ' · sudah kedaluwarsa' : ` · berlaku sampai ${esc(untilText(r.x))}`) : ''}</small></span>
-  <button class="ib" data-cp="${esc(r.at)}" aria-label="Salin link ${esc(r.n)}">${ic('copy')}</button>
+  ${expired(r) ? '<span class="sxp">Kedaluwarsa</span>' : `<button class="ib" data-cp="${esc(r.at)}" aria-label="Salin link ${esc(r.n)}">${ic('copy')}</button>`}
   <button class="ib" data-stop="${esc(r.at)}" aria-label="Berhenti bagikan ${esc(r.n)}">${ic('close')}</button></div>`;
 
 /**
@@ -198,6 +222,7 @@ export function openShare(it, h) {
     if (live()) paint();
   }
   paint();
+  sweepExpired(() => { if (live() && !busy) paint(); });
 }
 
 function askStop(r, h, after) {
@@ -286,5 +311,6 @@ export function openShareSettings(h) {
   }
   paint();
   load();
+  sweepExpired(() => { if (live()) paint(); });
   botStatus().then((r) => { st = r; if (live()) paint(); });
 }
