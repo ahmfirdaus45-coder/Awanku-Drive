@@ -205,11 +205,11 @@ async function processJob(drive, d) {
 
   // Folder tujuan dibaca ulang: run bisa sudah berjam-jam hidup, sedangkan foldernya baru dibuat atau diubah di HP.
   // Dulu folder yang tidak dikenal diam-diam diganti Drive Saya, jadi file "nyasar" ke akar.
-  const baru = await drive.catchUp().catch(() => 0);
+  const baru = drive.catchUp ? await drive.catchUp().catch(() => 0) : 0;
   if (baru) log(`${baru} folder baru dari aplikasi dikenali`);
   let dest0 = 'root';
   if (d.p && d.p !== 'root') {
-    const tf = await drive.folderNow(d.p);
+    const tf = drive.folderNow ? await drive.folderNow(d.p) : drive.folders.get(d.p);
     if (!tf) return failJob(job, d, `Folder tujuan "${d.where || 'yang dipilih'}" tidak ditemukan (mungkin sudah dihapus). Pilih folder lain lalu tempel ulang link-nya.`);
     if (tf.t || inTrash(drive, tf)) return failJob(job, d, `Folder tujuan "${d.where || tf.n}" ada di Sampah. Pulihkan foldernya atau pilih folder lain, lalu tempel ulang link-nya.`);
     dest0 = d.p;
