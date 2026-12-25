@@ -6,6 +6,7 @@
 // Selama mesin native belum siap, semuanya tetap jalan lewat cara lama.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import * as tg from './tg.js';
+import { slots, progressWatch, watchJob, retry, sentError } from './tdguard.js';
 
 const TD = Capacitor.isNativePlatform() ? registerPlugin('Td') : null;
 export const tdSupported = !!TD;
@@ -186,6 +187,11 @@ export async function tdSave(item, path, onProg, signal) {
 
 // ---------- upload ----------
 const TD_MAX = 1950 * 1024 * 1024; // file lebih besar dipecah, tetap lewat cara lama
+// Upload native yang berjalan bersamaan dibatasi 3, sama dengan jumlah thread upload di TdPlugin.java. Kalau penuh,
+// file berikutnya langsung lewat cara lama (tidak mengantre di Java, jadi penjaga macet di bawah tidak salah hitung).
+// Slot baru dilepas saat Java benar-benar selesai, bukan saat JS menyerah.
+const upSlots = slots(3);
+const UP_STALL = 3 * 60 * 1000; // 3 menit tanpa kemajuan = macet
 let upWired = null;
 const upProg = new Map();
 const b64 = (buf) => {
@@ -195,39 +201,69 @@ const b64 = (buf) => {
   return btoa(s);
 };
 
+/** Catat upload native yang sudah terkirim. Dicoba ulang; kalau tetap gagal, galat bertanda sent (jangan unggah ulang). */
+async function upDone(meta, msgId, size) {
+  try {
+    return await retry(() => tg.remote('tdUpDone', { meta, msgId, size }));
+  } catch (e) {
+    throw sentError('File sudah terkirim, tapi belum tercatat di daftar', e);
+  }
+}
+
 /**
  * Upload file dari HP (menu Bagikan / pemilih file) lewat TDLib. Hasil ringkasan item, atau null kalau
- * mesin native belum siap / file tidak cocok (pemanggil memakai cara lama). Batal: error 'CANCELLED'.
+ * mesin native belum siap / file tidak cocok / sudah 3 upload native berjalan (pemanggil memakai cara lama).
+ * Batal: error 'CANCELLED'. Macet 3 menit atau mesin native terputus: upload native dibatalkan lalu Error biasa
+ * (pemanggil beralih ke cara lama), kecuali file sudah terkirim penuh: galat bertanda sent (lihat sentError).
  */
 export async function tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState }) {
-  if (!TD || !tdReady() || !file?.shared || !(file.size > 0) || file.size > TD_MAX) return null;
+  if (!TD || !file?.shared || !(file.size > 0) || file.size > TD_MAX) return null;
   // Upload yang sudah mulai lewat cara lama dilanjutkan dengan cara itu juga
   if (resume && !resume.td) return null;
-  if (!upWired) upWired = TD.addListener('up', ({ jid, done, total }) => upProg.get(jid)?.(total ? Math.min(1, done / total) : 0));
-  await upWired;
+  if (!resume?.td && !tdReady()) return null;
   const { meta, caption, chan } = await tg.remote('tdUpMeta', { name, parent, mime, size: file.size, itemId: resume?.itemId, cr: resume?.cr });
-  const st = { itemId: meta.id, cr: meta.cr, piecesDone: 0, cur: null, td: 1 };
-  onState?.(st);
   if (resume?.td) {
-    // Aplikasi sempat mati: mungkin sudah terkirim
+    // Aplikasi sempat mati / pencatatan gagal: mungkin sudah terkirim (diperiksa lewat cara lama, tidak butuh TDLib)
     const hit = await tg.remote('tdUpFind', meta.id).catch(() => null);
-    if (hit) return tg.remote('tdUpDone', { meta, msgId: hit.msgId, size: hit.size });
+    if (hit) return upDone(meta, hit.msgId, hit.size);
+    if (!tdReady()) return null;
   }
   const jid = String(jobId);
-  upProg.set(jid, (p) => onProg?.(p));
+  const args = {
+    jid, shareId: file.id, name: meta.n, size: file.size, chan, caption,
+    ...(thumb?.buf ? { thumb: b64(thumb.buf), tw: thumb.w, th: thumb.h } : {}),
+  };
+  if (!upWired) upWired = TD.addListener('up', ({ jid: j, done, total }) => upProg.get(j)?.(done, total));
+  await upWired;
+  if (!upSlots.take()) return null;
+  onState?.({ itemId: meta.id, cr: meta.cr, piecesDone: 0, cur: null, td: 1 });
+  const watch = progressWatch(UP_STALL);
+  upProg.set(jid, (done, total) => {
+    watch.seen(done);
+    onProg?.(total ? Math.min(1, done / total) : 0);
+  });
+  let r;
   try {
-    const r = await TD.upload({
-      jid, shareId: file.id, name: meta.n, size: file.size, chan, caption,
-      ...(thumb?.buf ? { thumb: b64(thumb.buf), tw: thumb.w, th: thumb.h } : {}),
+    const job = Promise.resolve().then(() => TD.upload(args));
+    job.then(() => upSlots.free(), () => upSlots.free());
+    r = await watchJob(job, {
+      why() {
+        const down = st.state !== 'ready';
+        if (!down && !watch.stalled()) return null;
+        // Sudah terkirim penuh: pesannya mungkin sudah ada di channel, jangan diulang lewat cara lama
+        if (watch.done >= file.size) return sentError('File mungkin sudah terkirim, perlu diperiksa');
+        return new Error(down ? 'Mesin native terputus saat upload' : 'Upload lewat mesin native macet');
+      },
+      cancel: () => TD.cancelUpload({ jid }).catch(() => {}),
     });
-    onProg?.(1);
-    return await tg.remote('tdUpDone', { meta, msgId: r.msgId, size: file.size });
   } catch (e) {
     if (/CANCELLED/.test(e?.message || '')) throw new Error('CANCELLED');
     throw e;
   } finally {
     upProg.delete(jid);
   }
+  onProg?.(1);
+  return upDone(meta, r.msgId, file.size);
 }
 
 export function tdCancelUpload(jobId) {
