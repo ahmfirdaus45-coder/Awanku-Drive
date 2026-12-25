@@ -50,6 +50,19 @@
           "value": "/"
         }
       ]
+    },
+    {
+      "source": "/((?!w/|s/|api/).*)",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'self'"
+        }
+      ]
     }
   ],
   "functions": {
