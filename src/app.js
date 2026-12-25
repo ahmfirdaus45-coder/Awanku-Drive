@@ -3119,6 +3119,43 @@ export function startDrive(root, { onLogout }) {
       if (it) (sel.size || e.key === ' ' ? toggleSel(it) : openItem(it));
     }
   });
+  // Panah/Home/End berpindah antar kartu (seperti Google Drive, Dropbox, OneDrive di komputer). Di kisi, atas/bawah
+  // pindah ke baris sebelah dengan posisi terdekat; di daftar, ke item sebelum/sesudahnya. Shift+panah ikut memilih.
+  $('#out').addEventListener('keydown', (e) => {
+    if (isLocked() || e.altKey || e.ctrlKey || e.metaKey || !ov.hidden || !$('#pv').hidden) return;
+    if (!/^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(e.key)) return;
+    const c = e.target;
+    if (!c?.dataset?.id || !c.closest('[data-sx]')) return;
+    const all = [...$('#out').querySelectorAll('[data-sx] [data-id]')];
+    const i = all.indexOf(c);
+    if (i < 0) return;
+    let t = null;
+    if (e.key === 'Home') t = all[0];
+    else if (e.key === 'End') t = all[all.length - 1];
+    else if (e.key === 'ArrowLeft') t = all[i - 1];
+    else if (e.key === 'ArrowRight') t = all[i + 1];
+    else {
+      const down = e.key === 'ArrowDown', r = c.getBoundingClientRect(), cx = r.left + r.width / 2;
+      let row = null, best = Infinity;
+      for (let k = i + (down ? 1 : -1), n = 0; k >= 0 && k < all.length && n < 400; k += down ? 1 : -1, n++) {
+        const q = all[k].getBoundingClientRect();
+        if (row === null) { if (down ? q.top > r.top + 2 : q.top < r.top - 2) row = q.top; else continue; }
+        if (Math.abs(q.top - row) > 2) break;
+        const d = Math.abs(q.left + q.width / 2 - cx);
+        if (d < best) { best = d; t = all[k]; }
+      }
+    }
+    if (!t) return;
+    e.preventDefault();
+    t.focus();
+    if (e.shiftKey) {
+      const it = items.get(t.dataset.id);
+      if (!it) return;
+      if (!sel.size) anchor = c.dataset.id; // mulai dari kartu tadi
+      rangeSel(it);
+      cardEl(it.id)?.focus(); // masuk mode pilih menggambar ulang daftar
+    }
+  });
   $('#crumbs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-f]');
     if (!b || b.dataset.f === st.folder) return; // judul folder yang sedang dibuka
