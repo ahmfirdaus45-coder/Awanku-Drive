@@ -25,13 +25,27 @@ export function rankModels(names) {
   return ok.sort((a, b) => (/lite/.test(a) - /lite/.test(b)) || parseFloat(ver(b)) - parseFloat(ver(a)));
 }
 
-export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onModel = null } = {}) {
+/**
+ * deadline: batas waktu (ms epoch, Date.now()) untuk pemanggil yang punya batas durasi, mis. fungsi Vercel.
+ * Kalau menunggu jatah per menit atau mengulang galat server akan melewatinya, langsung berhenti dengan galat
+ * "sibuk" ({ quota, busy }) daripada fungsi diputus di tengah. Default 0 = tanpa tenggat (server penerjemah massal).
+ */
+export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onModel = null, deadline = 0, now = Date.now } = {}) {
   let models = model ? [model] : null;
+  const left = () => (deadline ? deadline - now() : Infinity);
+  const late = () => Object.assign(new Error('Gemini: sibuk, waktu server hampir habis'), { stop: true, quota: true, busy: true });
+  // Jeda yang akan melewati tenggat tidak dijalankan
+  const pause = async (ms) => { if (ms >= left()) throw late(); await wait(ms); };
+  // Permintaan yang masih berjalan saat tenggat diputus, jadi fungsi tetap sempat menjawab
+  const opts = (o) => { if (left() <= 0) throw late(); return deadline ? { ...o, signal: AbortSignal.timeout(Math.max(1, left())) } : o; };
   let quotaHit = false;
   const dead = new Set(); // model yang jatahnya habis (atau tidak ada jatah gratis) selama sesi ini
   const list = async () => {
     if (models) return models;
-    const r = await fetchFn(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } });
+    const r = await fetchFn(`${API}/models?pageSize=200`, opts({ headers: { 'x-goog-api-key': key } })).catch((e) => {
+      if (deadline && left() <= 0) throw late();
+      throw e;
+    });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(`Gemini: ${j?.error?.message || r.status}`), { stop: true });
     const names = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => String(m.name).replace(/^models\//, ''));
@@ -45,7 +59,7 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     for (const m of (await list()).filter((x) => !dead.has(x))) {
       let here = 0;
       for (let a = 0; a < 6; a++) {
-        const r = await fetchFn(`${API}/models/${m}:generateContent`, {
+        const r = await fetchFn(`${API}/models/${m}:generateContent`, opts({
           method: 'POST',
           headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -53,7 +67,8 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
             contents: [{ role: 'user', parts }],
             generationConfig: { temperature, responseMimeType: 'application/json' },
           }),
-        }).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: { message: e.message } }) }));
+        })).catch((e) => ({ ok: false, status: 0, json: async () => ({ error: { message: e.message } }) }));
+        if (!r.ok && deadline && left() <= 0) throw late();
         const j = await r.json().catch(() => ({}));
         if (r.ok) {
           const text = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
@@ -71,10 +86,10 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
           const raw = JSON.stringify(j);
           if (quotaGone(raw) || a >= 3) { dead.add(m); quotaHit = true; last = Object.assign(new Error(`Gemini: jatah habis (${msg.slice(0, 160)})`), { stop: true, quota: true }); onModel?.(m, 'jatah habis'); break; }
           const d = Number(raw.match(/"retryDelay":"(\d+)/)?.[1] || 20);
-          await wait((d + 2) * 1000);
+          await pause((d + 2) * 1000);
           continue;
         }
-        if (r.status >= 500 || r.status === 0) { await wait(5000 * (a + 1)); last = new Error(`Gemini: ${msg}`); continue; }
+        if (r.status >= 500 || r.status === 0) { await pause(5000 * (a + 1)); last = new Error(`Gemini: ${msg}`); continue; }
         if (/api key|API_KEY/i.test(msg)) throw Object.assign(new Error(`Gemini: kunci tidak berlaku (${msg.slice(0, 120)})`), { stop: true });
         if (r.status === 400 || r.status === 404) { dead.add(m); onModel?.(m, msg.slice(0, 80)); last = new Error(`Gemini: ${msg}`); break; } // model ini tidak bisa: coba berikutnya
         throw Object.assign(new Error(`Gemini: ${msg}`), { stop: true }); // 401/403: kunci salah
