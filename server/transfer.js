@@ -823,6 +823,12 @@ async function uploadVia(drive, file, opts) {
  *   "simpan <kunci publik> [maks]" : unggah hasil Claude dari branch claude-subs, lalu kumpulkan kiriman berikutnya.
  */
 async function claudeOps(drive, inCat, scope) {
+  // Kabar langkah ke branch claude-subs (tanpa nama file), supaya sesi Claude tahu sampai mana tanpa menunggu log run
+  const kabar = (st, extra = {}) => pushBranchFile('status.json', JSON.stringify({ t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st, ...extra }), `Status kiriman: ${st}`).catch((e) => log('Status Claude gagal ditulis:', e.message));
+  try { return await claudeWork(drive, inCat, scope, kabar); } catch (e) { await kabar('gagal', { why: bersih(e.errorMessage || e.message).slice(0, 300) }); throw e; }
+}
+
+async function claudeWork(drive, inCat, scope, kabar) {
   let [cmd, pub, max] = String(env.AWK_CLAUDE || '').trim().split(/\s+/);
   let req = '';
   // Tanpa input workflow: permintaan dibaca dari branch claude-subs (minta.json), jadi run mana pun (jadwal, dari
@@ -837,6 +843,7 @@ async function claudeOps(drive, inCat, scope) {
     req = want.id;
   }
   if (!cmd || !['ambil', 'simpan'].includes(cmd) || !pub) return;
+  await kabar('mulai', { cmd, req });
   const key = exchangeKey(env.AWK_TG_SESSION);
   if (cmd === 'simpan') {
     const results = unseal(await readBranchFile('hasil.enc'), key);
@@ -851,7 +858,8 @@ async function claudeOps(drive, inCat, scope) {
       },
     });
   }
-  const got = await collect(drive, { inCat, scope, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
+  let last = 0;
+  const got = await collect(drive, { inCat, scope, onProg: (p) => { if (Date.now() - last > 60000) { last = Date.now(); kabar('mengumpulkan', p); } }, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
   log(`Claude: ${got.jobs.length} video dikirim (${got.jobs.filter((j) => j.kind === 'image').length} subtitle gambar), ${got.left} menunggu kiriman berikutnya. Ringkasan: ${JSON.stringify(got.stats)}`);
   const body = JSON.stringify({ ...wrapFor(pub, key, got), req });
   await fs.writeFile(path.join(WORK, 'claude-ambil.json'), body);
