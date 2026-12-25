@@ -74,8 +74,8 @@ export function stats(files, inCat) {
  * Kumpulkan pekerjaan Claude: video kategori itu yang ditandai antre (meta cq) atau punya subtitel gambar yang
  * belum dibaca. Hasil { stats, jobs: [{ id, kind: 'text'|'image', ... }] } (maks `max` video, sampai `bytes`).
  */
-export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 1024 * 1024, signal, log = console.log, readText }) {
-  const files = [...drive.files.values()];
+export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 1024 * 1024, signal, log = console.log, readText, scope = () => true }) {
+  const files = [...drive.files.values()].filter(scope);
   const live = files.filter((f) => !f.broken && !f.t && f.n && VIDEO.test(f.n) && inCat(f));
   const byParent = new Map();
   for (const f of files.filter((x) => !x.broken && !x.t && x.n)) { const l = byParent.get(f.p) || []; l.push(asItem(f)); byParent.set(f.p, l); }

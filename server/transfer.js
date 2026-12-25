@@ -648,7 +648,10 @@ async function main() {
   const note = drive.subNote();
   let subLast = null;
   // Subtitle kategori Anime dan Movie dikerjakan Claude (lihat server/claude.js); sisanya Gemini gratis
-  const inClaude = env.AWK_CLAUDE_KAT === '' ? () => false : categoryOf(drive, new RegExp(env.AWK_CLAUDE_KAT || 'anime|movie', 'i'));
+  // Subtitle hanya untuk video di dalam folder AniDrive (permintaan Iyos 25 Des); cadangan di luar itu tidak disentuh
+  const inScope = env.AWK_SUB_FOLDER === '' ? () => true : categoryOf(drive, new RegExp(`^\\s*(${env.AWK_SUB_FOLDER || 'anidrive'})\\s*$`, 'i'));
+  const inClaudeKat = env.AWK_CLAUDE_KAT === '' ? () => false : categoryOf(drive, new RegExp(env.AWK_CLAUDE_KAT || 'anime|movie', 'i'));
+  const inClaude = (f) => inScope(f) && inClaudeKat(f);
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
     ? translateAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
@@ -659,6 +662,7 @@ async function main() {
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
       onStatus: (s) => { subLast = s; note.push(s); },
       claudeOnly: inClaude,
+      scope: inScope,
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
       batch: env.GEMINI_API_KEY ? 200 : undefined,
     }).then(async (r) => {
@@ -679,7 +683,7 @@ async function main() {
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   let bgDone = false;
-  const bg = Promise.all([tidying, subbing.then(() => claudeOps(drive, inClaude)).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
+  const bg = Promise.all([tidying, subbing.then(() => claudeOps(drive, inClaude, inScope)).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
   const turn = runQueue();
   let chained = false;
   let idleLogged = false;
@@ -818,7 +822,7 @@ async function uploadVia(drive, file, opts) {
  *   "ambil <kunci publik> [maks]"  : kumpulkan subtitle kategori Claude, simpan terenkripsi untuk artifact run;
  *   "simpan <kunci publik> [maks]" : unggah hasil Claude dari branch claude-subs, lalu kumpulkan kiriman berikutnya.
  */
-async function claudeOps(drive, inCat) {
+async function claudeOps(drive, inCat, scope) {
   let [cmd, pub, max] = String(env.AWK_CLAUDE || '').trim().split(/\s+/);
   let req = '';
   // Tanpa input workflow: permintaan dibaca dari branch claude-subs (minta.json), jadi run mana pun (jadwal, dari
@@ -847,7 +851,7 @@ async function claudeOps(drive, inCat) {
       },
     });
   }
-  const got = await collect(drive, { inCat, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
+  const got = await collect(drive, { inCat, scope, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
   log(`Claude: ${got.jobs.length} video dikirim (${got.jobs.filter((j) => j.kind === 'image').length} subtitle gambar), ${got.left} menunggu kiriman berikutnya. Ringkasan: ${JSON.stringify(got.stats)}`);
   const body = JSON.stringify({ ...wrapFor(pub, key, got), req });
   await fs.writeFile(path.join(WORK, 'claude-ambil.json'), body);
