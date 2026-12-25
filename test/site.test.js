@@ -185,3 +185,37 @@ test('kunjungan serentak berbagi satu pembacaan manifest; Telegram sibuk tanpa s
   assert.equal(busy.statusCode, 503);
   assert.equal(busy.headers['retry-after'], '15');
 });
+
+test('nama file berisi persen, 404 dengan <base>, jumlah file per folder', async () => {
+  process.env.AWK_TRANSFER_KEY = KEY;
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  const siteMan = JSON.stringify({ v: 1, n: 'S', md: 'site', f: { 'index.html': ['PI', 5], 'Diskon 50%.txt': ['PD', 4], 'a b.txt': ['PS', 3], 'kode%41.txt': ['PK', 2], '404.html': ['P4', 9] } });
+  const listMan = JSON.stringify({ v: 1, n: 'Kuliah', md: 'list', f: { 'a.pdf': ['LA', 100], 'Bab 1/b.pdf': ['LB', 10], 'Bab 1/c/d.txt': ['LC', 1] } });
+  fakeTg({ FW90: siteMan, FW91: listMan, PI: '<p>i</p>', PD: 'diskon', PS: 'spasi', PK: 'k', P4: '<html><head></head><body>hilang</body></html>' });
+  const mk = (m) => { const p = encodeSite({ c: '-1001234567890', m }); return `${p}.${signSite(p, KEY)}`; };
+  const tok = mk(90);
+  // HEAD untuk file non-HTML: respons tiruan bukan stream, jadi isi tidak dialirkan
+  const get = async (t, p, method = 'GET') => { const r = fakeRes(); await handler({ query: { t, p }, headers: {}, method }, r); return r; };
+  // "%" di nama file: jalur apa adanya langsung ketemu (dulu decodeURIComponent melempar / salah file)
+  const pct = await get(tok, 'Diskon 50%.txt', 'HEAD');
+  assert.equal(pct.statusCode, 200);
+  assert.match(pct.headers['content-type'], /text\/plain/);
+  // Nama yang kebetulan mirip hasil encode ("%41") dulu di-decode jadi "kodeA.txt" lalu 404
+  assert.equal((await get(tok, 'kode%41.txt', 'HEAD')).statusCode, 200);
+  // Alamat yang masih ter-encode tetap terbuka lewat versi yang di-decode
+  assert.equal((await get(tok, 'a%20b.txt', 'HEAD')).statusCode, 200);
+  assert.equal((await get(tok, 'Diskon%2050%25.txt', 'HEAD')).statusCode, 200);
+  // Encode yang menembus folder tetap ditolak cleanPath
+  const trav = await get(tok, '..%2F..%2Fx');
+  assert.equal(trav.statusCode, 404);
+  // 404 di subfolder memakai <base> akar situs supaya aset relatifnya tidak rusak
+  const nf = await get(tok, 'blog/lama/halaman');
+  assert.equal(nf.statusCode, 404);
+  assert.equal(nf.body, `<html><head><base href="/w/${tok}/"></head><body>hilang</body></html>`);
+  // Mode folder: jumlah file hanya untuk folder yang dibuka
+  const t2 = mk(91);
+  assert.match((await get(t2, '')).body, /3 file ·/);
+  const sub = await get(t2, 'Bab 1');
+  assert.match(sub.body, /2 file ·/);
+  assert.match((await get(t2, 'Bab 1/c')).body, /1 file ·/);
+});
