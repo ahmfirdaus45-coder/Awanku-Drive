@@ -13,12 +13,14 @@ test('rencana: lewati yang sudah punya subtitle Indonesia atau sudah dicek', () 
     f('4', 'Ep 03.mp4'), f('5', 'Ep 03.en.srt'), // subtitle terpisah Inggris
     f('6', 'Ep 04.mp4'), // MP4 tanpa subtitle terpisah -> subtitle tertanam
     f('11', 'Ep 08.avi'), // AVI: tidak ada yang bisa dilakukan
-    f('7', 'Ep 05.mkv', 'A', { meta: { sb: 1 } }), // sudah dicek tanpa subtitle teks
+    f('7', 'Ep 05.mkv', 'A', { meta: { sb: 1, sv: 2 } }), // sudah dicek tanpa subtitle teks
+    f('12', 'Ep 09.mkv', 'A', { meta: { sb: 1 } }), // dicek versi lama (trek Indonesia dulu dilewati): dicek sekali lagi
+    f('13', 'Ep 10.mp4', 'A', { meta: { sb: 1 } }), // MP4 versi lama sudah mengeluarkan trek Indonesia: tidak dicek lagi
     f('8', 'Ep 06.mkv', 'A', { t: true }), // di sampah
     f('9', 'Ep 07.mkv', 'B'), f('10', 'Ep 07.srt', 'A'), // subtitle beda folder tidak dihitung
   ];
   const p = plan(files);
-  assert.deepEqual(p.map((x) => [x.f.id, x.subs.length]), [['3', 0], ['4', 1], ['6', 0], ['9', 0]]);
+  assert.deepEqual(p.map((x) => [x.f.id, x.subs.length]), [['3', 0], ['4', 1], ['6', 0], ['12', 0], ['9', 0]]);
 });
 
 test('terjemahkan semua: subtitle terpisah diterjemahkan & diunggah, berhenti kalau penerjemah menolak', async () => {

@@ -47,5 +47,5 @@ test('server: Indonesia dikeluarkan tanpa penerjemah, sisanya tetap menunggu', a
   const translate = async () => { calls++; throw Object.assign(new Error('jatah habis'), { stop: true }); };
   const r = await translateAll(drive, { budget: 60000, translate, log: () => {}, gap: 0, work: '/tmp/awk-test-mp4' });
   assert.deepEqual(up.map((x) => x[0]), ['A 02.id.srt']); assert.match(up[0][1], /Tunggu aku dan yang lain/);
-  assert.deepEqual(meta, [['A 04.mp4', { sb: 1 }]]); assert.equal(calls, 1); assert.equal(r.done, 1); assert.equal(r.left, 2); assert.equal(r.stopped, 'jatah habis');
+  assert.deepEqual(meta, [['A 04.mp4', { sb: 1, sv: 2 }]]); assert.equal(calls, 1); assert.equal(r.done, 1); assert.equal(r.left, 2); assert.equal(r.stopped, 'jatah habis');
 });

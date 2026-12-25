@@ -172,6 +172,15 @@ export function buildFile(text, ext, tr) {
   return '\uFEFF' + cues.map((c, k) => `${k + 1}\r\n${srtTime(c.a)} --> ${srtTime(c.b)}\r\n${(tr[k] || c.text).trim().split('\n').map((x) => x.trim()).filter(Boolean).join('\r\n')}\r\n`).join('\r\n');
 }
 
+/**
+ * Isi file untuk subtitel yang sudah bahasa Indonesia (tanpa diterjemahkan). ASS disimpan utuh supaya gaya, posisi,
+ * dan karaokenya tetap; SRT/VTT dirapikan jadi SRT.
+ */
+export function keepFile(src) {
+  if (src.ext === 'ass' || src.ext === 'ssa') return '\uFEFF' + src.text.replace(/^\uFEFF/, '');
+  return buildFile(src.text, src.ext, []);
+}
+
 /** Rapikan jawaban server: jumlah harus sama, tiap item teks. null kalau tidak cocok. */
 export function fitAnswer(src, out) {
   if (!Array.isArray(out) || out.length !== src.length) return null;
