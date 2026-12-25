@@ -654,11 +654,14 @@ async function main() {
   const inClaude = (f) => inScope(f) && inClaudeKat(f);
   // Kabar angka subtitle (tanpa nama file; repo publik) ke branch claude-subs, paling sering tiap 3 menit, supaya kemajuan
   // baca hardsub bisa dipantau dari luar runner selama run masih jalan
-  let subKabarAt = 0;
+  let subKabarAt = 0, subKabarKey = '';
   const subKabar = (s) => {
-    if (Date.now() - subKabarAt < 3 * 60 * 1000 && s.st === 'jalan') return;
+    // Langkah hardsub (unduh / baca gambar / OCR) berganti jarang dan lama: tiap pergantian langsung dikabarkan
+    const key = s.cur?.ph === 'hardsub' ? `${s.i}:${s.cur.a}` : '';
+    if (Date.now() - subKabarAt < 3 * 60 * 1000 && s.st === 'jalan' && (!key || key === subKabarKey)) return;
     subKabarAt = Date.now();
-    const body = { t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st: s.st, i: s.i, tot: s.tot, done: s.done, none: s.none, failed: s.failed, punya: s.have, video: s.vid, fase: s.cur?.ph || '', hardsub: s.hs, why: bersih(String(s.why || '')).slice(0, 200) };
+    subKabarKey = key;
+    const body = { t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st: s.st, i: s.i, tot: s.tot, done: s.done, none: s.none, failed: s.failed, punya: s.have, video: s.vid, fase: s.cur?.ph || '', langkah: s.cur?.a ?? null, hardsub: s.hs, why: bersih(String(s.why || '')).slice(0, 200) };
     pushBranchFile('subtitle.json', JSON.stringify(body), 'Kabar subtitle').catch((e) => log('Kabar subtitle gagal ditulis:', e.message));
   };
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'

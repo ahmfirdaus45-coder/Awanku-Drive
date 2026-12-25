@@ -214,12 +214,12 @@ export async function hardsubLines(file, { signal } = {}) {
  * Baca hardsub satu video: unduh, cari baris-barisnya, OCR. ocr(pngs) -> { t: [...] }. Hasil
  * { text (SRT), lines, requests, found } ; text kosong kalau tidak ada tulisan subtitel yang terbaca.
  */
-export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_BATCH, onProg } = {}) {
+export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_BATCH, onProg, fetchTo = null } = {}) {
   await fsp.mkdir(work, { recursive: true });
   const file = path.join(work, 'hardsub-video');
   try {
     onProg?.(0, 3);
-    await download(read, size, file, { signal });
+    if (fetchTo) await fetchTo(file); else await download(read, size, file, { signal });
     onProg?.(1, 3);
     const { w, h, lines } = await hardsubLines(file, { signal });
     await fsp.rm(file, { force: true }).catch(() => {});
