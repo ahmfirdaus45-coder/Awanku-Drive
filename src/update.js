@@ -5,6 +5,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { esc, ic } from './ui.js';
 import { shouldOffer, dueAuto, progressText, SNOOZE } from './updver.js';
 import { readPrefs } from './prefs.js';
+import { onAppBack } from './appback.js';
 
 const native = Capacitor.isNativePlatform();
 const Updater = native ? registerPlugin('Updater') : null;
@@ -95,8 +96,7 @@ export function startAutoUpdate() {
   };
   // Pengaturan > Periksa pembaruan otomatis (tombol "Periksa" manual tetap jalan)
   setTimeout(() => { if (readPrefs().autoUpd) checkUpdate(); }, 2500);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+  onAppBack(() => {
     // Kembali dari halaman izin "Pasang aplikasi tak dikenal": langsung lanjut pasang
     // Kembali tanpa menyalakan izin: jangan buka pengaturan lagi (dulu terus terlempar ke sana),
     // biarkan dialog "Satu izin lagi" tetap tampil supaya bisa pilih Nanti atau Buka pengaturan.

@@ -59,7 +59,11 @@ export function initLock({ onForgot }) {
   document.addEventListener('visibilitychange', () => (document.visibilityState === 'hidden' ? left() : back()));
   // Di APK, halaman sengaja tetap "terlihat" selama upload/unduhan supaya tidak diperlambat, jadi
   // visibilitychange tidak muncul. Aktivitas Android mengabari langsung saat app ditinggal/dibuka lagi.
-  window.awkAppState = (s) => (s === 'pause' ? left() : back());
+  // Diteruskan juga sebagai event 'awk-app' (detail 'pause'/'resume') untuk bagian lain aplikasi.
+  window.awkAppState = (s) => {
+    try { if (s === 'pause') left(); else back(); } catch (e) { console.error(e); }
+    window.dispatchEvent(new CustomEvent('awk-app', { detail: s }));
+  };
 }
 
 function unlock() {

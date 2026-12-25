@@ -7,6 +7,7 @@ import { bgSupported, bgStatus, askBattery, askNotif } from './bg.js';
 import { updateSupported, checkUpdate, versionName } from './update.js';
 import { clearThumbs, thumbStats } from './thumbcache.js';
 import { clearPos } from './nplayer.js';
+import { onAppBack } from './appback.js';
 
 /** Nama tampilan akun Telegram. */
 export function meName(me) {
@@ -165,7 +166,6 @@ export function mountSettings(el, h) {
 
   el.onclick = onClick;
   // Kembali dari pengaturan Android (baterai/notifikasi): perbarui statusnya
-  const vis = () => { if (document.visibilityState === 'visible' && !el.hidden) refresh(); };
-  document.addEventListener('visibilitychange', vis);
+  onAppBack(() => { if (!el.hidden) refresh(); });
   return { show() { paint(); refresh(); }, paint };
 }
