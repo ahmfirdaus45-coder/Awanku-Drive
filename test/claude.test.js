@@ -33,8 +33,8 @@ test('kiriman terenkripsi: dibuka sesi Claude dengan kunci privatnya, hasil dibu
 
 test('simpan hasil Claude: .id.srt di sebelah video, yang sudah ada dilewati', async () => {
   const files = new Map([
-    ['v1', { id: 'v1', n: 'Ep 01.mkv', p: 's1', meta: { cq: 1 } }],
-    ['v2', { id: 'v2', n: 'Ep 02.mkv', p: 's1', meta: { cq: 1 } }],
+    ['v1', { id: 'v1', n: 'Ep 01.mkv', p: 's1', meta: { cq: Date.now() } }],
+    ['v2', { id: 'v2', n: 'Ep 02.mkv', p: 's1', meta: { cq: Date.now() } }],
     ['x', { id: 'x', n: 'Ep 02.id.srt', p: 's1', meta: {} }],
   ]);
   const ups = [];
@@ -63,8 +63,12 @@ test('Gemini melewati kategori Claude: subtitle asing diantrekan (cq), bukan dit
   const translate = async ({ lines }) => { calls++; return { t: lines.map((l) => 'ID ' + l) }; };
   await translateAll(drive, { budget: 60000, translate, log: () => {}, gap: 0, work: '/tmp/awk-test-claude', claudeOnly: categoryOf(drive) });
   assert.deepEqual(ups, [['h', 'Ep 01.id.srt']]);
-  assert.equal(files.get('v1').meta.cq, 1);
+  assert.ok(files.get('v1').meta.cq > 0);
   assert.equal(calls, 1);
+  // Lewat 2 hari tanpa diambil Claude: Gemini mengerjakannya
+  files.get('v1').meta.cq = Date.now() - 3 * 24 * 3600 * 1000;
+  await translateAll(drive, { budget: 60000, translate, log: () => {}, gap: 0, work: '/tmp/awk-test-claude', claudeOnly: categoryOf(drive) });
+  assert.ok(ups.some(([p, n]) => p === 's1' && n === 'Ep 01.id.srt'));
 });
 
 test('wilayah subtitle: video di luar folder AniDrive tidak disentuh', async () => {

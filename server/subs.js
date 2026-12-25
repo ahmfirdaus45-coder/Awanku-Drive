@@ -45,7 +45,7 @@ export function plan(files) {
     if (subs.some((s) => s.lang === 'id')) continue;
     if (!subs.length && (!EMBED.test(f.n) || (f.meta?.sb && !rescan(f)))) continue;
     if ((f.meta?.tf || 0) >= TEXT_TRIES) continue;
-    if (f.meta?.cq === 1) continue; // menunggu diterjemahkan Claude (server/claude.js)
+    if (claudeWaiting(f)) continue; // menunggu diterjemahkan Claude (server/claude.js)
     if (subs.length && f.meta?.sb === 2) continue; // subtitel terpisahnya sudah dicek: bukan bahasa asing / kosong
     out.push({ f, subs });
   }
@@ -57,6 +57,13 @@ export function plan(files) {
  * sendiri). Dicek sekali lagi supaya trek Indonesianya dikeluarkan jadi file; sesudah dicek ditandai sv 2.
  */
 const rescan = (f) => f.meta?.sb === 1 && f.meta?.sv !== 2 && /\.mkv$/i.test(f.n);
+
+/**
+ * Video kategori Claude menunggu diterjemahkan Claude paling lama 2 hari sejak diantrekan (meta cq = waktu antre);
+ * sesudah itu Gemini gratis mengambilnya, supaya video baru tetap dapat subtitle walau tidak ada sesi Claude.
+ */
+export const CLAUDE_WAIT = 2 * 24 * 3600 * 1000;
+export const claudeWaiting = (f, now = Date.now()) => !!f.meta?.cq && now - f.meta.cq < CLAUDE_WAIT;
 
 /** Video yang terjemahannya ditolak/tidak cocok sebanyak ini tidak dicoba lagi: tiap percobaan memakan jatah harian. */
 const TEXT_TRIES = 3;
@@ -218,7 +225,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       if (exists(f, name)) { await drive.setMeta(f, { sb: 2 }); step('none', f.n); continue; }
       // Kategori yang dikerjakan Claude (Anime): yang sudah Indonesia tetap dikeluarkan di sini (tanpa penerjemah),
       // yang perlu diterjemahkan ditandai antre untuk Claude (server/claude.js)
-      if (!src.indo && claudeOnly(f)) { await drive.setMeta(f, { cq: 1 }); step('none', f.n); log(`Subtitle: ${samar(f.n)} diantrekan untuk Claude`); await sleep(gap); continue; }
+      if (!src.indo && claudeOnly(f) && !f.meta?.cq) { await drive.setMeta(f, { cq: Date.now() }); step('none', f.n); log(`Subtitle: ${samar(f.n)} diantrekan untuk Claude`); await sleep(gap); continue; }
       const text = src.indo ? keepFile(src) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
       await upload(f, name, src.ext, text);
       done++;
