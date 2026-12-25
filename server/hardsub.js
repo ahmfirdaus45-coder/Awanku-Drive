@@ -152,7 +152,8 @@ export function bandSize({ w, h, sar = 1 }) {
 /** Jalankan ffmpeg dan serahkan tiap gambar pita bawah ke onFrame(i, g). */
 async function bandFrames(file, info, onFrame, signal) {
   const { bandH, w, h } = bandSize(info);
-  const ff = spawn('ffmpeg', ['-v', 'error', '-threads', '0', '-i', file, '-an', '-sn', '-dn',
+  // Bingkai yang tidak jadi acuan (B-frame) tidak didekode: 2-3x lebih cepat, sisanya tetap jauh di atas 3 per detik
+  const ff = spawn('ffmpeg', ['-v', 'error', '-threads', '0', '-skip_frame', 'noref', '-i', file, '-an', '-sn', '-dn',
     '-vf', `fps=${FPS},crop=iw:${bandH}:0:ih-${bandH},scale=${w}:${h},format=gray`,
     '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1']);
   const kill = () => ff.kill('SIGKILL');
