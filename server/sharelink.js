@@ -60,6 +60,8 @@ export function dispo(name, inline) {
 
 /** Link sudah lewat batas waktunya? */
 export const expired = (info, now = Date.now()) => !!(info && info.x && now > info.x);
+/** Sudah kedaluwarsa lebih lama dari `grace` (bawaan sehari): aman dibersihkan dari daftar app. */
+export const longExpired = (info, now = Date.now(), grace = 864e5) => !!(info && info.x && now - info.x > grace);
 /** Pilihan masa berlaku link: [nilai, label, ms] */
 export const EXPIRY = [['', 'Selamanya', 0], ['1d', '1 hari', 864e5], ['7d', '7 hari', 7 * 864e5], ['30d', '30 hari', 30 * 864e5]];
 export const expiryAt = (k, now = Date.now()) => { const e = EXPIRY.find((x) => x[0] === k); return e && e[2] ? now + e[2] : 0; };

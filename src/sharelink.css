@@ -60,3 +60,4 @@
 .sexp span{flex:1}
 .sexp select{min-width:120px}
 .dlg .srow.exp{opacity:.6}
+.dlg .srow .sxp{font-size:12px;color:var(--mut);padding:0 6px;white-space:nowrap}

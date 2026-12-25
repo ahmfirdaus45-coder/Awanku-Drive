@@ -114,3 +114,12 @@ test('masa berlaku link ikut ditandatangani dan diperiksa', async () => {
   assert.deepEqual(checkToken(tok, KEY), got);
   assert.equal(checkToken(`${encodePayload({ ...info, x: x * 2 })}.${tok.split('.')[1]}`, KEY), null);
 });
+
+test('link kedaluwarsa lebih dari sehari baru dibersihkan', async () => {
+  const { longExpired } = await import('../server/sharelink.js');
+  const x = 10 * 864e5;
+  assert.equal(longExpired({ x }, x + 1000), false);
+  assert.equal(longExpired({ x }, x + 864e5 + 1), true);
+  assert.equal(longExpired({}, x * 9), false);
+  assert.equal(longExpired({ x: 0 }, x * 9), false);
+});
