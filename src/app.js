@@ -193,8 +193,9 @@ export function startDrive(root, { onLogout }) {
     }
     st.loading = false;
     treeC = null;
-    // Folder yang sedang dibuka dihapus atau dibuang ke sampah dari perangkat lain: kembali ke Drive Saya
-    if (st.folder !== 'root' && (!items.has(st.folder) || !alive(items.get(st.folder)))) st.folder = 'root';
+    // Folder yang sedang dibuka dihapus atau dibuang ke sampah dari perangkat lain: render() pindah ke folder induk
+    // terdekat yang masih ada. Drive kosong sama sekali: kembali ke Drive Saya.
+    if (st.folder !== 'root' && !items.size) st.folder = 'root';
     render();
     // Hanya sesudah daftar terbaru dari Telegram terbaca (bukan dari cache perangkat)
     if (fresh) {
@@ -475,8 +476,33 @@ export function startDrive(root, { onLogout }) {
   let lastNav = '', navFlip = false;
   let win = null; // daftar bertahap yang sedang tampil
   const cardEl = (id) => $('#out').querySelector(`[data-id="${CSS.escape(id)}"]`);
+  // Posisi gulir saat digambar ulang. lastNk = tab|folder, lastVk = itu + cari/saring/urutan/tampilan.
+  let lastNk = '', lastVk = '', lastQ = '', qBack = null;
+  /** Kartu daftar pertama yang terlihat di bawah header, dan jaraknya dari atas layar. */
+  function firstVisible() {
+    const hb = root.querySelector('header')?.getBoundingClientRect().bottom || 0;
+    for (const c of $('#out').querySelectorAll('[data-sx] [data-id]')) {
+      const r = c.getBoundingClientRect();
+      if (r.bottom > hb + 1) return { id: c.dataset.id, top: r.top };
+    }
+    return null;
+  }
   function render() {
     treeC = null;
+    // Layar yang sama digambar ulang (upload selesai, mode pilih, bintang, ganti nama): kartu yang tadi terlihat tetap di
+    // tempatnya. Kata kunci/saringan/urutan berubah: hasil mulai dari atas. Pencarian ditutup: kembali ke posisi semula.
+    const nk = `${st.tab}|${st.folder}`;
+    const vk = `${nk}|${st.q}|${st.type}|${st.when}|${st.sort}|${st.rev}|${st.view}`;
+    let anchor = null, toTop = false, backY = null;
+    if (nk === lastNk && lastVk) {
+      if (vk === lastVk) anchor = scrollY > 0 ? firstVisible() : null;
+      else if (lastQ && !st.q && qBack?.nk === nk) backY = qBack.y;
+      else {
+        if (!lastQ && st.q) qBack = { nk, y: scrollY };
+        toTop = true;
+      }
+    } else if (nk !== lastNk) qBack = null;
+    lastNk = nk; lastVk = vk; lastQ = st.q;
     const sv = $('#srv');
     if (sv) sv.hidden = srvHide();
     // Folder yang sedang dibuka ikut dibuang ke sampah (misalnya dari hasil pencarian): jangan tetap "di dalamnya",
@@ -526,7 +552,7 @@ export function startDrive(root, { onLogout }) {
     countKids();
     // Pindah folder/tab: daftar baru muncul dengan transisi halus (hanya opacity/transform, ringan di HP)
     const navKey = `${st.tab}|${st.folder}|${st.q ? 'q' : ''}`;
-    const keepN = navKey === lastNav && win && scrollY > innerHeight ? win.shown : 0;
+    const keepN = !toTop && backY == null && navKey === lastNav && win && scrollY > innerHeight ? win.shown : 0;
     if (navKey !== lastNav) { lastNav = navKey; navFlip = !navFlip; out.classList.toggle('enter1', navFlip); out.classList.toggle('enter2', !navFlip); }
     if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
     renderSel(L);
@@ -571,6 +597,13 @@ export function startDrive(root, { onLogout }) {
     $('#empt')?.addEventListener('click', emptyTrash);
     $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
     out.querySelectorAll('.quickw [data-th]').forEach((el) => thObs.observe(el));
+    if (toTop) scrollTo(0, 0);
+    else if (backY != null) { win.reach(backY); scrollTo(0, backY); }
+    else if (anchor) {
+      const c = cardEl(anchor.id);
+      const d = c ? c.getBoundingClientRect().top - anchor.top : 0;
+      if (Math.abs(d) > 1) scrollBy(0, d);
+    }
   }
   const thObs = new IntersectionObserver((ents) => {
     for (const e of ents) {
@@ -1083,7 +1116,9 @@ export function startDrive(root, { onLogout }) {
       close();
       const p = pid(it);
       sel.clear();
-      Object.assign(st, { tab: 'home', folder: p, q: '' });
+      scrollMem.clear();
+      // Saringan jenis/tanggal dilepas: kalau tidak, file yang dicari bisa tersaring dan tidak tampil
+      Object.assign(st, { tab: 'home', folder: p, q: '', type: '', when: '' });
       $('#q').value = ''; $('#qx').hidden = true;
       render(); scrollTo(0, 0);
       win?.ensure(it.id);
@@ -3057,7 +3092,15 @@ export function startDrive(root, { onLogout }) {
       if (it) (sel.size || e.key === ' ' ? toggleSel(it) : openItem(it));
     }
   });
-  $('#crumbs').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) { sel.clear(); scrollMem.clear(); st.folder = b.dataset.f; render(); } });
+  $('#crumbs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-f]');
+    if (!b || b.dataset.f === st.folder) return; // judul folder yang sedang dibuka
+    sel.clear();
+    // Posisi folder yang lebih dalam dari tujuan tidak dipakai lagi; posisi tujuan dipulihkan seperti tombol kembali
+    const ids = ['root', ...path(st.folder).map((x) => x.id)];
+    for (const id of ids.slice(ids.indexOf(b.dataset.f) + 1)) scrollMem.delete(id);
+    openBack(b.dataset.f);
+  });
   $('#nav').addEventListener('click', (e) => {
     const b = e.target.closest('[data-t]');
     if (!b) return;
@@ -3292,6 +3335,21 @@ export function startDrive(root, { onLogout }) {
     openPindah({ ov, showOv, close, toast, folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load(), onClose: srvWatch });
   }
   // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.
+  /** Buka folder induk `f` dan kembalikan posisi gulirnya seperti saat ditinggalkan. */
+  function openBack(f) {
+    st.folder = f;
+    render();
+    const m = scrollMem.get(f);
+    scrollMem.delete(f);
+    scrollTo(0, 0);
+    if (m?.y) {
+      win?.ensure(m.id);
+      // Patokannya kartu folder tadi, bukan angka gulir: tinggi kartu di luar layar baru perkiraan. Kalau sudah tidak ada, pakai angkanya
+      const back = () => { const c = cardEl(m.id); if (c) scrollBy(0, c.getBoundingClientRect().top - m.top); else { win?.reach(m.y); scrollTo(0, m.y); } };
+      back();
+      requestAnimationFrame(() => { back(); requestAnimationFrame(back); });
+    }
+  }
   const clearQ = () => { st.q = ''; st.when = ''; $('#q').value = ''; $('#qx').hidden = true; };
   const gate = exitGate(2000);
   function goBack() {
@@ -3311,18 +3369,7 @@ export function startDrive(root, { onLogout }) {
     else if (step === 'type') { st.type = ''; render(); }
     else if (step === 'up') {
       const f = items.get(st.folder);
-      st.folder = f ? pid(f) : 'root';
-      render();
-      const m = scrollMem.get(st.folder);
-      scrollMem.delete(st.folder);
-      scrollTo(0, 0);
-      if (m?.y) {
-        win?.ensure(m.id);
-        // Patokannya kartu folder tadi, bukan angka gulir: tinggi kartu di luar layar baru perkiraan. Kalau sudah tidak ada, pakai angkanya
-        const back = () => { const c = cardEl(m.id); if (c) scrollBy(0, c.getBoundingClientRect().top - m.top); else { win?.reach(m.y); scrollTo(0, m.y); } };
-        back();
-        requestAnimationFrame(() => { back(); requestAnimationFrame(back); });
-      }
+      openBack(f ? pid(f) : 'root');
     } else if (step === 'home') { st.tab = 'home'; st.folder = 'root'; clearQ(); render(); scrollTo(0, 0); }
     return step;
   }
