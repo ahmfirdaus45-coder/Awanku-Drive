@@ -46,7 +46,7 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  contents: write # hanya untuk branch claude-subs (kiriman subtitle Claude, server/claude.js)
   actions: write # untuk menyambung ke run berikutnya
   id-token: write # token OIDC untuk penerjemah subtitle di Vercel (/api/translate), tanpa secret tambahan
 
