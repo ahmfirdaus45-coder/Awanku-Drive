@@ -8,6 +8,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { reopenNative } from './share.js';
 import { planBackup, fileKey, albumName, markDone } from './backup.js';
 import { esc, ic, fmt } from './ui.js';
+import { onAppBack } from './appback.js';
 import './gallery.css';
 
 const G = Capacitor.isNativePlatform() ? registerPlugin('Gallery') : null;
@@ -159,7 +160,7 @@ export function initGallery(h) {
     if (was && !waitingWifi()) { h.pump(); run('wifi'); }
     paint();
   });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run('buka'); });
+  onAppBack(() => run('buka'));
   setInterval(() => run('jadwal'), 15 * 60 * 1000);
   setTimeout(() => run('mulai'), 4000);
 

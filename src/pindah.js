@@ -8,6 +8,7 @@ import { jobView, etaText, overdueWait } from './jobs.js';
 import { subView } from './substatus.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
+import { onAppBack } from './appback.js';
 import './pindah.css';
 
 const native = Capacitor.isNativePlatform();
@@ -142,15 +143,14 @@ export function openPindah(h) {
     clearTimeout(timer);
     mo.disconnect();
     remote('cancelLinkServer').catch(() => {});
-    document.removeEventListener('visibilitychange', onVis);
+    offBack();
     if (changed) h.onDone?.();
     h.onClose?.();
   });
   mo.observe(ov, { attributes: true, childList: true });
   const body = () => ov.querySelector('#pdb');
   // Kembali dari browser setelah login Google: status langsung diperbarui
-  const onVis = () => { if (document.visibilityState === 'visible' && alive) refreshSrv().then(() => { if (view === 'setup') render(); }); };
-  document.addEventListener('visibilitychange', onVis);
+  const offBack = onAppBack(() => { if (alive) refreshSrv().then(() => { if (view === 'setup') render(); }); });
 
   // Server menandai catatan terbaru dengan gx kalau login Google-nya ditolak Google
   const gExpired = () => {
