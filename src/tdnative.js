@@ -191,7 +191,7 @@ const TD_MAX = 1950 * 1024 * 1024; // file lebih besar dipecah, tetap lewat cara
 // file berikutnya langsung lewat cara lama (tidak mengantre di Java, jadi penjaga macet di bawah tidak salah hitung).
 // Slot baru dilepas saat Java benar-benar selesai, bukan saat JS menyerah.
 const upSlots = slots(3);
-const UP_STALL = 3 * 60 * 1000; // 3 menit tanpa kemajuan = macet
+const UP_STALL = 5 * 60 * 1000; // 5 menit tanpa kemajuan = macet
 let upWired = null;
 const upProg = new Map();
 const b64 = (buf) => {
@@ -213,7 +213,7 @@ async function upDone(meta, msgId, size) {
 /**
  * Upload file dari HP (menu Bagikan / pemilih file) lewat TDLib. Hasil ringkasan item, atau null kalau
  * mesin native belum siap / file tidak cocok / sudah 3 upload native berjalan (pemanggil memakai cara lama).
- * Batal: error 'CANCELLED'. Macet 3 menit atau mesin native terputus: upload native dibatalkan lalu Error biasa
+ * Batal: error 'CANCELLED'. Macet 5 menit atau mesin native terputus: upload native dibatalkan lalu Error biasa
  * (pemanggil beralih ke cara lama), kecuali file sudah terkirim penuh: galat bertanda sent (lihat sentError).
  */
 export async function tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState }) {
