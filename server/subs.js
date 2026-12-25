@@ -18,6 +18,7 @@ import { findSubs, SUB_MAX } from '../src/subs.js';
 import { pickSource, targetName, translateCues, buildFile, keepFile } from '../src/subtr.js';
 import { embeddedText, EMBED, MP4 } from '../src/mp4sub.js';
 import { readImageSub } from './imgsub.js';
+import { mkvTracks, hasIndoText } from '../src/mkvsub.js';
 export { makeGemini } from '../api/_gemini.js';
 
 const { Api } = tg;
@@ -205,6 +206,8 @@ export async function translateAll(drive, { budget, translate, log = console.log
         src = pickSource(L);
         if (!src) { await drive.setMeta(f, { sb: 2 }); none++; step('none', f.n); await sleep(gap); continue; }
       } else {
+        // Cek ulang MKV lama: cukup lihat daftar treknya; kalau tidak ada trek Indonesia, tidak perlu dibaca lagi
+        if (rescan(f) && !hasIndoText(await mkvTracks(telegramReader(drive, f), f.s, { signal }))) { await drive.setMeta(f, { sv: 2 }); step('none', f.n); continue; }
         src = await embeddedText(f.n, telegramReader(drive, f), f.s, { signal, indoOnly: !!stopped });
         if (src === undefined) { wait++; await sleep(gap); continue; }
         if (!src) { await drive.setMeta(f, { sb: 1, sv: 2 }); none++; step('none', f.n); log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }

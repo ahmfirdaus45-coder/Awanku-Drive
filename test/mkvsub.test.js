@@ -102,3 +102,13 @@ test('pilih trek: Inggris non-forced, gambar (PGS) dilewati', () => {
   assert.equal(chooseTrack([t(3, 'S_TEXT/UTF8', 'jpn'), t(4, 'S_TEXT/UTF8', 'eng')]).num, 4);
   assert.equal(chooseTrack([t(3, 'S_TEXT/UTF8', 'eng'), t(4, 'S_TEXT/UTF8', 'und', { name: 'Bahasa Indonesia' })]).num, 4);
 });
+
+import { mkvTracks, hasIndoText } from '../src/mkvsub.js';
+test('daftar trek saja: cukup kepala file, tahu ada trek Indonesia atau tidak', async () => {
+  const id = makeMkv({ lang: 'ind' }), en = makeMkv();
+  const log = [];
+  const t = await mkvTracks(reader(id, log), id.length);
+  assert.equal(hasIndoText(t), true);
+  assert.equal(hasIndoText(await mkvTracks(reader(en), en.length)), false);
+  assert.ok(log.reduce((a, [, n]) => a + n, 0) < id.length / 2);
+});

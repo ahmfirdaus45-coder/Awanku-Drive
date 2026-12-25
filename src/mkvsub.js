@@ -370,6 +370,15 @@ export async function embeddedSub(read, size, opts = {}) {
   return { ...f, lang: indo ? 'id' : r.tr.lang, label: r.tr.name || 'Subtitle bawaan', indo };
 }
 
+/** Daftar trek MKV saja (cukup membaca kepala file), atau null kalau bukan MKV. */
+export async function mkvTracks(read, size, opts = {}) {
+  let got = null;
+  await extract(read, size, (t) => { got = t; return null; }, opts);
+  return got;
+}
+/** Ada trek subtitel teks berbahasa Indonesia? (cek murah sebelum membaca isinya) */
+export const hasIndoText = (tracks) => (tracks || []).some((t) => t.type === 0x11 && TEXT_CODECS[t.codec] && isIndo(t));
+
 /**
  * Subtitel gambar bawaan MKV (PGS/VobSub), masih berupa blok mentah: { track, blocks: [{ a, b, data, dur }] }
  * urut waktu, atau null kalau tidak ada / sudah ada subtitel teks Indonesia.
