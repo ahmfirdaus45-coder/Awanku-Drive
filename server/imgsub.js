@@ -288,3 +288,12 @@ export async function readImageSub(read, size, { ocr, signal, batch = OCR_BATCH,
   const lang = isIndoTrack(src.track) || guessLang(texts) === 'id' ? 'id' : guessLang(texts) || src.track.lang;
   return { text, ext: 'srt', lang, lines, requests, label: src.track.name || 'Subtitle gambar' };
 }
+
+/** Gambar subtitel siap dibaca (tanpa OCR): { frames: [{ a, b, png }], lang (bahasa trek) } atau null. */
+export async function imageFrames(read, size, { signal } = {}) {
+  const src = await embeddedImageSub(read, size, { signal });
+  if (!src) return null;
+  const raw = src.kind === 'pgs' ? pgsFrames(src.blocks) : vobFrames(src.blocks, src.track.priv);
+  const frames = mergeSame(raw.map((f) => ({ a: f.a, b: f.b, png: toPng(f) })).filter((f) => f.png));
+  return { frames, lang: isIndoTrack(src.track) ? 'id' : src.track.lang };
+}

@@ -21,7 +21,8 @@ import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js
 import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
 import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
-import { telegramReader, translateAll, makeTranslator, makeGemini } from './subs.js';
+import { telegramReader, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
+import { categoryOf, exchangeKey, collect, wrapFor, store, unseal } from './claude.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -614,6 +615,8 @@ async function main() {
   // Subtitle asing semua video diterjemahkan ke Indonesia lebih dulu (tanpa menunggu videonya dibuka)
   const note = drive.subNote();
   let subLast = null;
+  // Subtitle kategori Anime dan Movie dikerjakan Claude (lihat server/claude.js); sisanya Gemini gratis
+  const inClaude = env.AWK_CLAUDE_KAT === '' ? () => false : categoryOf(drive, new RegExp(env.AWK_CLAUDE_KAT || 'anime|movie', 'i'));
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
     ? translateAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
@@ -623,6 +626,7 @@ async function main() {
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
       onStatus: (s) => { subLast = s; note.push(s); },
+      claudeOnly: inClaude,
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
       batch: env.GEMINI_API_KEY ? 200 : undefined,
     }).then(async (r) => {
@@ -643,7 +647,7 @@ async function main() {
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   let bgDone = false;
-  const bg = Promise.all([tidying, subbing]).then(() => { bgDone = true; });
+  const bg = Promise.all([tidying, subbing.then(() => claudeOps(drive, inClaude)).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
   const turn = runQueue();
   let chained = false;
   let idleLogged = false;
@@ -775,6 +779,37 @@ async function uploadVia(drive, file, opts) {
     }
   }
   return drive.uploadFile(file, opts);
+}
+
+/**
+ * Pertukaran subtitle dengan sesi Claude (input workflow "claude"):
+ *   "ambil <kunci publik> [maks]"  : kumpulkan subtitle kategori Claude, simpan terenkripsi untuk artifact run;
+ *   "simpan <kunci publik> [maks]" : unggah hasil Claude dari branch claude-subs, lalu kumpulkan kiriman berikutnya.
+ */
+async function claudeOps(drive, inCat) {
+  const [cmd, pub, max] = String(env.AWK_CLAUDE || '').trim().split(/\s+/);
+  if (!cmd || !['ambil', 'simpan'].includes(cmd) || !pub) return;
+  const key = exchangeKey(env.AWK_TG_SESSION);
+  if (cmd === 'simpan') {
+    const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/hasil.enc?ref=claude-subs`, {
+      headers: { Accept: 'application/vnd.github.raw+json', Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'X-GitHub-Api-Version': '2022-11-28' },
+    });
+    if (!r.ok) throw new Error(`hasil Claude tidak terbaca (${r.status})`);
+    const results = unseal(await r.text(), key);
+    const work = path.join(WORK, 'claude');
+    await fs.mkdir(work, { recursive: true });
+    await store(drive, results, {
+      log,
+      upload: async (f, name, ext, text) => {
+        const file = path.join(work, 'sub.' + ext);
+        await fs.writeFile(file, text);
+        await uploadVia(drive, file, { name, parent: f.p, mime: 'text/plain' });
+      },
+    });
+  }
+  const got = await collect(drive, { inCat, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
+  log(`Claude: ${got.jobs.length} video dikirim (${got.jobs.filter((j) => j.kind === 'image').length} subtitle gambar), ${got.left} menunggu kiriman berikutnya. Ringkasan: ${JSON.stringify(got.stats)}`);
+  await fs.writeFile(path.join(WORK, 'claude-ambil.json'), JSON.stringify(wrapFor(pub, key, got)));
 }
 
 const TIDY_MAX = Number(env.AWK_TIDY_MIN || 45) * 60 * 1000;
