@@ -7,6 +7,8 @@
 // besar (lihat WALK_MAX), karena cara itu membaca hampir seluruh file.
 // read(offset, length) -> Promise<Uint8Array> disuntikkan pemanggil (tg.readAt), jadi bagian ini bisa dites.
 
+import { guessLang, cueTexts } from './subtr.js';
+
 export const WALK_MAX = 1536 * 1024 * 1024;
 
 const ID = {
@@ -98,13 +100,14 @@ function parseTracks(b, el) {
 const isIndo = (t) => /^(id|in|ind)(-|$)/.test(t.lang) || /indo|bahasa/i.test(t.name);
 
 /**
- * Trek subtitel teks yang paling cocok diterjemahkan. null kalau tidak ada, atau kalau sudah ada trek Indonesia
- * (pemutar bawaan memilih trek Indonesia sendiri). Trek "forced" (cuma papan/tulisan) dihindari.
+ * Trek subtitel teks yang paling cocok. Trek Indonesia didahulukan: cukup dikeluarkan jadi file di sebelah video
+ * (tanpa diterjemahkan), supaya bisa dipakai pemutar yang tidak membaca subtitel di dalam MKV (web, AniDrive).
+ * Kalau tidak ada, trek yang paling cocok diterjemahkan (Inggris, bukan "forced"/papan tulisan). null kalau tidak ada.
  */
 export function chooseTrack(tracks) {
   const subs = tracks.filter((t) => t.type === 0x11 && TEXT_CODECS[t.codec]);
-  if (!subs.length || subs.some(isIndo)) return null;
-  const score = (t) => (t.forced || /sign|song|forced/i.test(t.name) ? 0 : 4) + (/^en/.test(t.lang) ? 2 : 0) + (t.def ? 1 : 0);
+  if (!subs.length) return null;
+  const score = (t) => (isIndo(t) ? 16 : 0) + (t.forced || /sign|song|forced/i.test(t.name) ? 0 : 4) + (/^en/.test(t.lang) ? 2 : 0) + (t.def ? 1 : 0);
   return subs.slice().sort((a, b) => score(b) - score(a))[0];
 }
 
@@ -353,11 +356,18 @@ async function extract(read, size, choose, { onProg, signal, walkMax = WALK_MAX 
  * trek Indonesia. read(off, len): baca byte file. size: ukuran file. onProg(selesai, total) opsional.
  */
 export async function embeddedSub(read, size, opts = {}) {
-  const r = await extract(read, size, chooseTrack, opts);
+  let foreign = false;
+  // indoOnly (jatah penerjemah habis): trek berbahasa asing tidak dibaca, hasilnya undefined
+  const pick = (tracks) => { const t = chooseTrack(tracks); if (t && opts.indoOnly && !isIndo(t) && t.lang !== 'und') { foreign = true; return null; } return t; };
+  const r = await extract(read, size, pick, opts);
+  if (foreign) return undefined;
   if (!r || r.out.length < 3) return null;
   const dec = new TextDecoder();
   const f = buildSubFile(r.tr, r.out.map((c) => ({ ...c, text: dec.decode(c.data) })));
-  return { ...f, lang: r.tr.lang, label: r.tr.name || 'Subtitle bawaan' };
+  // Banyak MKV tidak mencatat bahasanya: tebak dari isinya
+  const indo = isIndo(r.tr) || (r.tr.lang === 'und' && guessLang(cueTexts(f.text, f.ext)) === 'id');
+  if (opts.indoOnly && !indo) return undefined;
+  return { ...f, lang: indo ? 'id' : r.tr.lang, label: r.tr.name || 'Subtitle bawaan', indo };
 }
 
 /**

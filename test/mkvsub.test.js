@@ -82,9 +82,15 @@ test('tanpa Cues subtitel: cluster dijelajahi (file kecil) dan SRT dibuat', asyn
   assert.equal(await embeddedSub(reader(mkv), mkv.length, { walkMax: 1000 }), null); // terlalu besar untuk dijelajahi
 });
 
-test('sudah ada trek Indonesia atau bukan MKV: tidak diterjemahkan', async () => {
+test('trek Indonesia dikeluarkan utuh (tanpa terjemahan); bukan MKV: tidak ada', async () => {
   const mkv = makeMkv({ lang: 'ind' });
-  assert.equal(await embeddedSub(reader(mkv), mkv.length), null);
+  const r = await embeddedSub(reader(mkv), mkv.length);
+  assert.equal(r.indo, true);
+  assert.equal(r.lang, 'id');
+  assert.equal(r.ext, 'ass');
+  const eng = makeMkv();
+  assert.equal(await embeddedSub(reader(eng), eng.length, { indoOnly: true }), undefined); // jatah habis: trek asing ditunda
+  assert.equal((await embeddedSub(reader(mkv), mkv.length, { indoOnly: true })).indo, true);
   const mp4 = new Uint8Array(2000);
   assert.equal(await embeddedSub(reader(mp4), mp4.length), null);
 });
@@ -94,5 +100,5 @@ test('pilih trek: Inggris non-forced, gambar (PGS) dilewati', () => {
   assert.equal(chooseTrack([t(3, 'S_HDMV/PGS', 'eng')]), null);
   assert.equal(chooseTrack([t(3, 'S_TEXT/ASS', 'eng', { forced: true, name: 'Signs' }), t(4, 'S_TEXT/ASS', 'eng')]).num, 4);
   assert.equal(chooseTrack([t(3, 'S_TEXT/UTF8', 'jpn'), t(4, 'S_TEXT/UTF8', 'eng')]).num, 4);
-  assert.equal(chooseTrack([t(3, 'S_TEXT/UTF8', 'eng'), t(4, 'S_TEXT/UTF8', 'und', { name: 'Bahasa Indonesia' })]), null);
+  assert.equal(chooseTrack([t(3, 'S_TEXT/UTF8', 'eng'), t(4, 'S_TEXT/UTF8', 'und', { name: 'Bahasa Indonesia' })]).num, 4);
 });

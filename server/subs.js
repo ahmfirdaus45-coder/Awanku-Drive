@@ -15,7 +15,7 @@ import path from 'node:path';
 import tg from 'telegram';
 import bigIntMod from 'big-integer';
 import { findSubs, SUB_MAX } from '../src/subs.js';
-import { pickSource, targetName, translateCues, buildFile } from '../src/subtr.js';
+import { pickSource, targetName, translateCues, buildFile, keepFile } from '../src/subtr.js';
 import { embeddedText, EMBED, MP4 } from '../src/mp4sub.js';
 import { readImageSub } from './imgsub.js';
 export { makeGemini } from '../api/_gemini.js';
@@ -42,13 +42,19 @@ export function plan(files) {
     if (!VIDEO.test(f.n)) continue;
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((s) => s.lang === 'id')) continue;
-    if (!subs.length && (!EMBED.test(f.n) || f.meta?.sb)) continue;
+    if (!subs.length && (!EMBED.test(f.n) || (f.meta?.sb && !rescan(f)))) continue;
     if ((f.meta?.tf || 0) >= TEXT_TRIES) continue;
     if (subs.length && f.meta?.sb === 2) continue; // subtitel terpisahnya sudah dicek: bukan bahasa asing / kosong
     out.push({ f, subs });
   }
   return out.sort((a, b) => String(a.f.p).localeCompare(String(b.f.p)) || a.f.n.localeCompare(b.f.n, undefined, { numeric: true }));
 }
+
+/**
+ * MKV yang dulu ditandai "tanpa subtitel teks" padahal punya trek Indonesia (dulu dilewati karena pemutar HP memilihnya
+ * sendiri). Dicek sekali lagi supaya trek Indonesianya dikeluarkan jadi file; sesudah dicek ditandai sv 2.
+ */
+const rescan = (f) => f.meta?.sb === 1 && f.meta?.sv !== 2 && /\.mkv$/i.test(f.n);
 
 /** Video yang terjemahannya ditolak/tidak cocok sebanyak ini tidak dicoba lagi: tiap percobaan memakan jatah harian. */
 const TEXT_TRIES = 3;
@@ -167,7 +173,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   };
   const prog = (n, ph) => (a, b) => tell({ cur: { n, ph, a, b } });
   tell();
-  log(`Subtitle: ${jobs.length} video belum punya subtitle Indonesia${imgCount ? `, ${imgCount} video dengan subtitle gambar menunggu dibaca` : ''}`);
+  log(`Subtitle: ${S.have} dari ${S.vid} video sudah punya subtitle Indonesia; ${jobs.length} video dicek/diterjemahkan di run ini${imgCount ? `, ${imgCount} video dengan subtitle gambar menunggu dibaca` : ''}`);
   // Subtitel teks didahulukan; kalau subtitel gambar juga mengantre, teks memakai sebagian waktu run saja
   const textBudget = imgCount ? budget * (1 - imgShare) : budget;
   await fs.mkdir(work, { recursive: true });
@@ -181,8 +187,8 @@ export async function translateAll(drive, { budget, translate, log = console.log
   for (; k < jobs.length; k++) {
     if (Date.now() - t0 > textBudget || signal?.aborted) break;
     const { f, subs } = jobs[k];
-    // Penerjemah sudah menolak (jatah habis): sisanya hanya MP4 yang subtitelnya sudah Indonesia, itu tidak perlu penerjemah
-    if (stopped && (subs.length || !MP4.test(f.n))) { wait++; continue; }
+    // Penerjemah sudah menolak (jatah habis): sisanya hanya MKV/MP4 yang subtitelnya sudah Indonesia, itu tidak perlu penerjemah
+    if (stopped && (subs.length || !EMBED.test(f.n))) { wait++; continue; }
     tell({ cur: { n: f.n, ph: 'cek' } });
     try {
       // Hasilnya sudah ada di folder itu walau tidak dikenali dari namanya: tandai, jangan baca videonya lagi. Dulu video
@@ -200,11 +206,11 @@ export async function translateAll(drive, { budget, translate, log = console.log
       } else {
         src = await embeddedText(f.n, telegramReader(drive, f), f.s, { signal, indoOnly: !!stopped });
         if (src === undefined) { wait++; await sleep(gap); continue; }
-        if (!src) { await drive.setMeta(f, { sb: 1 }); none++; step('none', f.n); log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
+        if (!src) { await drive.setMeta(f, { sb: 1, sv: 2 }); none++; step('none', f.n); log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
       const name = targetName(f.n, src.ext);
       if (exists(f, name)) { await drive.setMeta(f, { sb: 2 }); step('none', f.n); continue; }
-      const text = src.indo ? buildFile(src.text, src.ext, []) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
+      const text = src.indo ? keepFile(src) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
       await upload(f, name, src.ext, text);
       done++;
       step('done', f.n);

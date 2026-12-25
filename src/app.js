@@ -4,7 +4,7 @@ import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
 import { hasNativePlayer, playNative, addNativeSub } from './nplayer.js';
 import { findSubs, toVtt } from './subs.js';
-import { pickSource, targetName, buildFile } from './subtr.js';
+import { pickSource, targetName, keepFile } from './subtr.js';
 import { translateSub, trErrText } from './autosub.js';
 import { embeddedText, EMBED } from './mp4sub.js';
 import { attachZoom } from './zoom.js';
@@ -2565,7 +2565,7 @@ export function startDrive(root, { onLogout }) {
       const name = targetName(it.n, src.ext);
       if (exists(name)) return;
       if (!src.indo) toast('Menerjemahkan subtitle ke bahasa Indonesia…');
-      const text = src.indo ? buildFile(src.text, src.ext, []) : await translateSub(src, { title: it.n.replace(/\.[^.]+$/, '') });
+      const text = src.indo ? keepFile(src) : await translateSub(src, { title: it.n.replace(/\.[^.]+$/, '') });
       const now = items.get(it.id);
       if (!now || now.t) return;
       // Dicek lagi: selama menerjemahkan, file yang sama bisa sudah dibuat dari HP/web lain
