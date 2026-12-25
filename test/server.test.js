@@ -478,3 +478,29 @@ test('unpack membuka kode padat Acefile dan acefileDrive membaca ID Drive', asyn
   assert.equal(aria2Err('12/23 [ERROR] CUID#7 - Download aborted. URI=https://a.b/c\nException: [AbstractCommand.cc:351] errorCode=1 URI=https://a.b/c\n  -> [SocketCore.cc:1019] errorCode=1 Failed to establish connection, cause: Connection refused\n\nIf there are any errors, then see the log file.'), 'server sumber menolak sambungan');
   assert.equal(aria2Err('x\n  -> [HttpSkipResponseCommand.cc:239] errorCode=24 Authorization failed.\nIf there are any errors, then see the log file.'), 'Authorization failed.');
 });
+
+test('catchUp dan folderNow mengenali folder yang dibuat di HP sesudah run memuat Drive', async () => {
+  const { folderMeta } = await import('../server/meta.js');
+  const msgs = [{ id: 10, message: caption(folderMeta({ id: 'lama', name: 'Anime', parent: 'root', cr: 1 })) }];
+  const client = {
+    async getMessages(_p, o) {
+      if (o.ids) return o.ids.map((id) => msgs.find((m) => m.id === id));
+      return [...msgs].sort((a, b) => b.id - a.id).slice(0, o.limit || 1);
+    },
+    async *iterMessages(_p, o = {}) { for (const m of [...msgs].sort((a, b) => b.id - a.id)) if (!o.minId || m.id > o.minId) yield m; },
+  };
+  const d = new Drive(client, { log: () => {} });
+  d.peer = {};
+  d.span = async (_c, _p, lo, hi) => msgs.filter((m) => m.id > lo && m.id <= hi);
+  await d.load();
+  assert.ok(d.folders.has('lama'));
+  // Folder dibuat di HP sesudah run memuat Drive
+  msgs.push({ id: 11, message: caption(folderMeta({ id: 'baru', name: 'Towa', parent: 'lama', cr: 2 })) });
+  assert.equal(d.folders.has('baru'), false);
+  const f = await d.folderNow('baru');
+  assert.equal(f?.p, 'lama');
+  // Dibuang ke Sampah dari HP: status dibaca ulang
+  msgs[1].message = caption({ ...parseMeta(msgs[1].message), t: 1 });
+  assert.equal((await d.folderNow('baru')).t, true);
+  assert.equal(await d.folderNow('tidak-ada'), null);
+});
