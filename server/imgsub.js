@@ -290,8 +290,8 @@ export async function readImageSub(read, size, { ocr, signal, batch = OCR_BATCH,
 }
 
 /** Gambar subtitel siap dibaca (tanpa OCR): { frames: [{ a, b, png }], lang (bahasa trek) } atau null. */
-export async function imageFrames(read, size, { signal } = {}) {
-  const src = await embeddedImageSub(read, size, { signal });
+export async function imageFrames(read, size, { signal, workers } = {}) {
+  const src = await embeddedImageSub(read, size, { signal, workers });
   if (!src) return null;
   const raw = src.kind === 'pgs' ? pgsFrames(src.blocks) : vobFrames(src.blocks, src.track.priv);
   const frames = mergeSame(raw.map((f) => ({ a: f.a, b: f.b, png: toPng(f) })).filter((f) => f.png));

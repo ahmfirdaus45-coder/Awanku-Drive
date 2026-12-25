@@ -94,10 +94,11 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
   }).sort((a, b) => rank(a) - rank(b) || String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
   const jobs = [];
   let size = 0;
+  const n = { kosong: 0, indo: 0, gagal: 0, why: '' }; // ringkasan untuk kabar (tanpa nama file)
   for (const f of need) {
     if (jobs.length >= max || size >= bytes || signal?.aborted) break;
     if (jobs.length && Date.now() - t0 > budget) break; // kiriman tidak ditahan lama; sisanya di kiriman berikutnya
-    onProg?.({ dicek: need.indexOf(f), perlu: need.length, kirim: jobs.length });
+    onProg?.({ dicek: need.indexOf(f), perlu: need.length, kirim: jobs.length, ...n });
     const title = f.n.replace(/\.[^.]+$/, '');
     try {
       if (f.meta?.cq === 1 || fresh.has(f.id)) {
@@ -107,21 +108,22 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
           const L = [];
           for (const s of subs) { const sf = drive.files.get(s.item.id); if (sf && sf.s <= SUB_MAX) L.push({ ...s, text: await readText(sf) }); }
           src = pickSource(L);
-        } else src = await embeddedText(f.n, reader(f), f.s, { signal });
-        if (!src) { if (!subs.length) await drive.setMeta(f, { sb: 1, sv: 2 }).catch(() => {}); continue; } // tidak ada subtitel teks: jangan dibaca lagi
-        if (src.indo) continue; // sudah Indonesia: dikeluarkan putaran biasa tanpa penerjemah
+        } else src = await embeddedText(f.n, reader(f), f.s, { signal, workers: 8 });
+        if (!src) { n.kosong++; if (!subs.length) await drive.setMeta(f, { sb: 1, sv: 2 }).catch(() => {}); continue; } // tidak ada subtitel teks: jangan dibaca lagi
+        if (src.indo) { n.indo++; continue; } // sudah Indonesia: dikeluarkan putaran biasa tanpa penerjemah
         if (f.meta?.cq !== 1) await drive.setMeta(f, { cq: 1 }).catch(() => {});
         jobs.push({ id: f.id, kind: 'text', title, ext: src.ext, lang: src.lang, text: src.text });
         size += src.text.length;
       } else {
-        const r = await imageFrames(reader(f), f.s, { signal });
-        if (!r || r.frames.length < 3) { await drive.setMeta(f, { si: 1 }); continue; }
+        const r = await imageFrames(reader(f), f.s, { signal, workers: 8 });
+        if (!r || r.frames.length < 3) { n.kosong++; await drive.setMeta(f, { si: 1 }); continue; }
         const frames = r.frames.map((x) => ({ a: Math.round(x.a), b: Math.round(x.b), png: x.png.toString('base64') }));
         jobs.push({ id: f.id, kind: 'image', title, lang: r.lang, frames });
         size += frames.reduce((n, x) => n + x.png.length, 0);
       }
     } catch (e) {
       if (signal?.aborted) break;
+      n.gagal++; n.why = String(e.errorMessage || e.message).slice(0, 120);
       log(`Claude: video dilewati (${e.errorMessage || e.message})`);
     }
   }
