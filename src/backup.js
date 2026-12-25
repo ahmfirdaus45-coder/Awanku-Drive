@@ -55,3 +55,22 @@ export function markDone(done, ids, limit = 20000) {
   if (keys.length > limit) for (const k of keys.slice(0, keys.length - limit)) delete out[k];
   return out;
 }
+
+/**
+ * Catat file galeri yang gagal dibuka. Setelah `max` kali gagal, file dilewati (masuk `skip`, lalu
+ * dianggap selesai) supaya pemindaian bisa maju dan foto yang lebih baru tidak tertahan.
+ * fail: {id: jumlah gagal}; failed: id yang gagal kali ini; ok: id yang berhasil dibuka kali ini.
+ * Hasil: {fail, skip}
+ */
+export function noteOpenFails(fail, failed, ok = [], max = 3, limit = 2000) {
+  const out = { ...(fail || {}) };
+  for (const id of ok) delete out[id];
+  const skip = [];
+  for (const id of failed) {
+    const n = (Number(out[id]) || 0) + 1;
+    if (n >= max) { delete out[id]; skip.push(id); } else out[id] = n;
+  }
+  const keys = Object.keys(out);
+  if (keys.length > limit) for (const k of keys.slice(0, keys.length - limit)) delete out[k];
+  return { fail: out, skip };
+}
