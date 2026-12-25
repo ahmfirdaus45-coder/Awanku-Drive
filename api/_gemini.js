@@ -54,9 +54,12 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     return models;
   };
   /** Tanya model (urut dari yang terbaik, lewati yang mati). parts: isi pesan; read(teks) -> hasil, atau null kalau tidak terbaca. */
-  const ask = async (system, parts, read, temperature) => {
+  const ask = async (system, parts, read, temperature, { lite = false } = {}) => {
     let last = null, miss = 0;
-    for (const m of (await list()).filter((x) => !dead.has(x))) {
+    // lite: Flash Lite didahulukan (jauh lebih cepat untuk tugas sederhana seperti OCR, jatah hariannya lebih besar)
+    const all = (await list()).filter((x) => !dead.has(x));
+    const order = lite ? [...all.filter((x) => /lite/.test(x)), ...all.filter((x) => !/lite/.test(x))] : all;
+    for (const m of order) {
       let here = 0;
       for (let a = 0; a < 6; a++) {
         const r = await fetchFn(`${API}/models/${m}:generateContent`, opts({
@@ -137,7 +140,7 @@ export function makeGemini({ key, model = '', fetchFn = fetch, wait = sleep, onM
     const parts = [];
     pngs.forEach((b, i) => { parts.push({ text: `Gambar ${i + 1}:` }, { inlineData: { mimeType: 'image/png', data: Buffer.from(b).toString('base64') } }); });
     parts.push({ text: `Ada ${pngs.length} gambar. Jawab {"t": [...]} berisi ${pngs.length} teks, urut sesuai nomor gambar.` });
-    return ask(OCR_SYSTEM, parts, (text) => readAnswer(text, pngs.length), 0);
+    return ask(OCR_SYSTEM, parts, (text) => readAnswer(text, pngs.length), 0, { lite: true });
   };
   return translate;
 }
