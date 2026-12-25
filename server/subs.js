@@ -124,7 +124,7 @@ export function countSubs(files) {
  * masing-masing sebagai satu aliran (bukan satu permintaan per potongan seperti telegramReader). Dipakai untuk hardsub,
  * yang perlu seluruh isi video.
  */
-export async function telegramDownload(drive, f, file, { signal, streams = 4 } = {}) {
+export async function telegramDownload(drive, f, file, { signal, streams = 4, onBytes } = {}) {
   const REQ = 1024 * 1024;
   const docs = new Map(f.foreign ? [] : [[0, f.doc]]);
   const docOf = async (i, fresh = false) => {
@@ -135,6 +135,7 @@ export async function telegramDownload(drive, f, file, { signal, streams = 4 } =
     return m.media.document;
   };
   const fh = await fs.open(file, 'w');
+  let got = 0;
   try {
     let base = 0;
     for (let i = 0; i < f.parts.length; i++) {
@@ -159,6 +160,8 @@ export async function telegramDownload(drive, f, file, { signal, streams = 4 } =
               if (!u.length) break;
               await fh.write(u, 0, u.length, at + pos);
               pos += u.length;
+              got += u.length;
+              onBytes?.(got);
               t = 0;
               if (pos >= b) break;
             }
@@ -381,7 +384,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       if (exists(f, name)) { await drive.setMeta(f, { hs: 2 }).catch(() => {}); step('none', f.n); continue; }
       tell({ cur: { n: f.n, ph: 'hardsub' } });
       try {
-        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub'), fetchTo: drive.client ? (file) => telegramDownload(drive, f, file, { signal }) : null });
+        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub'), fetchTo: drive.client ? (file) => telegramDownload(drive, f, file, { signal, onBytes: (b) => prog(f.n, 'hardsub')(Math.min(0.99, b / f.s), 3) }) : null });
         hs.ocr += r.requests;
         Object.assign(S.hs, { found: r.found, lines: r.lines }); // angka baris video terakhir (tanpa nama), untuk kabar
         if (!r.text) {
