@@ -159,7 +159,8 @@ async function bandFrames(file, info, onFrame, signal) {
   signal?.addEventListener('abort', kill, { once: true });
   let err = '';
   ff.stderr.on('data', (c) => { if (err.length < 2000) err += c; });
-  const closed = new Promise((r) => ff.on('close', r));
+  // Tanpa penangan 'error' (mis. ffmpeg tidak ada), seluruh server ikut mati
+  const closed = new Promise((r) => { ff.on('close', r); ff.on('error', (e) => { err += e.message; r(-1); }); });
   const size = w * h;
   let buf = Buffer.alloc(0), i = 0;
   try {

@@ -261,9 +261,18 @@ export class Drive {
       if (!meta?.id) continue;
       if (meta.k === 'd') {
         if (!this.folders.has(meta.id)) { this.folders.set(meta.id, { id: meta.id, n: meta.n, p: meta.p || 'root', t: !!meta.t, msgId: m.id }); found++; }
-      } else if (meta.k === 'f' && m.media?.document && !this.files.has(meta.id) && !(meta.i > 0)) {
-        const c = meta.c || 1;
-        this.files.set(meta.id, { id: meta.id, parts: [{ i: 0, msgId: m.id, size: Number(m.media.document.size) }], n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c, m: meta.m || '', meta, doc: m.media.document, foreign: false, thumb: realThumb(m.media.document) || !!meta.tm, broken: c !== 1 });
+      } else if (meta.k === 'f' && m.media?.document) {
+        // File besar terdiri dari beberapa pesan: semua bagiannya dikumpulkan. Dulu hanya bagian pertama yang dicatat,
+        // jadi file utuh dari HP dikira sisa upload terputus (dan bisa ikut dibersihkan dropBroken).
+        const i = meta.i || 0;
+        let f = this.files.get(meta.id);
+        if (f && !f.late) continue; // sudah dikenal sejak load(), atau diunggah server sendiri
+        if (!f) this.files.set(meta.id, (f = { id: meta.id, parts: [], late: true }));
+        if (f.parts.some((p) => p.i === i)) continue;
+        f.parts.push({ i, msgId: m.id, size: Number(m.media.document.size) });
+        f.parts.sort((a, b) => a.i - b.i);
+        if (i === 0) Object.assign(f, { n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c: meta.c || 1, m: meta.m || '', meta, doc: m.media.document, foreign: false, thumb: realThumb(m.media.document) || !!meta.tm });
+        f.broken = f.n == null || f.parts.length !== (f.c || 1) || f.parts.some((p, k) => p.i !== k);
       }
     }
     this.topId = top;

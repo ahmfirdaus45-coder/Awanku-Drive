@@ -271,6 +271,7 @@ public class TdPlugin extends Plugin implements Td.Listener {
         long lastChange = System.currentTimeMillis();
         long lastEmit = 0;
         int kicks = 0;
+        long lastStart = System.currentTimeMillis();
         startDownload(id);
         while (true) {
             if (cancelled.contains(jid)) {
@@ -291,6 +292,10 @@ public class TdPlugin extends Plugin implements Td.Listener {
             if (done != lastDone) {
                 lastDone = done;
                 lastChange = now;
+            } else if (cur.local != null && !cur.local.isDownloadingActive && now - lastStart > 5_000) {
+                // Dihentikan pihak lain (mis. video yang sama diputar lalu ditutup): langsung dilanjutkan
+                lastStart = now;
+                startDownload(id);
             } else if (now - lastChange > 60_000) {
                 // Macet: mulai ulang unduhannya beberapa kali sebelum menyerah
                 if (++kicks > 3) throw new IOException("Unduhan dari Telegram macet, coba lagi");

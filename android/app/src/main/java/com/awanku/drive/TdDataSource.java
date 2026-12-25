@@ -57,6 +57,8 @@ final class TdDataSource extends BaseDataSource {
 
     private boolean resolved;
     private boolean useFallback;
+    /** Sumber lama sedang dipakai untuk bacaan yang terbuka sekarang. */
+    private boolean viaFallback;
     @Nullable private Uri uri;
     private boolean opened;
     private long pos;
@@ -105,7 +107,8 @@ final class TdDataSource extends BaseDataSource {
                 useFallback = true;
             }
         }
-        if (useFallback) return fallback.open(spec);
+        viaFallback = useFallback;
+        if (viaFallback) return fallback.open(spec);
         transferInitializing(spec);
         if (spec.position > total) {
             throw new DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE);
@@ -125,10 +128,22 @@ final class TdDataSource extends BaseDataSource {
 
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
-        if (useFallback) return fallback.read(buffer, offset, length);
+        if (viaFallback) return fallback.read(buffer, offset, length);
         if (length == 0) return 0;
         if (pos >= end) return C.RESULT_END_OF_INPUT;
-        if (buf == null || pos < bufStart || pos >= bufStart + buf.length) fill();
+        if (buf == null || pos < bufStart || pos >= bufStart + buf.length) {
+            try {
+                fill();
+            } catch (InterruptedIOException e) {
+                throw e;
+            } catch (IOException e) {
+                // TDLib tidak bisa memberi data di titik ini: pemutar akan membuka ulang dari posisi yang sama,
+                // dan bukaan berikutnya memakai sumber lama (lewat aplikasi web)
+                Log.w(TAG, "pindah ke sumber lama: " + e.getMessage());
+                useFallback = true;
+                throw e;
+            }
+        }
         int at = (int) (pos - bufStart);
         int n = (int) Math.min(Math.min(length, buf.length - at), end - pos);
         System.arraycopy(buf, at, buffer, offset, n);
@@ -231,12 +246,13 @@ final class TdDataSource extends BaseDataSource {
     @Nullable
     @Override
     public Uri getUri() {
-        return useFallback ? fallback.getUri() : uri;
+        return viaFallback ? fallback.getUri() : uri;
     }
 
     @Override
     public void close() throws IOException {
-        if (useFallback) {
+        if (viaFallback) {
+            viaFallback = false;
             fallback.close();
             return;
         }
