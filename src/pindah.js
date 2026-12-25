@@ -235,7 +235,7 @@ export function openPindah(h) {
       ${pct != null && j.st === 'jalan' ? `<p class="pm">Total: ${pct}%</p>` : ''}
       ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
       ${j.st !== 'antre' ? partsLine(v.parts) : ''}
-      ${errs ? `<details><summary>File yang gagal</summary><ul>${errs}</ul></details>` : ''}
+      ${errs ? `<details data-k="er-${esc(String(j.msgId))}"><summary>File yang gagal</summary><ul>${errs}</ul></details>` : ''}
       ${j.notes?.length ? `<p class="pm">${esc(j.notes.join(' '))}</p>` : ''}
       <div class="pacts">${acts.join('')}</div></div>`;
   }
@@ -269,6 +269,28 @@ export function openPindah(h) {
     if (d) subOpen = d.open;
     const h2 = subCard();
     if (el._h !== h2) { el._h = h2; el.innerHTML = h2; }
+  };
+
+  // Daftar pemindahan digambar ulang tiap beberapa detik: rincian "File yang gagal" yang sedang dibuka
+  // tetap terbuka, dan posisi gulirnya (di dalam rincian maupun di dialog) tidak melompat.
+  const paintList = (list) => {
+    const html = jobs.length ? jobs.map(jobCard).join('') : '<p class="pnote empty">Belum ada pemindahan.</p>';
+    if (list._h === html) return;
+    const open = new Map();
+    list.querySelectorAll('details[data-k]').forEach((d) => { if (d.open) open.set(d.dataset.k, d.querySelector('ul')?.scrollTop || 0); });
+    const box = list.closest('.dlg');
+    const top = box ? box.scrollTop : 0;
+    list._h = html;
+    list.innerHTML = html;
+    if (open.size) {
+      list.querySelectorAll('details[data-k]').forEach((d) => {
+        if (!open.has(d.dataset.k)) return;
+        d.open = true;
+        const u = d.querySelector('ul');
+        if (u) u.scrollTop = open.get(d.dataset.k);
+      });
+    }
+    if (box && box.scrollTop !== top) box.scrollTop = top;
   };
 
   function renderMain() {
@@ -376,7 +398,7 @@ export function openPindah(h) {
     if (!alive) return;
     if (view === 'main' && jobs.some((j) => j.st === 'jalan')) {
       const list = body()?.querySelector('#plist');
-      if (list && !list.contains(document.activeElement)) list.innerHTML = jobs.map(jobCard).join('');
+      if (list && !list.contains(document.activeElement)) paintList(list);
     }
     setTimeout(paintJobs, 1000);
   };
@@ -392,7 +414,7 @@ export function openPindah(h) {
       if (view === 'main') {
         const list = body().querySelector('#plist');
         const sl = body().querySelector('.pwarn, .pok, .pnote');
-        if (list) list.innerHTML = jobs.length ? jobs.map(jobCard).join('') : '<p class="pnote empty">Belum ada pemindahan.</p>';
+        if (list) paintList(list);
         paintSub();
         if (sl && sl.parentElement === body()) sl.outerHTML = serverLine();
         const go = body().querySelector('#pgo');
