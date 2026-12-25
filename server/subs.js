@@ -158,14 +158,16 @@ export async function readText(drive, f) {
  * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
  * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, onStatus, claudeOnly = () => false }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, onStatus, claudeOnly = () => false, scope = () => true }) {
   const t0 = Date.now();
   const left = () => budget - (Date.now() - t0);
   const ocrOn = typeof translate.ocr === 'function';
-  const jobs = plan([...drive.files.values()]);
-  const imgCount = ocrOn ? planImages([...drive.files.values()]).filter((f) => !claudeOnly(f)).length : 0;
+  // Hanya video di dalam wilayah yang dipilih (folder AniDrive); subtitel di sebelahnya ada di folder yang sama
+  const pool = () => [...drive.files.values()].filter(scope);
+  const jobs = plan(pool());
+  const imgCount = ocrOn ? planImages(pool()).filter((f) => !claudeOnly(f)).length : 0;
   // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir
-  const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs([...drive.files.values()]), cur: null, last: [], why: '' };
+  const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs(pool()), cur: null, last: [], why: '' };
   const tell = (p = {}) => { Object.assign(S, p); onStatus?.({ ...S, last: [...S.last] }); };
   const step = (kind, n) => { // satu video beres: dibuat / tanpa subtitle / gagal
     S[kind]++;
@@ -234,7 +236,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   }
   const img = { done: 0, none: 0, failed: 0, left: 0, ocr: 0 };
   if (ocrOn) {
-    const ij = planImages([...drive.files.values()]).filter((f) => !claudeOnly(f)); // termasuk yang baru ditandai tanpa subtitel teks di run ini; kategori Claude dibaca Claude
+    const ij = planImages(pool()).filter((f) => !claudeOnly(f)); // termasuk yang baru ditandai tanpa subtitel teks di run ini; kategori Claude dibaca Claude
     tell({ tot: S.i + (jobs.length - k + wait) + ij.length, cur: null });
     let i = 0;
     for (; i < ij.length; i++) {
@@ -276,7 +278,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   }
   await fs.rm(work, { recursive: true, force: true });
   const rest = jobs.length - k + wait + img.left;
-  tell({ ...countSubs([...drive.files.values()]), st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
+  tell({ ...countSubs(pool()), st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
   return { done, none, failed, left: jobs.length - k + wait, stopped, img, status: S };
 }
 

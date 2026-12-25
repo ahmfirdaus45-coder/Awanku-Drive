@@ -66,3 +66,20 @@ test('Gemini melewati kategori Claude: subtitle asing diantrekan (cq), bukan dit
   assert.equal(files.get('v1').meta.cq, 1);
   assert.equal(calls, 1);
 });
+
+test('wilayah subtitle: video di luar folder AniDrive tidak disentuh', async () => {
+  const srt = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:02,000\nHello there\n\n2\n00:00:03,000 --> 00:00:04,000\nHow are you?\n\n3\n00:00:05,000 --> 00:00:06,000\nYou and me, it is the one we have.\n');
+  const doc = (id) => ({ id, accessHash: 1, fileReference: Buffer.alloc(0), size: srt.length, dcId: 2 });
+  const F = new Map([...folders, ['bk', { id: 'bk', n: 'Cadangan', p: 'root' }]]);
+  const files = new Map([
+    ['v1', { id: 'v1', n: 'Ep 01.mp4', p: 'h', s: 10, meta: {}, parts: [] }],
+    ['s1', { id: 's1', n: 'Ep 01.en.srt', p: 'h', s: srt.length, meta: {}, parts: [{ i: 0, msgId: 1, size: srt.length }], doc: doc(1) }],
+    ['v2', { id: 'v2', n: 'Ep 01.mp4', p: 'bk', s: 10, meta: {}, parts: [] }],
+    ['s2', { id: 's2', n: 'Ep 01.en.srt', p: 'bk', s: srt.length, meta: {}, parts: [{ i: 0, msgId: 2, size: srt.length }], doc: doc(2) }],
+  ]);
+  const ups = [];
+  const drive = { files, folders: F, client: { iterDownload: async function* () { yield Buffer.from(srt); } }, setMeta: async (f, m) => { f.meta = { ...f.meta, ...m }; }, uploadFile: async (file, o) => { ups.push(o.parent); return {}; } };
+  const translate = async ({ lines }) => ({ t: lines.map((l) => 'ID ' + l) });
+  await translateAll(drive, { budget: 60000, translate, log: () => {}, gap: 0, work: '/tmp/awk-test-scope', scope: categoryOf(drive, /^\s*(anidrive)\s*$/i) });
+  assert.deepEqual(ups, ['h']);
+});
