@@ -146,3 +146,17 @@ test('hardsub: telegramDownload membagi potongan ke beberapa jalur dan menyusun 
   assert.deepEqual([...used].sort(), ['a', 'b']);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('hardsub: OCR Gemini mendahulukan Flash Lite', async () => {
+  const { makeGemini } = await import('../api/_gemini.js');
+  const called = [];
+  const fetchFn = async (url) => {
+    if (url.includes('/models?')) return { ok: true, json: async () => ({ models: ['gemini-3.6-flash', 'gemini-3.6-flash-lite', 'gemini-3.5-flash-lite'].map((n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] })) }) };
+    called.push(url.match(/models\/([^:]+):/)[1]);
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"t":["a","b"]}' }] } }] }) };
+  };
+  const g = makeGemini({ key: 'k', fetchFn });
+  const r = await g.ocr([new Uint8Array(1), new Uint8Array(1)]);
+  assert.deepEqual(r.t, ['a', 'b']);
+  assert.equal(called[0], 'gemini-3.6-flash-lite');
+});

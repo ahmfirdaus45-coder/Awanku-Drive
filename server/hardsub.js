@@ -214,7 +214,7 @@ export async function hardsubLines(file, { signal } = {}) {
  * Baca hardsub satu video: unduh, cari baris-barisnya, OCR. ocr(pngs) -> { t: [...] }. Hasil
  * { text (SRT), lines, requests, found } ; text kosong kalau tidak ada tulisan subtitel yang terbaca.
  */
-export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_BATCH, onProg, fetchTo = null, onFound } = {}) {
+export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_BATCH, onProg, fetchTo = null, onFound, ocrParallel = 3 } = {}) {
   await fsp.mkdir(work, { recursive: true });
   const file = path.join(work, 'hardsub-video');
   try {
@@ -231,15 +231,22 @@ export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_B
     if (minutes > 1 && lines.length > minutes * 45) throw new Error(`terlalu banyak baris terdeteksi (${lines.length} dalam ${Math.round(minutes)} menit)`);
     if (lines.length < 5) return { text: '', lines: 0, requests: 0, found: lines.length };
     const texts = new Array(lines.length).fill('');
-    let requests = 0;
-    for (let i = 0; i < lines.length; i += batch) {
-      if (signal?.aborted) throw new Error('CANCELLED');
-      const part = lines.slice(i, i + batch);
-      const j = await ocr(part.map((l) => linePng(l, w, h)));
-      requests++;
-      (j?.t || []).forEach((t, k) => { texts[i + k] = t; });
-      onProg?.(2 + Math.min(i + batch, lines.length) / lines.length * 0.99, 3);
-    }
+    let requests = 0, doneN = 0, next = 0;
+    // Beberapa permintaan sekaligus: satu permintaan 40 gambar bisa makan semenit lebih
+    const worker = async () => {
+      while (next < lines.length) {
+        if (signal?.aborted) throw new Error('CANCELLED');
+        const i = next;
+        next += batch;
+        const part = lines.slice(i, i + batch);
+        const j = await ocr(part.map((l) => linePng(l, w, h)));
+        requests++;
+        (j?.t || []).forEach((t, k) => { texts[i + k] = t; });
+        doneN += part.length;
+        onProg?.(2 + (doneN / lines.length) * 0.99, 3);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, ocrParallel) }, worker));
     const merged = mergeLines(lines.map((l, k) => ({ a: l.a, b: l.b, t: texts[k] })));
     if (merged.length < 5) return { text: '', lines: 0, requests, found: lines.length };
     return { text: buildSrt(merged, merged.map((l) => l.t)), lines: merged.length, requests, found: lines.length };
