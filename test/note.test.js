@@ -9,6 +9,16 @@ test('noteName: tambah .txt, buang karakter terlarang', () => {
   assert.equal(noteName('a/b:c'), 'a b c.txt');
 });
 
+test('noteName: judul angka bertitik tetap .txt supaya bisa diubah lagi', () => {
+  for (const t of ['Harga 10.000', 'Rapat 25.12', 'Versi 1.2', 'foto.jpg', 'laporan.pdf']) {
+    const n = noteName(t);
+    assert.equal(n, t + '.txt');
+    assert.ok(canEditText({ k: 'file', n, s: 10 }));
+  }
+  assert.equal(noteName('data.JSON'), 'data.JSON');
+  assert.equal(noteName('.md'), '.md.txt');
+});
+
 test('nameFromText: baris pertama yang berisi', () => {
   assert.equal(nameFromText('\n\n  # Daftar tugas  \nisi'), 'Daftar tugas');
   assert.equal(nameFromText(''), '');
