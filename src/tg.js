@@ -248,10 +248,11 @@ export async function uploadFile(file, parent, { jobId, resume, onProg, onState,
   const thumb = resume?.piecesDone ? null : await makeThumb(file, mime).catch(() => null);
   // APK: file dari HP diunggah lewat mesin Telegram native (TDLib) kalau sudah siap
   if (file.shared) {
-    const { tdUpload } = await import('./tdnative.js');
+    const { tdUpload, tdTrack } = await import('./tdnative.js');
     let r = null;
     try {
-      r = await tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState });
+      // tdTrack: alasan beralih ke cara lama dicatat untuk Pengaturan > Mesin Telegram native
+      r = await tdTrack(tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState }), 'upload');
     } catch (e) {
       // e.sent: file sudah (atau mungkin sudah) terkirim lewat mesin native. Jangan diunggah ulang lewat cara lama
       // (file jadi dobel); job dibiarkan gagal, "Lanjutkan" memeriksa channel dulu.

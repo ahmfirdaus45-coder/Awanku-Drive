@@ -37,9 +37,13 @@ tg.on('authLost', async () => {
 // "Menghubungkan ke Telegram…" menunggu tiga kali bolak-balik ke server sebelum satu file pun tampil.
 const hasListCache = () => { try { return (localStorage.getItem('awk_list') || '').length > 2; } catch { return false; } };
 let driveShown = false;
+// Login mesin native (TDLib) ikut dikeluarkan. Tidak menghambat: di web tidak ada TDLib, dan paling lama ditunggu 5 detik.
+const tdOut = () => Promise.race([
+  import('./tdnative.js').then((m) => m.tdLogout()).catch(() => {}),
+  new Promise((r) => setTimeout(r, 5000)),
+]);
 const onLogout = async () => {
-  // Login mesin native (TDLib) ikut dikeluarkan
-  await import('./tdnative.js').then((m) => m.tdLogout()).catch(() => {});
+  await tdOut();
   await tg.logout(); clearLock(); location.reload();
 };
 function showDrive() {
@@ -148,6 +152,12 @@ function login() {
 }
 
 // Kunci aplikasi (PIN/sidik jari) menutupi layar sebelum apa pun tampil. Lupa PIN = keluar dari akun.
-initLock({ onForgot: async () => { try { await tg.logout(); } catch { await tg.forgetLogin().catch(() => {}); } location.reload(); } });
+initLock({
+  onForgot: async () => {
+    try { await tdOut(); } catch {}
+    try { await tg.logout(); } catch { await tg.forgetLogin().catch(() => {}); }
+    location.reload();
+  },
+});
 boot();
 
