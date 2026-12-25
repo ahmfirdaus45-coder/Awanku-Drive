@@ -64,3 +64,8 @@ test('pemutar musik layar penuh: dikecilkan dulu, musik tetap jalan di pemutar m
   assert.equal(at({ mus: false, folder: 'f1' }), 'up');
   assert.equal(backStep({ ...base, lock: true, mus: true }), 'lock');
 });
+
+test('riwayat pencarian ditutup sebelum mode pilih dan pencarian', () => {
+  assert.equal(backStep({ qh: true, sel: 2, q: 'x', tab: 'home', folder: 'root' }), 'qh');
+  assert.equal(backStep({ qh: true, jobs: true }), 'jobs');
+});

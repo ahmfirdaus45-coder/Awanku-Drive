@@ -792,8 +792,20 @@ export function startDrive(root, { onLogout }) {
   let kbdNav = false;
   document.addEventListener('keydown', (e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey) kbdNav = true; }, true);
   document.addEventListener('pointerdown', () => { kbdNav = false; }, true);
+  // Yang difokus sebelum dialog/pratinjau dibuka. Kalau kartunya sempat digambar ulang (ganti nama, bintang, pindah),
+  // elemen lama sudah lepas dari halaman: fokus ke tombol ⋮ atau kartu item yang sama di daftar baru.
+  const retOf = (el) => (el ? { el, id: el.closest?.('#out [data-id]')?.dataset.id || null, m: el.dataset?.m || null } : null);
+  function refocus(r) {
+    if (!r) return false;
+    let t = r.el?.isConnected && r.el.offsetParent !== null ? r.el : null;
+    if (!t && r.m) t = $('#out').querySelector(`[data-m="${CSS.escape(r.m)}"]`);
+    if (!t && r.id) t = cardEl(r.id);
+    if (!t) return false;
+    t.focus?.({ preventScroll: !kbdNav });
+    return true;
+  }
   const showOv = () => {
-    if (ov.hidden) ovRet = document.activeElement;
+    if (ov.hidden) ovRet = retOf(document.activeElement);
     else ov._onClose = null; // dialog sebelumnya diganti tanpa ditutup: langkah batalnya tidak berlaku lagi
     ov.hidden = false;
     const d = ov.firstElementChild;
@@ -821,8 +833,7 @@ export function startDrive(root, { onLogout }) {
     const onClose = ov._onClose;
     ov._onClose = null;
     ov.hidden = true; ov.innerHTML = ''; ov.className = 'ov'; delete ov.dataset.dlg;
-    if (ovRet?.isConnected && ovRet.offsetParent !== null) ovRet.focus?.();
-    else if (!$('#pv').hidden) $('#pvx').focus();
+    if (!refocus(ovRet) && !$('#pv').hidden) $('#pvx').focus();
     ovRet = null;
     // File dari menu Bagikan yang masuk saat catatan terbuka
     if (guarded && shareReady && pendingShare.length) setTimeout(() => shareDlg(pendingShare.splice(0)), 0);
@@ -2678,7 +2689,7 @@ export function startDrive(root, { onLogout }) {
     pvStar();
     const b = $('#pvb');
     const k = kind(it);
-    if ($('#pv').hidden) pvRet = document.activeElement;
+    if ($('#pv').hidden) pvRet = retOf(document.activeElement);
     $('#pv').hidden = false;
     if (!$('#pv').contains(document.activeElement)) $('#pvx').focus();
     const pi = pvList.findIndex((x) => x.id === it.id);
@@ -2936,7 +2947,7 @@ export function startDrive(root, { onLogout }) {
     clearPv();
     $('#pv').hidden = true;
     cur = null;
-    if (pvRet?.isConnected) pvRet.focus?.();
+    refocus(pvRet);
     pvRet = null;
   }
   $('#pvp').onclick = () => pvStep(-1);
@@ -3372,9 +3383,10 @@ export function startDrive(root, { onLogout }) {
     const step = backStep({
       lock: isLocked(), ask: !!document.querySelector('.lk-ask'),
       ov: !ov.hidden, mus: !!music?.isOpen(), set: !$('#set').hidden, pv: !$('#pv').hidden, jobs: !$('#up').hidden && !upMin,
-      sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder,
+      sel: sel.size, q: st.q, type: st.type, tab: st.tab, folder: st.folder, qh: !$('#qh').hidden,
     });
-    if (step === 'ask') document.querySelector('.lk-ask')?.remove();
+    if (step === 'qh') { $('#qh').hidden = true; $('#q').blur(); }
+    else if (step === 'ask') document.querySelector('.lk-ask')?.remove();
     else if (step === 'ov') { if (!ov._guard?.()) close(); }
     else if (step === 'mus') music.back();
     else if (step === 'set') closeSet();
