@@ -75,7 +75,8 @@ export function stats(files, inCat) {
  * Kumpulkan pekerjaan Claude: video kategori itu yang ditandai antre (meta cq) atau punya subtitel gambar yang
  * belum dibaca. Hasil { stats, jobs: [{ id, kind: 'text'|'image', ... }] } (maks `max` video, sampai `bytes`).
  */
-export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 1024 * 1024, signal, log = console.log, readText, scope = () => true }) {
+export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 1024 * 1024, signal, log = console.log, readText, scope = () => true, budget = 15 * 60 * 1000 }) {
+  const t0 = Date.now();
   const files = [...drive.files.values()].filter(scope);
   const live = files.filter((f) => !f.broken && !f.t && f.n && VIDEO.test(f.n) && inCat(f));
   const byParent = new Map();
@@ -83,16 +84,19 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
   // Yang belum pernah dicek juga diambil (tidak menunggu putaran Gemini menandainya): subtitel teks yang sudah
   // Indonesia dilewati di sini, karena putaran Gemini mengeluarkannya sendiri tanpa penerjemah
   const fresh = new Set(plan(files).map((j) => j.f.id));
+  // Yang sudah pasti ada isinya didahulukan: antre Claude, lalu subtitel gambar, lalu yang belum dicek
+  const rank = (f) => (f.meta?.cq === 1 ? 0 : fresh.has(f.id) ? 2 : 1);
   const need = live.filter((f) => {
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((x) => x.lang === 'id')) return false;
     const m = f.meta || {};
     return m.cq === 1 || fresh.has(f.id) || (m.sb === 1 && !m.si && (m.sf || 0) < 3 && /\.mkv$/i.test(f.n));
-  }).sort((a, b) => String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
+  }).sort((a, b) => rank(a) - rank(b) || String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
   const jobs = [];
   let size = 0;
   for (const f of need) {
     if (jobs.length >= max || size >= bytes || signal?.aborted) break;
+    if (jobs.length && Date.now() - t0 > budget) break; // kiriman tidak ditahan lama; sisanya di kiriman berikutnya
     const title = f.n.replace(/\.[^.]+$/, '');
     try {
       if (f.meta?.cq === 1 || fresh.has(f.id)) {
@@ -103,7 +107,8 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
           for (const s of subs) { const sf = drive.files.get(s.item.id); if (sf && sf.s <= SUB_MAX) L.push({ ...s, text: await readText(sf) }); }
           src = pickSource(L);
         } else src = await embeddedText(f.n, reader(f), f.s, { signal });
-        if (!src || src.indo) continue;
+        if (!src) { if (!subs.length) await drive.setMeta(f, { sb: 1, sv: 2 }).catch(() => {}); continue; } // tidak ada subtitel teks: jangan dibaca lagi
+        if (src.indo) continue; // sudah Indonesia: dikeluarkan putaran biasa tanpa penerjemah
         if (f.meta?.cq !== 1) await drive.setMeta(f, { cq: 1 }).catch(() => {});
         jobs.push({ id: f.id, kind: 'text', title, ext: src.ext, lang: src.lang, text: src.text });
         size += src.text.length;
