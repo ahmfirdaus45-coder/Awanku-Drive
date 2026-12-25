@@ -253,10 +253,14 @@ export async function uploadFile(file, parent, { jobId, resume, onProg, onState,
     try {
       r = await tdUpload({ file, parent, mime, name, thumb, resume, jobId, onProg, onState });
     } catch (e) {
-      if (e?.message === 'CANCELLED') throw e;
+      // e.sent: file sudah (atau mungkin sudah) terkirim lewat mesin native. Jangan diunggah ulang lewat cara lama
+      // (file jadi dobel); job dibiarkan gagal, "Lanjutkan" memeriksa channel dulu.
+      if (e?.message === 'CANCELLED' || e?.sent) throw e;
       console.warn('upload native gagal, pakai cara lama', e);
     }
     if (r) return r;
+    // Pindah ke cara lama: lanjutan berikutnya juga lewat cara lama
+    if (resume?.td) { const { td, ...rest } = resume; resume = rest; }
   }
   const onP = (d) => { if (d.jobId === jobId) onProg?.(d.p); };
   const onS = (d) => { if (d.jobId === jobId) onState?.(d.st); };
