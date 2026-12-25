@@ -221,7 +221,9 @@ export class Drive {
   async load(second = null) {
     this.folders.clear();
     this.files.clear();
-    for (const m of await this.allMessages(second)) {
+    const all = await this.allMessages(second);
+    this.topId = all.reduce((a, m) => Math.max(a, m.id || 0), 0);
+    for (const m of all) {
       const meta = parseMeta(m.message);
       if (!meta?.id) continue;
       if (meta.k === 'd') {
@@ -241,6 +243,46 @@ export class Drive {
     }
     const rusak = [...this.files.values()].filter((f) => f.broken).length;
     this.log(`Isi Drive: ${this.folders.size} folder, ${this.files.size} file${rusak ? `, ${rusak} belum utuh` : ''}`);
+  }
+
+  /**
+   * Baca pesan yang masuk sesudah load(): folder dan file baru dari aplikasi. Run server bisa hidup berjam-jam
+   * (menerjemahkan subtitle sambil menunggu antrean), jadi folder yang baru dibuat di HP belum ada di daftarnya.
+   * Hasil: jumlah folder baru yang dikenali.
+   */
+  async catchUp() {
+    let found = 0, top = this.topId || 0;
+    const ms = [];
+    for await (const m of this.client.iterMessages(this.peer, { minId: this.topId || 0, limit: 3000 })) ms.push(m);
+    // Lama ke baru, supaya urutan sama seperti saat memuat (pesan pertama untuk satu id yang dipakai)
+    for (const m of ms.reverse()) {
+      top = Math.max(top, m.id);
+      const meta = parseMeta(m.message);
+      if (!meta?.id) continue;
+      if (meta.k === 'd') {
+        if (!this.folders.has(meta.id)) { this.folders.set(meta.id, { id: meta.id, n: meta.n, p: meta.p || 'root', t: !!meta.t, msgId: m.id }); found++; }
+      } else if (meta.k === 'f' && m.media?.document && !this.files.has(meta.id) && !(meta.i > 0)) {
+        const c = meta.c || 1;
+        this.files.set(meta.id, { id: meta.id, parts: [{ i: 0, msgId: m.id, size: Number(m.media.document.size) }], n: meta.n, p: meta.p || 'root', s: meta.s || 0, t: !!meta.t, c, m: meta.m || '', meta, doc: m.media.document, foreign: false, thumb: realThumb(m.media.document) || !!meta.tm, broken: c !== 1 });
+      }
+    }
+    this.topId = top;
+    return found;
+  }
+
+  /** Folder dengan id ini, dibaca ulang dari Telegram kalau belum dikenal atau statusnya mungkin sudah berubah. */
+  async folderNow(id) {
+    let f = this.folders.get(id);
+    if (!f) { await this.catchUp().catch(() => 0); f = this.folders.get(id); }
+    if (f?.msgId) {
+      // Folder bisa dipindah, diganti nama, atau dibuang ke Sampah dari HP sesudah run ini memuat Drive
+      try {
+        const [m] = await this.client.getMessages(this.peer, { ids: [f.msgId] });
+        const meta = parseMeta(m?.message);
+        if (meta?.id === id) Object.assign(f, { n: meta.n, p: meta.p || 'root', t: !!meta.t });
+      } catch {}
+    }
+    return f || null;
   }
 
   /** Ubah metadata bagian pertama file (nama, tipe, gambar kecil) tanpa mengunggah ulang. */

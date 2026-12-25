@@ -203,7 +203,17 @@ async function processJob(drive, d) {
   // Sisa arsip dari pemindahan sebelumnya di run yang sama
   for (const x of ['vol', 'isi']) await fs.rm(path.join(WORK, x), { recursive: true, force: true });
 
-  const dest0 = d.p && d.p !== 'root' && drive.folders.get(d.p) && !drive.folders.get(d.p).t ? d.p : 'root';
+  // Folder tujuan dibaca ulang: run bisa sudah berjam-jam hidup, sedangkan foldernya baru dibuat atau diubah di HP.
+  // Dulu folder yang tidak dikenal diam-diam diganti Drive Saya, jadi file "nyasar" ke akar.
+  const baru = drive.catchUp ? await drive.catchUp().catch(() => 0) : 0;
+  if (baru) log(`${baru} folder baru dari aplikasi dikenali`);
+  let dest0 = 'root';
+  if (d.p && d.p !== 'root') {
+    const tf = drive.folderNow ? await drive.folderNow(d.p) : drive.folders.get(d.p);
+    if (!tf) return failJob(job, d, `Folder tujuan "${d.where || 'yang dipilih'}" tidak ditemukan (mungkin sudah dihapus). Pilih folder lain lalu tempel ulang link-nya.`);
+    if (tf.t || inTrash(drive, tf)) return failJob(job, d, `Folder tujuan "${d.where || tf.n}" ada di Sampah. Pulihkan foldernya atau pilih folder lain, lalu tempel ulang link-nya.`);
+    dest0 = d.p;
+  }
   const folderCache = new Map();
   const folderFor = async (base, rel) => {
     let cur = base;
@@ -547,6 +557,28 @@ async function processJob(drive, d) {
   d.t1 = Date.now();
   await job.save(true);
   return d.st;
+}
+
+/** Pemindahan tidak bisa dimulai sama sekali (mis. folder tujuan hilang): tandai gagal dengan alasan yang jelas. */
+async function failJob(job, d, msg) {
+  log('Gagal:', bersih(msg.replace(/"[^"]*"/g, '"…"')));
+  d.cur = null;
+  d.er = [{ n: 'Folder tujuan', e: msg.slice(0, 200) }];
+  d.nf = 1;
+  d.st = 'gagal';
+  d.t1 = Date.now();
+  await job.save(true);
+  return 'gagal';
+}
+
+/** Ada folder induk (sampai akar) yang sudah dibuang ke Sampah? */
+function inTrash(drive, f) {
+  const seen = new Set();
+  for (let p = f.p; p && p !== 'root' && !seen.has(p); p = drive.folders.get(p)?.p) {
+    seen.add(p);
+    if (drive.folders.get(p)?.t) return true;
+  }
+  return false;
 }
 
 // ---------- utama ----------
