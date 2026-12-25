@@ -819,15 +819,23 @@ async function uploadVia(drive, file, opts) {
  *   "simpan <kunci publik> [maks]" : unggah hasil Claude dari branch claude-subs, lalu kumpulkan kiriman berikutnya.
  */
 async function claudeOps(drive, inCat) {
-  const [cmd, pub, max] = String(env.AWK_CLAUDE || '').trim().split(/\s+/);
+  let [cmd, pub, max] = String(env.AWK_CLAUDE || '').trim().split(/\s+/);
+  let req = '';
+  // Tanpa input workflow: permintaan dibaca dari branch claude-subs (minta.json), jadi run mana pun (jadwal, dari
+  // aplikasi, atau dari sesi lain) ikut melayani; yang sudah dilayani ditandai di kiriman.json
+  if (!cmd) {
+    const m = await readBranchFile('minta.json').catch(() => null);
+    if (!m) return;
+    const want = JSON.parse(m);
+    const sent = await readBranchFile('kiriman.json').then((t) => JSON.parse(t).req, () => '');
+    if (!want.id || want.id === sent) return;
+    ({ mode: cmd, pub, max } = want);
+    req = want.id;
+  }
   if (!cmd || !['ambil', 'simpan'].includes(cmd) || !pub) return;
   const key = exchangeKey(env.AWK_TG_SESSION);
   if (cmd === 'simpan') {
-    const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/hasil.enc?ref=claude-subs`, {
-      headers: { Accept: 'application/vnd.github.raw+json', Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'X-GitHub-Api-Version': '2022-11-28' },
-    });
-    if (!r.ok) throw new Error(`hasil Claude tidak terbaca (${r.status})`);
-    const results = unseal(await r.text(), key);
+    const results = unseal(await readBranchFile('hasil.enc'), key);
     const work = path.join(WORK, 'claude');
     await fs.mkdir(work, { recursive: true });
     await store(drive, results, {
@@ -841,11 +849,20 @@ async function claudeOps(drive, inCat) {
   }
   const got = await collect(drive, { inCat, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
   log(`Claude: ${got.jobs.length} video dikirim (${got.jobs.filter((j) => j.kind === 'image').length} subtitle gambar), ${got.left} menunggu kiriman berikutnya. Ringkasan: ${JSON.stringify(got.stats)}`);
-  const body = JSON.stringify(wrapFor(pub, key, got));
+  const body = JSON.stringify({ ...wrapFor(pub, key, got), req });
   await fs.writeFile(path.join(WORK, 'claude-ambil.json'), body);
   // Langsung ke branch claude-subs juga, supaya sesi Claude tidak menunggu run ini selesai (run bisa tetap menyala
   // berjam-jam melayani pemindahan); artifact di akhir run jadi cadangan
   await pushBranchFile('kiriman.json', body, `Kiriman subtitle untuk Claude (${got.jobs.length} video)`).catch((e) => log('Kiriman ke branch claude-subs gagal:', e.message));
+}
+
+/** Baca satu file di branch claude-subs. */
+async function readBranchFile(name) {
+  const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPOSITORY}/contents/${name}?ref=claude-subs`, {
+    headers: { Accept: 'application/vnd.github.raw+json', Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'X-GitHub-Api-Version': '2022-11-28' },
+  });
+  if (!r.ok) throw new Error(`${name} tidak terbaca (${r.status})`);
+  return r.text();
 }
 
 /** Tulis satu file di branch claude-subs lewat API GitHub (token run, izin contents: write). */
