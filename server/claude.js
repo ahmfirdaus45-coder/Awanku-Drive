@@ -12,6 +12,7 @@ import { findSubs, SUB_MAX } from '../src/subs.js';
 import { pickSource, targetName, keepFile } from '../src/subtr.js';
 import { embeddedText } from '../src/mp4sub.js';
 import { imageFrames } from './imgsub.js';
+import { plan } from './subs.js';
 
 const VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv|flv)$/i;
 
@@ -79,11 +80,14 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
   const live = files.filter((f) => !f.broken && !f.t && f.n && VIDEO.test(f.n) && inCat(f));
   const byParent = new Map();
   for (const f of files.filter((x) => !x.broken && !x.t && x.n)) { const l = byParent.get(f.p) || []; l.push(asItem(f)); byParent.set(f.p, l); }
+  // Yang belum pernah dicek juga diambil (tidak menunggu putaran Gemini menandainya): subtitel teks yang sudah
+  // Indonesia dilewati di sini, karena putaran Gemini mengeluarkannya sendiri tanpa penerjemah
+  const fresh = new Set(plan(files).map((j) => j.f.id));
   const need = live.filter((f) => {
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((x) => x.lang === 'id')) return false;
     const m = f.meta || {};
-    return m.cq === 1 || (m.sb === 1 && !m.si && (m.sf || 0) < 3 && /\.mkv$/i.test(f.n));
+    return m.cq === 1 || fresh.has(f.id) || (m.sb === 1 && !m.si && (m.sf || 0) < 3 && /\.mkv$/i.test(f.n));
   }).sort((a, b) => String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
   const jobs = [];
   let size = 0;
@@ -91,7 +95,7 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
     if (jobs.length >= max || size >= bytes || signal?.aborted) break;
     const title = f.n.replace(/\.[^.]+$/, '');
     try {
-      if (f.meta?.cq === 1) {
+      if (f.meta?.cq === 1 || fresh.has(f.id)) {
         let src = null;
         const subs = findSubs(asItem(f), byParent.get(f.p) || []);
         if (subs.length) {
@@ -99,7 +103,8 @@ export async function collect(drive, { inCat, reader, max = 20, bytes = 40 * 102
           for (const s of subs) { const sf = drive.files.get(s.item.id); if (sf && sf.s <= SUB_MAX) L.push({ ...s, text: await readText(sf) }); }
           src = pickSource(L);
         } else src = await embeddedText(f.n, reader(f), f.s, { signal });
-        if (!src) continue;
+        if (!src || src.indo) continue;
+        if (f.meta?.cq !== 1) await drive.setMeta(f, { cq: 1 }).catch(() => {});
         jobs.push({ id: f.id, kind: 'text', title, ext: src.ext, lang: src.lang, text: src.text });
         size += src.text.length;
       } else {

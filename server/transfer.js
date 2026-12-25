@@ -683,7 +683,7 @@ async function main() {
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   let bgDone = false;
-  const bg = Promise.all([tidying, subbing.then(() => claudeOps(drive, inClaude, inScope)).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
+  const bg = Promise.all([tidying, subbing, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
   const turn = runQueue();
   let chained = false;
   let idleLogged = false;
