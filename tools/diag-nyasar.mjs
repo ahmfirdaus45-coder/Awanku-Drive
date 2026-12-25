@@ -33,6 +33,18 @@ for (const f of root) {
   if (st === 'pindah') plan.push([f, dests[0]]);
 }
 jobs.forEach((j, i) => console.log(`#${i} buat ${iso(j.t)} ${iso(j.t0)}..${iso(j.t1)} st=${j.st} tujuan=${!j.p || j.p === 'root' ? 'akar' : ok(j.p) ? 'subfolder' : 'subfolder hilang/sampah'} link=${(j.links || []).length} file=${j.fd}/${j.ft}`));
+const where = (p) => (!p || p === 'root' ? 'akar' : !d.folders.get(p) ? 'FOLDER TIDAK ADA' : d.folders.get(p).t ? 'folder di sampah' : 'subfolder');
+const mabo = [...d.files.values()].filter((f) => PAT.test(f.n || ''));
+console.log(`file mabo: ${mabo.length}`);
+for (const f of mabo) {
+  const t = f.meta?.cr;
+  const win = jobs.map((j, i) => ({ j, i })).filter(({ j }) => t >= (j.t0 || j.t) - 60e3 && t <= (j.t1 || now) + 5 * 60e3).map((w) => w.i);
+  const jp = win.length ? jobs[win[0]].p : null;
+  console.log(` * ${(/\.\w{1,5}$/.exec(f.n)?.[0] || '').toLowerCase()} cr=${iso(t)} e=${iso(f.meta?.e)} di=${where(f.p)} sampah=${!!f.t} utuh=${!f.broken} pemindahan=[${win}] samaDenganTujuan=${jp ? jp === f.p : '-'} tujuanAda=${jp ? where(jp) : '-'} ortuSama=${jp ? d.folders.get(jp)?.p === f.p : '-'}`);
+}
+const orphan = [...d.files.values()].filter((f) => f.p && f.p !== 'root' && !d.folders.has(f.p) && !f.t);
+const orphF = [...d.folders.values()].filter((f) => f.p && f.p !== 'root' && !d.folders.has(f.p) && !f.t);
+console.log(`file yatim (folder induk tidak ada): ${orphan.length}, folder yatim: ${orphF.length}`);
 console.log(`siap dipindah: ${plan.length}`);
 if (env.PINDAH === '1') {
   let n = 0;
