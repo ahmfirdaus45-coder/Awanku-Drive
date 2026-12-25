@@ -223,7 +223,7 @@ export function buildSubFile(track, cues) {
  * Blok satu trek subtitel bawaan MKV. choose(tracks) memilih treknya. Hasil { tr, out: [{ a, b (ms), data, dur }] }
  * (data sudah dibuka kompresinya; dur false = durasi tidak tercatat, b hanya perkiraan 3 detik) atau null.
  */
-async function extract(read, size, choose, { onProg, signal, walkMax = WALK_MAX } = {}) {
+async function extract(read, size, choose, { onProg, signal, walkMax = WALK_MAX, workers = 2 } = {}) {
   const rd = windowed(read, size);
   const cancelled = () => { if (signal?.aborted) throw new Error('CANCELLED'); };
   const b = await rd(0, Math.min(1024, size));
@@ -305,7 +305,8 @@ async function extract(read, size, choose, { onProg, signal, walkMax = WALK_MAX 
             onProg?.(++done, pts.length);
           }
         };
-        await Promise.all([work(), work()]);
+        // Tiap baris dibaca terpisah (lambat karena jeda tiap permintaan ke Telegram): beberapa sekaligus
+        await Promise.all(Array.from({ length: workers }, work));
       }
     }
   }
