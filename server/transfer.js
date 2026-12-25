@@ -809,7 +809,27 @@ async function claudeOps(drive, inCat) {
   }
   const got = await collect(drive, { inCat, reader: (f) => telegramReader(drive, f), readText: (f) => readText(drive, f), max: Number(max) || 20, log });
   log(`Claude: ${got.jobs.length} video dikirim (${got.jobs.filter((j) => j.kind === 'image').length} subtitle gambar), ${got.left} menunggu kiriman berikutnya. Ringkasan: ${JSON.stringify(got.stats)}`);
-  await fs.writeFile(path.join(WORK, 'claude-ambil.json'), JSON.stringify(wrapFor(pub, key, got)));
+  const body = JSON.stringify(wrapFor(pub, key, got));
+  await fs.writeFile(path.join(WORK, 'claude-ambil.json'), body);
+  // Langsung ke branch claude-subs juga, supaya sesi Claude tidak menunggu run ini selesai (run bisa tetap menyala
+  // berjam-jam melayani pemindahan); artifact di akhir run jadi cadangan
+  await pushBranchFile('kiriman.json', body, `Kiriman subtitle untuk Claude (${got.jobs.length} video)`).catch((e) => log('Kiriman ke branch claude-subs gagal:', e.message));
+}
+
+/** Tulis satu file di branch claude-subs lewat API GitHub (token run, izin contents: write). */
+async function pushBranchFile(name, text, message) {
+  const api = `https://api.github.com/repos/${env.GITHUB_REPOSITORY}`;
+  const H = { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  let r = await fetch(`${api}/git/ref/heads/claude-subs`, { headers: H });
+  if (r.status === 404) {
+    const main = await (await fetch(`${api}/git/ref/heads/main`, { headers: H })).json();
+    r = await fetch(`${api}/git/refs`, { method: 'POST', headers: H, body: JSON.stringify({ ref: 'refs/heads/claude-subs', sha: main.object.sha }) });
+    if (!r.ok) throw new Error(`branch tidak bisa dibuat (${r.status})`);
+  }
+  const cur = await fetch(`${api}/contents/${name}?ref=claude-subs`, { headers: H });
+  const sha = cur.ok ? (await cur.json()).sha : undefined;
+  r = await fetch(`${api}/contents/${name}`, { method: 'PUT', headers: H, body: JSON.stringify({ message, branch: 'claude-subs', content: Buffer.from(text).toString('base64'), ...(sha ? { sha } : {}) }) });
+  if (!r.ok) throw new Error(`file tidak tersimpan (${r.status})`);
 }
 
 const TIDY_MAX = Number(env.AWK_TIDY_MIN || 45) * 60 * 1000;
