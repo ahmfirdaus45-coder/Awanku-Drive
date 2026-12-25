@@ -197,8 +197,8 @@ export async function translateAll(drive, { budget, translate, log = console.log
   const imgCount = ocrOn ? planImages(pool()).filter((f) => !claudeOnly(f)).length : 0;
   const hsCount = ocrOn ? planHardsub(pool(), hardsub).length : 0;
   // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir
-  const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs(pool()), cur: null, last: [], why: '' };
-  const tell = (p = {}) => { Object.assign(S, p); onStatus?.({ ...S, last: [...S.last] }); };
+  const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs(pool()), cur: null, last: [], why: '', hs: { done: 0, none: 0, failed: 0, found: 0, lines: 0 } };
+  const tell = (p = {}) => { Object.assign(S, p); onStatus?.({ ...S, last: [...S.last], hs: { ...S.hs } }); };
   const step = (kind, n) => { // satu video beres: dibuat / tanpa subtitle / gagal
     S[kind]++;
     if (kind === 'done') S.have++;
@@ -326,7 +326,9 @@ export async function translateAll(drive, { budget, translate, log = console.log
       try {
         const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub') });
         hs.ocr += r.requests;
+        Object.assign(S.hs, { found: r.found, lines: r.lines }); // angka baris video terakhir (tanpa nama), untuk kabar
         if (!r.text) {
+          S.hs.none++;
           await drive.setMeta(f, { hs: 1 });
           hs.none++;
           step('none', f.n);
@@ -336,12 +338,14 @@ export async function translateAll(drive, { budget, translate, log = console.log
         await upload(f, name, 'srt', buildFile(r.text, 'srt', []));
         await drive.setMeta(f, { hs: 2 }).catch(() => {});
         hs.done++;
+        S.hs.done++;
         step('done', f.n);
         log(`Hardsub dibaca jadi subtitle (${r.lines} baris): ${samar(name)}`);
         await sleep(gap);
       } catch (e) {
         if (signal?.aborted || e.message === 'CANCELLED') break;
         hs.failed++;
+        S.hs.failed++;
         if (!e.stop) step('failed', f.n);
         log(`Hardsub gagal dibaca untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
         if (e.stop) { stopped = e.message; break; }

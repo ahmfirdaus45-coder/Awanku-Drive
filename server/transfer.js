@@ -652,6 +652,15 @@ async function main() {
   const inScope = env.AWK_SUB_FOLDER === '' ? () => true : categoryOf(drive, new RegExp(`^\\s*(${env.AWK_SUB_FOLDER || 'anidrive'})\\s*$`, 'i'));
   const inClaudeKat = env.AWK_CLAUDE_KAT === '' ? () => false : categoryOf(drive, new RegExp(env.AWK_CLAUDE_KAT || 'anime|movie', 'i'));
   const inClaude = (f) => inScope(f) && inClaudeKat(f);
+  // Kabar angka subtitle (tanpa nama file; repo publik) ke branch claude-subs, paling sering tiap 3 menit, supaya kemajuan
+  // baca hardsub bisa dipantau dari luar runner selama run masih jalan
+  let subKabarAt = 0;
+  const subKabar = (s) => {
+    if (Date.now() - subKabarAt < 3 * 60 * 1000 && s.st === 'jalan') return;
+    subKabarAt = Date.now();
+    const body = { t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st: s.st, i: s.i, tot: s.tot, done: s.done, none: s.none, failed: s.failed, punya: s.have, video: s.vid, fase: s.cur?.ph || '', hardsub: s.hs, why: bersih(String(s.why || '')).slice(0, 200) };
+    pushBranchFile('subtitle.json', JSON.stringify(body), 'Kabar subtitle').catch((e) => log('Kabar subtitle gagal ditulis:', e.message));
+  };
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
     ? translateAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
@@ -660,7 +669,7 @@ async function main() {
         ? makeGemini({ key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '', onModel: (m, why) => log(`Gemini ${m} dilewati: ${why}`) })
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
-      onStatus: (s) => { subLast = s; note.push(s); },
+      onStatus: (s) => { subLast = s; note.push(s); subKabar(s); },
       claudeOnly: inClaude,
       scope: inScope,
       // Hardsub Indonesia di Anime/Movie dibaca Gemini jadi subtitle terpisah (tampil saat zoom)
