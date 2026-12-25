@@ -4,6 +4,8 @@
 // jadi SRT/ASS diubah dulu.
 
 export const SUB_EXTS = ['srt', 'vtt', 'ass', 'ssa'];
+/** Label subtitel hasil baca hardsub; pemutar bawaan APK mengenalinya dari label ini (tampil hanya saat zoom). */
+export const HARDSUB_LABEL = 'Indonesia (hardsub)';
 /** Batas ukuran file subtitel yang dimuat (subtitel normal cuma puluhan sampai ratusan KB). */
 export const SUB_MAX = 3 * 1024 * 1024;
 
@@ -43,10 +45,13 @@ export function findSubs(video, siblings) {
     const bl = b.toLowerCase();
     if (bl !== base && !bl.startsWith(base + '.')) continue;
     const tag = b.slice(base.length + 1);
+    // "Ep 01.hardsub.srt": tulisan yang menempel di gambar (hardsub Indonesia) yang dibaca server. Hanya ditampilkan
+    // saat layar di-zoom, karena tanpa zoom tulisan aslinya sudah terlihat di gambar.
+    if (/(^|[.\s_-])hardsub$/i.test(tag)) { out.push({ item: x, ext, lang: 'id', label: HARDSUB_LABEL, hard: true }); continue; }
     const { lang, label } = langOf(tag);
     out.push({ item: x, ext, lang, label: label || tag || ext.toUpperCase() });
   }
-  const rank = (s) => (s.lang === 'id' ? 0 : s.lang ? 2 : 1);
+  const rank = (s) => (s.hard ? 3 : s.lang === 'id' ? 0 : s.lang ? 2 : 1);
   return out.sort((a, b) => rank(a) - rank(b) || a.item.n.localeCompare(b.item.n)).slice(0, 8);
 }
 

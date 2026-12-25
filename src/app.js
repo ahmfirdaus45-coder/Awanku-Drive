@@ -2593,10 +2593,11 @@ export function startDrive(root, { onLogout }) {
       tr.label = s.label;
       if (s.lang) tr.srclang = s.lang;
       tr.src = URL.createObjectURL(new Blob([toVtt(s.text, s.ext)], { type: 'text/vtt' }));
-      if (i === 0) tr.default = true;
+      // Hasil baca hardsub tidak dinyalakan otomatis: tulisan aslinya sudah ada di gambar (pemutar browser tidak di-zoom)
+      if (i === 0 && !s.hard) tr.default = true;
       vid.appendChild(tr);
     });
-    if (L.length && vid.textTracks[0]) vid.textTracks[0].mode = 'showing';
+    if (L.length && !L[0].hard && vid.textTracks[0]) vid.textTracks[0].mode = 'showing';
   }
   /**
    * Audio: selesai satu lagu, lagu berikutnya di folder yang sama diputar (seperti daftar putar di

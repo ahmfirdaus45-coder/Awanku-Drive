@@ -18,6 +18,8 @@ import { findSubs, SUB_MAX } from '../src/subs.js';
 import { pickSource, targetName, translateCues, buildFile, keepFile } from '../src/subtr.js';
 import { embeddedText, EMBED, MP4 } from '../src/mp4sub.js';
 import { readImageSub } from './imgsub.js';
+import { readHardsub, hardsubName } from './hardsub.js';
+import { toolsReady } from './tools.js';
 import { mkvTracks, hasIndoText } from '../src/mkvsub.js';
 export { makeGemini } from '../api/_gemini.js';
 
@@ -72,6 +74,26 @@ const TEXT_TRIES = 3;
 export const IMG_SHARE = 0.25;
 /** Video yang OCR-nya gagal sebanyak ini tidak dicoba lagi otomatis. */
 const IMG_TRIES = 3;
+/** Bagian waktu run untuk membaca hardsub kalau ada yang mengantre (tiap video beberapa menit: unduh + ffmpeg). */
+export const HS_SHARE = 0.5;
+const HS_TRIES = 2;
+
+/**
+ * Video yang tulisannya menempel di gambar (hardsub): tidak punya subtitel teks maupun gambar (meta sb 1, MKV juga si 1)
+ * dan belum punya subtitel Indonesia, di wilayah `pick` (kategori Anime/Movie). Meta hs: 1 = tidak ada tulisan terbaca,
+ * 2 = sudah dibaca; hf = berapa kali gagal.
+ */
+export function planHardsub(files, pick = () => true) {
+  const live = files.filter((f) => !f.broken && !f.t && f.n);
+  const byParent = new Map();
+  for (const f of live) { const l = byParent.get(f.p) || []; l.push(asItem(f)); byParent.set(f.p, l); }
+  return live
+    .filter((f) => VIDEO.test(f.n) && pick(f) && f.meta?.sb === 1 && !f.meta?.hs && (f.meta?.hf || 0) < HS_TRIES)
+    .filter((f) => !/\.mkv$/i.test(f.n) || f.meta?.si === 1)
+    .filter((f) => !claudeWaiting(f))
+    .filter((f) => !findSubs(asItem(f), byParent.get(f.p) || []).some((x) => x.lang === 'id'))
+    .sort((a, b) => String(a.p).localeCompare(String(b.p)) || a.n.localeCompare(b.n, undefined, { numeric: true }));
+}
 
 /**
  * Daftar video untuk subtitel gambar: MKV yang sudah dicek tidak punya subtitel teks (meta sb 1), belum dicek
@@ -165,7 +187,7 @@ export async function readText(drive, f) {
  * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
  * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, onStatus, claudeOnly = () => false, scope = () => true }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, hsShare = HS_SHARE, onStatus, claudeOnly = () => false, scope = () => true, hardsub = () => false }) {
   const t0 = Date.now();
   const left = () => budget - (Date.now() - t0);
   const ocrOn = typeof translate.ocr === 'function';
@@ -173,6 +195,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   const pool = () => [...drive.files.values()].filter(scope);
   const jobs = plan(pool());
   const imgCount = ocrOn ? planImages(pool()).filter((f) => !claudeOnly(f)).length : 0;
+  const hsCount = ocrOn ? planHardsub(pool(), hardsub).length : 0;
   // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir
   const S = { st: 'jalan', t: t0, tot: jobs.length + imgCount, i: 0, done: 0, none: 0, failed: 0, ...countSubs(pool()), cur: null, last: [], why: '' };
   const tell = (p = {}) => { Object.assign(S, p); onStatus?.({ ...S, last: [...S.last] }); };
@@ -184,9 +207,11 @@ export async function translateAll(drive, { budget, translate, log = console.log
   };
   const prog = (n, ph) => (a, b) => tell({ cur: { n, ph, a, b } });
   tell();
-  log(`Subtitle: ${S.have} dari ${S.vid} video sudah punya subtitle Indonesia; ${jobs.length} video dicek/diterjemahkan di run ini${imgCount ? `, ${imgCount} video dengan subtitle gambar menunggu dibaca` : ''}`);
+  log(`Subtitle: ${S.have} dari ${S.vid} video sudah punya subtitle Indonesia; ${jobs.length} video dicek/diterjemahkan di run ini${imgCount ? `, ${imgCount} video dengan subtitle gambar menunggu dibaca` : ''}${hsCount ? `, ${hsCount} video hardsub menunggu dibaca` : ''}`);
   // Subtitel teks didahulukan; kalau subtitel gambar juga mengantre, teks memakai sebagian waktu run saja
-  const textBudget = imgCount ? budget * (1 - imgShare) : budget;
+  // Hardsub (paling lama per video) memakai bagian terakhir run kalau ada yang mengantre
+  const restBudget = hsCount ? budget * (1 - hsShare) : budget;
+  const textBudget = imgCount ? restBudget * (1 - imgShare) : restBudget;
   await fs.mkdir(work, { recursive: true });
   const exists = (f, name) => [...drive.files.values()].some((x) => x.p === f.p && !x.t && x.n?.toLowerCase() === name.toLowerCase());
   const upload = async (f, name, ext, text) => {
@@ -247,7 +272,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
     tell({ tot: S.i + (jobs.length - k + wait) + ij.length, cur: null });
     let i = 0;
     for (; i < ij.length; i++) {
-      if (stopped || left() <= 0 || signal?.aborted) break;
+      if (stopped || Date.now() - t0 > restBudget || signal?.aborted) break;
       const f = ij[i];
       const name = targetName(f.n, 'srt');
       if (exists(f, name)) { await drive.setMeta(f, { si: 2 }).catch(() => {}); step('none', f.n); continue; }
@@ -283,10 +308,52 @@ export async function translateAll(drive, { budget, translate, log = console.log
     }
     img.left = ij.length - i;
   }
+  // Hardsub: tulisan yang menempel di gambar dibaca jadi "<video>.hardsub.srt" (tanpa terjemahan), ditampilkan pemutar
+  // hanya saat layar di-zoom. Permintaan Iyos 25 Des: hardsub Indonesia di Anime/Movie kepotong waktu di-zoom.
+  const hs = { done: 0, none: 0, failed: 0, left: 0, ocr: 0 };
+  if (ocrOn) {
+    const hj = planHardsub(pool(), hardsub);
+    tell({ tot: S.i + (jobs.length - k + wait) + img.left + hj.length, cur: null });
+    let i = 0;
+    if (hj.length && !stopped && left() > 0) await toolsReady().catch((e) => { stopped = e.message; });
+    for (; i < hj.length; i++) {
+      // Satu video butuh beberapa menit: jangan mulai kalau sisa waktunya tinggal sedikit
+      if (stopped || left() < 6 * 60 * 1000 || signal?.aborted) break;
+      const f = hj[i];
+      const name = hardsubName(f.n);
+      if (exists(f, name)) { await drive.setMeta(f, { hs: 2 }).catch(() => {}); step('none', f.n); continue; }
+      tell({ cur: { n: f.n, ph: 'hardsub' } });
+      try {
+        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub') });
+        hs.ocr += r.requests;
+        if (!r.text) {
+          await drive.setMeta(f, { hs: 1 });
+          hs.none++;
+          step('none', f.n);
+          log(`Subtitle: tidak ada hardsub yang terbaca di ${samar(f.n)}`);
+          continue;
+        }
+        await upload(f, name, 'srt', buildFile(r.text, 'srt', []));
+        await drive.setMeta(f, { hs: 2 }).catch(() => {});
+        hs.done++;
+        step('done', f.n);
+        log(`Hardsub dibaca jadi subtitle (${r.lines} baris): ${samar(name)}`);
+        await sleep(gap);
+      } catch (e) {
+        if (signal?.aborted || e.message === 'CANCELLED') break;
+        hs.failed++;
+        if (!e.stop) step('failed', f.n);
+        log(`Hardsub gagal dibaca untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
+        if (e.stop) { stopped = e.message; break; }
+        await drive.setMeta(f, { hf: (f.meta?.hf || 0) + 1 }).catch(() => {});
+      }
+    }
+    hs.left = hj.length - i;
+  }
   await fs.rm(work, { recursive: true, force: true });
-  const rest = jobs.length - k + wait + img.left;
+  const rest = jobs.length - k + wait + img.left + hs.left;
   tell({ ...countSubs(pool()), st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
-  return { done, none, failed, left: jobs.length - k + wait, stopped, img, status: S };
+  return { done, none, failed, left: jobs.length - k + wait, stopped, img, hs, status: S };
 }
 
 /**
