@@ -323,7 +323,7 @@ export function startDrive(root, { onLogout }) {
     // pid dulu: murah, sedangkan alive() menelusuri rantai induk untuk setiap item di Drive
     else if (st.tab === 'home') L = L.filter((it) => pid(it) === st.folder && alive(it));
     else if (st.tab === 'star') L = L.filter((it) => alive(it) && it.st);
-    else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type) && inDateFilter(it.e, st.when)).sort((a, b) => b.e - a.e).slice(0, 60);
+    else if (st.tab === 'recent') return L.filter((it) => alive(it) && it.k === 'file' && (!st.type || group(it) === st.type) && inDateFilter(it.e, st.when)).sort((a, b) => b.e - a.e).slice(0, 1000);
     else if (st.tab === 'trash') L = L.filter((it) => it.t && !par(it)?.t);
     // Foto: semua gambar & video dari seluruh Drive, terbaru dulu (seperti tab Foto OneDrive/Google Drive)
     else if (st.tab === 'photos') return L.filter((it) => it.k === 'file' && !it.broken && alive(it) && isPhoto(it)).sort((a, b) => (b.e || 0) - (a.e || 0));
