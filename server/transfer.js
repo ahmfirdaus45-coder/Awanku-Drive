@@ -654,6 +654,19 @@ async function main() {
   const inClaude = (f) => inScope(f) && inClaudeKat(f);
   // Kabar angka subtitle (tanpa nama file; repo publik) ke branch claude-subs, paling sering tiap 3 menit, supaya kemajuan
   // baca hardsub bisa dipantau dari luar runner selama run masih jalan
+  // Angka pemakaian Gemini (tanpa isi): model yang dilewati, berapa permintaan/429, lama tiap baca gambar terakhir
+  const gem = { mati: [], minta: 0, http: {}, tunggu_detik: 0, ocr_detik: [], model: '' };
+  const gemFetch = async (url, o) => {
+    if (String(url).includes(':generateContent')) gem.minta++;
+    const r = await fetch(url, o);
+    if (String(url).includes(':generateContent')) { gem.http[r.status] = (gem.http[r.status] || 0) + 1; gem.model = String(url).match(/models\/([^:]+):/)?.[1] || ''; }
+    return r;
+  };
+  const gemStat = (t) => {
+    const ocr = t.ocr;
+    if (ocr) t.ocr = async (pngs) => { const a = Date.now(); try { return await ocr(pngs); } finally { gem.ocr_detik = [...gem.ocr_detik, Math.round((Date.now() - a) / 1000)].slice(-6); } };
+    return t;
+  };
   let subKabarAt = 0, subKabarKey = '';
   let hsVid = -1, hsAt = 0;
   const hsMulai = (s) => { if (s.i !== hsVid) { hsVid = s.i; hsAt = Date.now(); } return Math.round((Date.now() - hsAt) / 1000); }; // detik sejak video ini mulai
@@ -663,7 +676,7 @@ async function main() {
     if (Date.now() - subKabarAt < 3 * 60 * 1000 && s.st === 'jalan' && (!key || key === subKabarKey)) return;
     subKabarAt = Date.now();
     subKabarKey = key;
-    const body = { t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st: s.st, i: s.i, tot: s.tot, done: s.done, none: s.none, failed: s.failed, punya: s.have, video: s.vid, fase: s.cur?.ph || '', langkah: s.cur?.a == null ? null : Math.round(s.cur.a * 100) / 100, mulai: s.cur?.ph === 'hardsub' ? hsMulai(s) : null, hardsub: s.hs, why: bersih(String(s.why || '')).slice(0, 200) };
+    const body = { t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st: s.st, i: s.i, tot: s.tot, done: s.done, none: s.none, failed: s.failed, punya: s.have, video: s.vid, fase: s.cur?.ph || '', langkah: s.cur?.a == null ? null : Math.round(s.cur.a * 100) / 100, mulai: s.cur?.ph === 'hardsub' ? hsMulai(s) : null, hardsub: s.hs, gemini: gem, why: bersih(String(s.why || '')).slice(0, 200) };
     pushBranchFile('subtitle.json', JSON.stringify(body), 'Kabar subtitle').catch((e) => log('Kabar subtitle gagal ditulis:', e.message));
   };
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
@@ -671,7 +684,12 @@ async function main() {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
       // Kunci Gemini gratis (secret GEMINI_API_KEY) dipakai langsung dari GitHub; kalau tidak ada, lewat Vercel AI Gateway
       translate: env.GEMINI_API_KEY
-        ? makeGemini({ key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '', onModel: (m, why) => log(`Gemini ${m} dilewati: ${why}`) })
+        ? gemStat(makeGemini({
+          key: env.GEMINI_API_KEY, model: env.AWK_GEMINI_MODEL || '',
+          onModel: (m, why) => { log(`Gemini ${m} dilewati: ${why}`); gem.mati.push(`${m}: ${bersih(String(why)).slice(0, 60)}`); },
+          fetchFn: gemFetch,
+          wait: (ms) => { gem.tunggu_detik += Math.round(ms / 1000); return sleep(ms); },
+        }))
         : makeTranslator({ base: (env.AWK_SERVER_URL || 'https://awanku-drive.vercel.app').replace(/\/+$/, '') }),
       log, signal: hard.signal, gap: TIDY_GAP, work: path.join(WORK, 'subtitle'),
       onStatus: (s) => { subLast = s; note.push(s); subKabar(s); },
