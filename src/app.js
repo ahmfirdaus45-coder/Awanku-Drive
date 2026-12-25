@@ -520,7 +520,8 @@ export function startDrive(root, { onLogout }) {
     // Kartu lama dibuang setiap render: lepaskan dari pengamat thumbnail supaya tidak menumpuk di memori
     thObs.disconnect();
     win?.stop();
-    if (st.loading && !items.size) { out.innerHTML = skeleton(st.view); return; }
+    // Tampilan kerangka/kosong tidak punya daftar bertahap: ensure()/reach() jangan memakai daftar lama
+    if (st.loading && !items.size) { win = null; out.innerHTML = skeleton(st.view); return; }
     renderChips();
     const L = rows();
     countKids();
@@ -534,6 +535,7 @@ export function startDrive(root, { onLogout }) {
     if (st.q) top = readNote();
     if (st.tab === 'trash' && L.length && !st.q) top = `<div class="note"><span>Isi sampah (${fmt(L.reduce((a, x) => a + (x.k === 'folder' ? folderStats(desc(x.id).map((d) => ({ ...d, t: false }))).bytes : x.s || 0), 0))}) bisa dipulihkan. Item yang sudah 30 hari di sampah dihapus permanen otomatis.</span><button class="btn" id="empt">Kosongkan</button></div>`;
     if (!L.length) {
+      win = null;
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
         ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`

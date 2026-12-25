@@ -27,6 +27,9 @@ export function mountChunks(out, { top = '', secs, tail = '', count = FIRST, onA
   const box = (i, a, b) => `${secs[i].head || ''}${secs[i].open.replace('>', ` data-sx="${i}">`)}${secs[i].lead || ''}${html(i, a, b)}</div>`;
   let shown = Math.min(total, Math.max(count, FIRST));
   let io = null;
+  // Sesudah stop() (daftar diganti render baru) potongan lama tidak boleh ikut digambar: callback pengamat yang sudah
+  // antre bisa tetap jalan sesudah disconnect(), dan penanda yang ditemukannya milik daftar baru.
+  let dead = false;
   const end = () => (shown >= total ? tail : '<div class="lmore" aria-hidden="true"></div>');
   out.innerHTML = top + plan(sizes, 0, shown).map(([i, a, b]) => box(i, a, b)).join('') + end();
   onAdd(out);
@@ -38,6 +41,7 @@ export function mountChunks(out, { top = '', secs, tail = '', count = FIRST, onA
     io.observe(m);
   };
   function grow(n) {
+    if (dead) return false;
     const to = Math.min(total, n);
     const m = out.querySelector(':scope > .lmore');
     if (to <= shown || !m) return false;
@@ -56,7 +60,7 @@ export function mountChunks(out, { top = '', secs, tail = '', count = FIRST, onA
   watch();
   return {
     get shown() { return shown; },
-    stop: () => io?.disconnect(),
+    stop: () => { dead = true; io?.disconnect(); },
     /** Pastikan item ini sudah digambar (untuk "tunjukkan di folder"). */
     ensure(id) {
       let n = 0;
