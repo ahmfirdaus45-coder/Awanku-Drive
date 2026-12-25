@@ -389,7 +389,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       if (exists(f, name)) { await drive.setMeta(f, { hs: 2 }).catch(() => {}); step('none', f.n); continue; }
       tell({ cur: { n: f.n, ph: 'hardsub' } });
       try {
-        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub'), fetchTo: drive.client ? (file) => telegramDownload(drive, f, file, { signal, lanes: dlLanes?.(), onBytes: (b) => prog(f.n, 'hardsub')(Math.min(0.99, b / f.s), 3) }) : null });
+        const r = await readHardsub(telegramReader(drive, f), f.s, { ocr: translate.ocr, signal, work, onProg: prog(f.n, 'hardsub'), onFound: (n) => { S.hs.found = n; }, fetchTo: drive.client ? (file) => telegramDownload(drive, f, file, { signal, lanes: dlLanes?.(), onBytes: (b) => prog(f.n, 'hardsub')(Math.min(0.99, b / f.s), 3) }) : null });
         hs.ocr += r.requests;
         Object.assign(S.hs, { found: r.found, lines: r.lines }); // angka baris video terakhir (tanpa nama), untuk kabar
         if (!r.text) {

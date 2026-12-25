@@ -214,16 +214,21 @@ export async function hardsubLines(file, { signal } = {}) {
  * Baca hardsub satu video: unduh, cari baris-barisnya, OCR. ocr(pngs) -> { t: [...] }. Hasil
  * { text (SRT), lines, requests, found } ; text kosong kalau tidak ada tulisan subtitel yang terbaca.
  */
-export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_BATCH, onProg, fetchTo = null } = {}) {
+export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_BATCH, onProg, fetchTo = null, onFound } = {}) {
   await fsp.mkdir(work, { recursive: true });
   const file = path.join(work, 'hardsub-video');
   try {
     onProg?.(0, 3);
     if (fetchTo) await fetchTo(file); else await download(read, size, file, { signal });
     onProg?.(1, 3);
-    const { w, h, lines } = await hardsubLines(file, { signal });
+    const { w, h, lines, frames } = await hardsubLines(file, { signal });
     await fsp.rm(file, { force: true }).catch(() => {});
     onProg?.(2, 3);
+    onFound?.(lines.length);
+    // Subtitel normal 15-25 baris per menit. Jauh lebih banyak berarti yang terdeteksi kebanyakan latar (bukan tulisan):
+    // jangan habiskan jatah Gemini untuk itu
+    const minutes = frames / FPS / 60;
+    if (minutes > 1 && lines.length > minutes * 45) throw new Error(`terlalu banyak baris terdeteksi (${lines.length} dalam ${Math.round(minutes)} menit)`);
     if (lines.length < 5) return { text: '', lines: 0, requests: 0, found: lines.length };
     const texts = new Array(lines.length).fill('');
     let requests = 0;
@@ -233,6 +238,7 @@ export async function readHardsub(read, size, { ocr, work, signal, batch = OCR_B
       const j = await ocr(part.map((l) => linePng(l, w, h)));
       requests++;
       (j?.t || []).forEach((t, k) => { texts[i + k] = t; });
+      onProg?.(2 + Math.min(i + batch, lines.length) / lines.length * 0.99, 3);
     }
     const merged = mergeLines(lines.map((l, k) => ({ a: l.a, b: l.b, t: texts[k] })));
     if (merged.length < 5) return { text: '', lines: 0, requests, found: lines.length };
