@@ -82,6 +82,21 @@ async function tryBio(el) {
   else if (r.reason === 'error' && r.msg) el.querySelector('.lk-msg').textContent = r.msg;
 }
 
+// Penghitung PIN salah dipakai bersama layar kunci dan Pengaturan (disimpan di awk_lock), jadi jeda
+// tidak bisa diakali dengan pindah dari layar kunci ke "Matikan kunci"/"Ganti PIN" atau sebaliknya.
+const pinWait = () => Math.max(0, (get().until || 0) - Date.now());
+const tooMany = (ms) => `Terlalu banyak salah. Coba lagi dalam ${Math.ceil(ms / 1000)} detik`;
+/** Catat satu PIN salah. Hasil: lama jeda sebelum boleh mencoba lagi (ms, 0 = boleh langsung). */
+function pinFailed() {
+  const c = get();
+  c.fails = (c.fails || 0) + 1;
+  const wait = waitAfter(c.fails);
+  c.until = wait ? Date.now() + wait : 0;
+  put(c);
+  cfg = c;
+  return wait;
+}
+
 function show() {
   if (locked && document.getElementById('lk')) return;
   locked = true;
@@ -109,25 +124,20 @@ function show() {
   let checking = false;
   const dots = () => el.querySelectorAll('.lk-dots i').forEach((d, i) => d.classList.toggle('on', i < pin.length));
   const msg = (t, bad) => { const m = el.querySelector('.lk-msg'); m.textContent = t; m.classList.toggle('bad', !!bad); };
-  const waitLeft = () => Math.max(0, (cfg.until || 0) - Date.now());
   const check = async () => {
     if (checking) return;
-    const w = waitLeft();
-    if (w) { pin = ''; dots(); return msg(`Terlalu banyak salah. Coba lagi dalam ${Math.ceil(w / 1000)} detik`, true); }
+    const w = pinWait();
+    if (w) { pin = ''; dots(); return msg(tooMany(w), true); }
     checking = true;
     const ok = same(await hashPin(pin, cfg.salt), cfg.hash);
     checking = false;
     if (ok) return unlock();
-    cfg = { ...get() };
-    cfg.fails = (cfg.fails || 0) + 1;
-    const wait = waitAfter(cfg.fails);
-    cfg.until = wait ? Date.now() + wait : 0;
-    put(cfg);
+    const wait = pinFailed();
     pin = '';
     dots();
     el.querySelector('.lk-dots').classList.add('shake');
     setTimeout(() => el.querySelector('.lk-dots')?.classList.remove('shake'), 400);
-    msg(wait ? `Terlalu banyak salah. Coba lagi dalam ${Math.ceil(wait / 1000)} detik` : 'PIN salah, coba lagi', true);
+    msg(wait ? tooMany(wait) : 'PIN salah, coba lagi', true);
   };
   const press = (k) => {
     if (k === 'bio') return tryBio(el);
@@ -219,7 +229,15 @@ export function openLockSettings(h) {
   /** Minta PIN lama dulu sebelum mengubah pengaturan kunci. */
   function verify(title, then) {
     pinDlg(title, 'Masukkan PIN kamu sekarang', async (v, err) => {
-      if (!(same(await hashPin(v, cfg.salt), cfg.hash))) return err('PIN salah');
+      const w = pinWait();
+      if (w) return err(tooMany(w));
+      cfg = get();
+      if (!(same(await hashPin(v, cfg.salt), cfg.hash))) {
+        const wait = pinFailed();
+        return err(wait ? tooMany(wait) : 'PIN salah');
+      }
+      put({ ...get(), fails: 0, until: 0 });
+      cfg = get();
       then();
     });
   }
