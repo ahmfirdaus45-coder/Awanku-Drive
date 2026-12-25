@@ -614,9 +614,18 @@ export function startDrive(root, { onLogout }) {
     if (toTop) scrollTo(0, 0);
     else if (backY != null) { win.reach(backY); scrollTo(0, backY); }
     else if (anchor) {
-      const c = cardEl(anchor.id);
-      const d = c ? c.getBoundingClientRect().top - anchor.top : 0;
-      if (Math.abs(d) > 1) scrollBy(0, d);
+      // Tinggi kartu di luar layar baru perkiraan sampai digambar, jadi posisinya dibetulkan lagi di dua bingkai berikutnya
+      // (kecuali layarnya sudah digulir sendiri atau daftarnya sudah diganti lagi)
+      const mine = win, c0 = cardEl(anchor.id);
+      let y = -1;
+      const hold = () => {
+        if (win !== mine || !c0?.isConnected || (y >= 0 && Math.abs(scrollY - y) > 400)) return;
+        const d = c0.getBoundingClientRect().top - anchor.top;
+        if (Math.abs(d) > 1) scrollBy(0, d);
+        y = scrollY;
+      };
+      hold();
+      requestAnimationFrame(() => { hold(); requestAnimationFrame(hold); });
     }
   }
   const thObs = new IntersectionObserver((ents) => {
