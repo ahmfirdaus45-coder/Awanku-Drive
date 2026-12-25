@@ -264,6 +264,7 @@ final class TdDataSource extends BaseDataSource {
             c.fileId = reqFile;
             c.onlyIfPending = false;
             td.send(c, null);
+            td.trimSoon();
             reqFile = 0;
             reqOffset = -1;
         }

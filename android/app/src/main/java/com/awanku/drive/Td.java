@@ -279,7 +279,7 @@ final class Td {
             error = null;
             if (!storageOptimized) {
                 storageOptimized = true;
-                trimCache();
+                trimCache(60);
             }
         } else if (s instanceof TdApi.AuthorizationStateClosed) {
             // Sesudah keluar, klien lama tidak bisa dipakai lagi: siapkan klien baru untuk login berikutnya
@@ -441,13 +441,21 @@ final class Td {
         return f;
     }
 
+    private volatile long trimAt;
+
+    /** Sesudah pemutar ditutup, paling sering tiap 15 menit. Dulu hanya saat aplikasi dinyalakan: nonton lama melewati batas. */
+    void trimSoon() {
+        if (android.os.SystemClock.elapsedRealtime() - trimAt > 15 * 60_000L) trimCache(3600); // file yang dipakai 1 jam terakhir (mis. sedang diunggah) tidak disentuh
+    }
+
     /** Batasi cache potongan file TDLib (video yang pernah diputar) supaya tidak memenuhi HP. */
-    void trimCache() {
+    void trimCache(int immunity) {
+        trimAt = android.os.SystemClock.elapsedRealtime();
         TdApi.OptimizeStorage o = new TdApi.OptimizeStorage();
         o.size = 2L * 1024 * 1024 * 1024;
         o.ttl = 7 * 24 * 3600;
         o.count = -1;
-        o.immunityDelay = 60;
+        o.immunityDelay = immunity;
         o.fileTypes = new TdApi.FileType[0];
         o.chatIds = new long[0];
         o.excludeChatIds = new long[0];
