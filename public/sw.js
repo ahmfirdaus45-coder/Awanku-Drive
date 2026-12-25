@@ -30,7 +30,8 @@ async function page(req) {
   const c = await caches.open(SHELL);
   try {
     const r = await fetch(req);
-    if (r.ok) c.put('/', r.clone()).catch(() => {});
+    // Hanya halaman aplikasi (HTML) yang disimpan sebagai salinan; membuka gambar/ikon langsung jangan menimpanya
+    if (r.ok && /text\/html/i.test(r.headers.get('content-type') || '')) c.put('/', r.clone()).catch(() => {});
     return r;
   } catch (err) {
     const hit = (await c.match('/')) || (await c.match(req));
