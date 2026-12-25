@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planBackup, fileKey, albumName, markDone } from '../src/backup.js';
+import { planBackup, fileKey, albumName, markDone, noteOpenFails } from '../src/backup.js';
 
 const M = (id, name, size, added, bucket = 'b1', album = 'Camera') => ({ id, name, size, added, bucket, album });
 
@@ -42,4 +42,23 @@ test('batas pemindaian maju hanya melewati yang sudah beres', () => {
   assert.deepEqual(r.todo.map((x) => x.id), ['3']);
   const all = planBackup(media, { since: 0, done: { 1: 1, 2: 1, 3: 1, 4: 1 } }, () => new Set());
   assert.equal(all.upTo, 39);
+});
+
+test('file yang terus gagal dibuka dilewati setelah 3 kali, yang berhasil dihapus dari hitungan', () => {
+  let r = noteOpenFails({}, ['a', 'b']);
+  assert.deepEqual(r, { fail: { a: 1, b: 1 }, skip: [] });
+  r = noteOpenFails(r.fail, ['a'], ['b']);
+  assert.deepEqual(r, { fail: { a: 2 }, skip: [] });
+  r = noteOpenFails(r.fail, ['a']);
+  assert.deepEqual(r, { fail: {}, skip: ['a'] });
+});
+
+test('file yang dilewati tidak menahan batas pemindaian lagi', () => {
+  const media = [M('1', 'rusak', 1, 10), M('2', 'b', 1, 20)];
+  const before = planBackup(media, { since: 0, done: {} }, () => new Set());
+  assert.equal(before.upTo, 0);
+  const { skip } = noteOpenFails({ 1: 2 }, ['1']);
+  const after = planBackup(media, { since: 0, done: markDone({}, skip) }, () => new Set());
+  assert.equal(after.upTo, 9); // maju melewati file rusak, berhenti di foto yang belum diunggah
+  assert.deepEqual(after.todo.map((x) => x.id), ['2']);
 });

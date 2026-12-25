@@ -6,7 +6,7 @@
 // menampilkan notifikasi "Ada foto atau video baru" untuk membuka app dan mencadangkannya.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { reopenNative } from './share.js';
-import { planBackup, fileKey, albumName, markDone } from './backup.js';
+import { planBackup, fileKey, albumName, markDone, noteOpenFails } from './backup.js';
 import { esc, ic, fmt } from './ui.js';
 import { onAppBack } from './appback.js';
 import './gallery.css';
@@ -16,7 +16,8 @@ export const gallerySupported = !!G;
 
 const KEY = 'awk_gallery';
 // since = mulai dari (pilihan pengguna, detik); mark = sampai mana galeri sudah beres dipindai
-const DEF = { on: false, wifi: true, buckets: null, dest: null, since: 0, mark: 0, done: {}, last: 0, count: 0 };
+// fail = {id: berapa kali gagal dibuka}; skipped = jumlah file yang dilewati karena terus gagal dibuka
+const DEF = { on: false, wifi: true, buckets: null, dest: null, since: 0, mark: 0, done: {}, last: 0, count: 0, fail: {}, skipped: 0 };
 const load = () => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return { ...DEF }; } };
 const save = (c) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {} };
 const BATCH = 30;
@@ -113,10 +114,22 @@ export function initGallery(h) {
         return;
       }
       const files = await reopenNative(todo.map((m) => m.uri));
+      const bad = todo.filter((m, i) => !files[i]).map((m) => m.id);
+      const okIds = todo.filter((m, i) => files[i]).map((m) => m.id);
+      // Semua gagal sekaligus (lebih dari satu file) kemungkinan gangguan sesaat, bukan file rusak: jangan dihitung
+      const counted = bad.length && (okIds.length || todo.length === 1) ? bad : [];
+      let skipped = 0;
+      if (counted.length || okIds.some((id) => cfg.fail?.[id])) {
+        const r = noteOpenFails(cfg.fail, counted, okIds);
+        skipped = r.skip.length;
+        set({ fail: r.fail, ...(skipped ? { done: markDone(cfg.done, r.skip), skipped: (cfg.skipped || 0) + skipped } : {}) });
+      }
       const byDir = new Map();
+      let n = 0;
       for (let i = 0; i < todo.length; i++) {
         const f = files[i];
         if (!f) continue;
+        n++;
         const m = todo[i];
         const album = albumName(m.album);
         const dir = await ensureFolder(root, album);
@@ -129,9 +142,18 @@ export function initGallery(h) {
           return { bk: true, gk: x.m.id, gname: x.m.name, album: x.album, quiet: true };
         });
       }
-      note = 'Sedang mencadangkan';
-      h.render();
-      if (why === 'manual') toast(`${todo.length} foto/video masuk antrean cadangan`);
+      const failTxt = bad.length ? `, ${bad.length} gagal dibuka` : '';
+      if (n) {
+        note = 'Sedang mencadangkan';
+        h.render();
+        if (why === 'manual') toast(`${n} foto/video masuk antrean cadangan${failTxt}`);
+      } else {
+        note = skipped ? `${skipped} file dilewati karena tidak bisa dibuka` : `Gagal membuka ${bad.length} file dari galeri`;
+        G.jobDone().catch(() => {});
+        if (why === 'manual') toast(note);
+        // Yang dilewati sudah dianggap selesai: lanjut ke foto berikutnya tanpa menunggu pemicu lain
+        if (skipped) pending = true;
+      }
     } catch (e) {
       console.error(e);
       note = 'Gagal: ' + (h.tg.errText?.(e) || e.message);
@@ -179,7 +201,7 @@ export function initGallery(h) {
     if (!shown || !h.ov.querySelector('.gal')) return;
     const s = status();
     const el = h.ov.querySelector('#gst');
-    if (el) el.innerHTML = `<span class="dot ${s.c === 'on' ? 'on' : ''}${s.c === 'warn' ? ' warn' : ''}"></span><div><b>${esc(s.t)}</b><small>Terakhir dicek ${esc(ago(cfg.last))} · ${cfg.count || 0} file dicadangkan</small></div>`;
+    if (el) el.innerHTML = `<span class="dot ${s.c === 'on' ? 'on' : ''}${s.c === 'warn' ? ' warn' : ''}"></span><div><b>${esc(s.t)}</b><small>Terakhir dicek ${esc(ago(cfg.last))} · ${cfg.count || 0} file dicadangkan${cfg.skipped ? ` · ${cfg.skipped} file dilewati` : ''}</small></div>`;
   }
   async function open() {
     await refresh();
@@ -241,7 +263,7 @@ export function initGallery(h) {
     h.showOv();
     const $ = (s) => h.ov.querySelector(s);
     const go = async (since) => {
-      set({ on: true, since, mark: 0, last: 0 });
+      set({ on: true, since, mark: 0, last: 0, fail: {}, skipped: 0 });
       await G.setAuto({ on: true }).catch(() => {});
       open();
       run('manual');
