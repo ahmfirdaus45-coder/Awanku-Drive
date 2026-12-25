@@ -116,3 +116,33 @@ test('hardsub: translateAll mencoba video hardsub; video yang tidak bisa dibaca 
   const r2 = await translateAll(drive, { budget: 60 * 60 * 1000, translate, log: () => {}, gap: 0, work: fs.mkdtempSync(path.join(os.tmpdir(), 'hs-')) });
   assert.equal(r2.hs.done + r2.hs.none + r2.hs.failed + r2.hs.left, 0);
 });
+
+test('hardsub: telegramDownload membagi potongan ke beberapa jalur dan menyusun file utuh', async () => {
+  const { telegramDownload } = await import('../server/subs.js');
+  const data = Buffer.from(Array.from({ length: 5 * 1024 * 1024 + 123 }, (_, i) => (i * 31) % 251));
+  const sizes = [3 * 1024 * 1024, data.length - 3 * 1024 * 1024];
+  const used = new Set();
+  const mk = (name) => ({
+    getMessages: async (_p, { ids }) => [{ media: { document: { id: ids[0], accessHash: 1, fileReference: Buffer.alloc(0), size: sizes[ids[0] - 1], dcId: 2 } } }],
+    async *iterDownload({ file, offset, requestSize, limit }) {
+      used.add(name);
+      const part = Number(file.id) - 1;
+      const start = part === 0 ? 0 : sizes[0];
+      let pos = Number(offset);
+      for (let k = 0; k < limit && pos < sizes[part]; k++) {
+        const n = Math.min(requestSize, sizes[part] - pos);
+        yield data.subarray(start + pos, start + pos + n);
+        pos += n;
+      }
+    },
+  });
+  const f = { foreign: true, s: data.length, parts: [{ msgId: 1, size: sizes[0] }, { msgId: 2, size: sizes[1] }] };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-'));
+  const out = path.join(dir, 'v');
+  let last = 0;
+  await telegramDownload({}, f, out, { lanes: [{ client: mk('a'), peer: 1, acct: 'x' }, { client: mk('b'), peer: 2, acct: 'y' }], piece: 1024 * 1024, onBytes: (b) => { last = b; } });
+  assert.ok(fs.readFileSync(out).equals(data));
+  assert.equal(last, data.length);
+  assert.deepEqual([...used].sort(), ['a', 'b']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
