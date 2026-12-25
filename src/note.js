@@ -12,10 +12,14 @@ export const canEditText = (it) => {
   const ext = i > 0 ? it.n.slice(i + 1).toLowerCase() : '';
   return !!it && it.k === 'file' && !it.t && !it.vh && !it.broken && (it.s || 0) <= NOTE_MAX && EDITABLE.includes(ext);
 };
-/** Nama catatan baru: tambahkan .txt kalau belum ada ekstensi. */
+/**
+ * Nama catatan baru: tambahkan .txt kecuali sudah berakhiran jenis teks yang bisa diubah (mis. .md).
+ * Judul seperti "Harga 10.000" atau "Rapat 25.12" tetap jadi .txt supaya catatannya bisa diubah lagi.
+ */
 export function noteName(v) {
   const n = (v || '').trim().replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Catatan tanpa judul';
-  return /\.[a-z0-9]{1,8}$/i.test(n) ? n : n + '.txt';
+  const i = n.lastIndexOf('.');
+  return i > 0 && EDITABLE.includes(n.slice(i + 1).toLowerCase()) ? n : n + '.txt';
 }
 /** Nama dari baris pertama isi catatan (seperti Google Keep / Catatan iPhone). */
 export function nameFromText(text) {
