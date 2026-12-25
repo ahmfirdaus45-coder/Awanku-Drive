@@ -843,6 +843,7 @@ final class PlayerUi {
         view.setResizeMode(mode);
         prefs.edit().putInt("resize", mode).apply();
         updateFitIcon();
+        updateHardsub();
         if (announce) showPill(mode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM ? R.drawable.awk_zoom : R.drawable.awk_fit,
             mode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM ? "Isi layar" : "Pas layar");
     }
@@ -1037,6 +1038,23 @@ final class PlayerUi {
         boolean subOn = false;
         for (Opt o : tracks(C.TRACK_TYPE_TEXT)) subOn |= o.selected;
         ccBtn.setAlpha(subOn ? 1f : 0.55f);
+        updateHardsub();
+    }
+
+    /**
+     * Subtitel hasil baca hardsub ("Indonesia (hardsub)", file .hardsub.srt) hanya tampil saat layar di-zoom: tanpa zoom
+     * tulisan aslinya sudah terlihat di gambar, jadi kalau ikut tampil teksnya dobel.
+     */
+    private void updateHardsub() {
+        SubtitleView sv = view.getSubtitleView();
+        if (sv == null || player == null) return;
+        boolean hard = false;
+        for (Opt o : tracks(C.TRACK_TYPE_TEXT)) {
+            if (!o.selected) continue;
+            Format f = o.group.getTrackFormat(o.index);
+            hard |= f.label != null && f.label.toLowerCase(Locale.ROOT).contains("(hardsub)");
+        }
+        sv.setVisibility(hard && resize != AspectRatioFrameLayout.RESIZE_MODE_ZOOM ? View.INVISIBLE : View.VISIBLE);
     }
 
     /** Tampilkan baris subtitel; baris di bawah layar dinaikkan kalau dipilih. Teks di atas/tengah tidak digeser. */

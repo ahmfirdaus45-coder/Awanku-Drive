@@ -663,6 +663,8 @@ async function main() {
       onStatus: (s) => { subLast = s; note.push(s); },
       claudeOnly: inClaude,
       scope: inScope,
+      // Hardsub Indonesia di Anime/Movie dibaca Gemini jadi subtitle terpisah (tampil saat zoom)
+      hardsub: inClaude,
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
       batch: env.GEMINI_API_KEY ? 200 : undefined,
     }).then(async (r) => {
@@ -673,7 +675,9 @@ async function main() {
       const im = r.img || {};
       if (im.done || im.none || im.failed || im.left) log(`Subtitle gambar: ${im.done} dibaca jadi subtitle Indonesia, ${im.none} tanpa subtitle gambar${im.failed ? `, ${im.failed} gagal` : ''}, ${im.left} tersisa (${im.ocr} permintaan baca gambar)`);
       // Sisa (juga yang berhenti karena jatah/kartu) dicoba lagi otomatis oleh jadwal berkala tiap 6 jam
-      if (r.left > 0 || im.left > 0) output('subpending', '1');
+      const hs = r.hs || {};
+      if (hs.done || hs.none || hs.failed || hs.left) log(`Hardsub: ${hs.done} dibaca jadi subtitle, ${hs.none} tanpa tulisan terbaca${hs.failed ? `, ${hs.failed} gagal` : ''}, ${hs.left} tersisa (${hs.ocr} permintaan baca gambar)`);
+      if (r.left > 0 || im.left > 0 || hs.left > 0) output('subpending', '1');
     }, async (e) => {
       log('Terjemahan subtitle berhenti:', e.errorMessage || e.message);
       if (subLast) await note.flush({ ...subLast, st: 'tunggu', cur: null });
