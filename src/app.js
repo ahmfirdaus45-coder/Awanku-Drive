@@ -2917,7 +2917,8 @@ export function startDrive(root, { onLogout }) {
           const u = URL.createObjectURL(blob);
           b.innerHTML = `<img src="${u}" alt="${esc(it.n)}">`;
           zoomable(b.querySelector('img'));
-          b.querySelector('img').addEventListener('error', () => { if (cur === it) fallback('Format gambar ini belum bisa ditampilkan di sini.'); });
+          // Gambar gagal tampil: isi pratinjau diganti, jadi alamat blob-nya tidak lagi terlihat oleh clearPv dan harus dilepas di sini
+          b.querySelector('img').addEventListener('error', () => { URL.revokeObjectURL(u); if (cur === it) fallback('Format gambar ini belum bisa ditampilkan di sini.'); });
         }
       } catch (e) {
         if (cur === it && e.message !== 'CANCELLED') fallback('Gagal memuat: ' + tg.errText(e));

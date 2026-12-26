@@ -173,6 +173,8 @@ export async function saveZip(zipName, entries, onProg, signal) {
     } catch (e) {
       if (!first) await Filesystem.deleteFile({ path, directory: Directory.Documents }).catch(() => {});
       throw e;
+    } finally {
+      busy.delete(path); // nama dilepas lagi (ZIP gagal/batal dulu membuat ZIP berikutnya bernama "(1)" sampai app ditutup)
     }
     let uri = '';
     try { uri = (await Filesystem.getUri({ path, directory: Directory.Documents })).uri; } catch {}

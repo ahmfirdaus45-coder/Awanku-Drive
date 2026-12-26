@@ -306,8 +306,8 @@ async function makeThumb(file, mime) {
   }
   if (mime.startsWith('video/')) {
     const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
     try {
-      const v = document.createElement('video');
       v.muted = true; v.preload = 'metadata'; v.playsInline = true; v.src = url;
       await withTimeout(new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; }), 8000);
       const dur = isFinite(v.duration) ? v.duration : 0;
@@ -315,7 +315,11 @@ async function makeThumb(file, mime) {
       await withTimeout(new Promise((res) => { v.onseeked = res; }), 8000);
       const buf = await draw(v, v.videoWidth, v.videoHeight);
       return buf && { buf, w: v.videoWidth, h: v.videoHeight, dur: Math.round(dur) };
-    } finally { URL.revokeObjectURL(url); }
+    } finally {
+      // Lepas pemutar videonya juga: WebView Android hanya punya sedikit pemutar media, upload banyak video bisa kehabisan
+      try { v.removeAttribute('src'); v.load(); } catch {}
+      URL.revokeObjectURL(url);
+    }
   }
   return null;
 }
