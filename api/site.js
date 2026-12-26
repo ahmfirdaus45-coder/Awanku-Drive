@@ -119,6 +119,9 @@ h1{font-size:22px;margin:0 0 4px;word-break:break-word}.m{color:var(--mut);margi
 .ic{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;background:#1a2340;color:var(--acc);font-size:16px}
 .ic.d{background:rgba(255,196,77,.14);color:#ffc44d}
 .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s{color:var(--mut);font-size:12px;flex:none}
+.fr{display:flex;align-items:center;border-top:1px solid var(--line)}.fr:first-child{border-top:0}.fr .row{flex:1;min-width:0;border-top:0}
+.dl{flex:none;margin-right:10px;padding:7px 12px;border-radius:10px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:12px}.dl:hover{background:rgba(124,156,255,.1)}
+.ic.img{background:rgba(77,208,160,.14);color:#4dd0a0}.ic.vid{background:rgba(255,107,129,.14);color:#ff6b81}.ic.aud{background:rgba(180,124,255,.15);color:#b47cff}.ic.doc{background:rgba(124,156,255,.14)}.ic.zip{background:rgba(255,160,77,.14);color:#ffa04d}
 .empty{padding:28px;text-align:center;color:var(--mut)}
 .f{margin-top:18px;color:var(--mut);font-size:12px;text-align:center}
 </style></head><body><main class="w"><div class="brand"><i></i>Awanku Drive</div>${body}<p class="f">Dibagikan dari Awanku Drive</p></main></body></html>`;
@@ -133,6 +136,15 @@ function send(res, code, html, extra = {}) {
 const busyPage = (res) => { res.setHeader('Retry-After', '15'); res.setHeader('CDN-Cache-Control', 'no-store'); return send(res, 503, shell('Sedang sibuk', '<h1>Sedang ramai</h1><p class="m">Situs ini sedang banyak dibuka. Muat ulang halaman sebentar lagi.</p>')); };
 const notFound = (res, t) => send(res, 404, shell('Tidak ditemukan', `<h1>Tidak ditemukan</h1><p class="m">${esc(t || 'Situs ini sudah tidak dipublikasikan, atau alamatnya salah.')}</p>`));
 
+/** Ikon per jenis file di halaman folder publik (bukan 📄 untuk semuanya). */
+function fileIcon(t, path) {
+  if (/^image\//.test(t)) return ['img', '&#128444;'];
+  if (/^video\//.test(t)) return ['vid', '&#127916;'];
+  if (/^audio\//.test(t)) return ['aud', '&#127925;'];
+  if (/\.(zip|rar|7z|tar|gz)$/i.test(path)) return ['zip', '&#128230;'];
+  if (/pdf|text|word|sheet|presentation|document/i.test(t) || /\.(pdf|txt|docx?|xlsx?|pptx?|md|csv)$/i.test(path)) return ['doc', '&#128209;'];
+  return ['', '&#128196;'];
+}
 function listPage(res, man, tok, dir) {
   const { dirs, files } = listDir(man, dir);
   const base = `/w/${tok}/`;
@@ -140,7 +152,15 @@ function listPage(res, man, tok, dir) {
   const crumb = [`<a href="${base}">${esc(man.n)}</a>`, ...segs.map((s, i) => `<span>/</span><a href="${base}${encPath(segs.slice(0, i + 1).join('/'))}/">${esc(s)}</a>`)].join('');
   const rows = [
     ...dirs.map((d) => `<a class="row" href="${base}${encPath(dir ? `${dir}/${d}` : d)}/"><span class="ic d">&#128193;</span><span class="n">${esc(d)}</span></a>`),
-    ...files.map((f) => `<a class="row" href="${base}${encPath(f.path)}"${safeInline(typeOf(f.path)) ? ' target="_blank" rel="noopener"' : ' download'}><span class="ic">&#128196;</span><span class="n">${esc(f.name)}</span><span class="s">${esc(fmtSize(f.size))}</span></a>`),
+    ...files.map((f) => {
+      const href = `${base}${encPath(f.path)}`;
+      const t = typeOf(f.path);
+      const inl = safeInline(t);
+      const [cls, sym] = fileIcon(t, f.path);
+      const row = `<a class="row" href="${href}"${inl ? ' target="_blank" rel="noopener"' : ' download'}><span class="ic ${cls}">${sym}</span><span class="n">${esc(f.name)}</span><span class="s">${esc(fmtSize(f.size))}</span></a>`;
+      // File yang terbuka di tab (foto, video, PDF) tetap bisa diunduh langsung, seperti halaman folder Google Drive
+      return inl ? `<div class="fr">${row}<a class="dl" href="${href}?unduh=1" download aria-label="Unduh ${esc(f.name)}">Unduh</a></div>` : row;
+    }),
   ].join('');
   // Jumlah & ukuran isi folder yang dibuka saja (termasuk subfoldernya), bukan seluruh situs
   const pre = dir ? `${dir}/` : '';
@@ -172,7 +192,10 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
     return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
   }
   let type = typeOf(path);
-  if (!site && !safeInline(type)) {
+  if (!site && safeInline(type) && req.query?.unduh) {
+    // Tombol Unduh di halaman folder: foto/video/PDF juga bisa disimpan, bukan cuma dibuka di tab
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`);
+  } else if (!site && !safeInline(type)) {
     // Mode folder: hanya jenis aman yang ditampilkan, sisanya diunduh
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`);
     type = 'application/octet-stream';
