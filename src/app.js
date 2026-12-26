@@ -787,7 +787,12 @@ export function startDrive(root, { onLogout }) {
       const name = list.length === 1 ? `${zipSafe(list[0].n)}.zip` : `Awanku Drive ${new Date().toISOString().slice(0, 10)}.zip`;
       return downloadZip(list, name);
     }
-    for (const it of files) await download(it);
+    for (const it of files) {
+      await download(it);
+      // "Batalkan" / "Batalkan semua" di panel transfer: sisa file pilihan ini juga tidak diunduh
+      const j = [...jobs].reverse().find((y) => y.type === 'dl' && y.itemId === it.id);
+      if (j?.msg === 'Dibatalkan') break;
+    }
   }
 
   // ---------- overlays ----------
