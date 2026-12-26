@@ -18,6 +18,10 @@ test('format ukuran', () => {
   assert.equal(fmt(0), '0 B');
   assert.equal(fmt(1536), '1,5 KB');
   assert.equal(fmt(5 * 1024 ** 3), '5,0 GB');
+  assert.equal(fmt(733.4521), '733 B');
+  assert.equal(fmt(NaN), '');
+  assert.equal(fmt(1048575), '1,0 MB');
+  assert.equal(fmt(1023.7), '1,0 KB');
   assert.equal(kind({ k: 'file', n: 'x.srt' }), 'text');
 });
 
