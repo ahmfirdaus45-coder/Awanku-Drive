@@ -1105,6 +1105,7 @@ export function startDrive(root, { onLogout }) {
         const dest = pid(it);
         const r = await tg.copyFile(it.id, copyName(namesIn(dest), it.n), dest);
         items.set(r.id, r);
+        treeC = null; // salinan berikutnya harus melihat nama yang baru dipakai
         ok++;
       } catch (e) { console.error(e); fail = e; }
     }
@@ -1997,6 +1998,7 @@ export function startDrive(root, { onLogout }) {
         },
       });
       items.set(it.id, it);
+      treeC = null; // pohon lama belum kenal file baru: tanpa ini pid() = 'root' dan file tidak tampil di subfolder yang dibuka
       if (j.ver) {
         try { if (await makeVersion(j.ver, it)) j.vmsg = ' · versi baru'; }
         catch (e) { console.error(e); toast(`"${j.name}" terunggah, tapi gagal menyimpan file lama sebagai versi: ${tg.errText(e)}`); }
