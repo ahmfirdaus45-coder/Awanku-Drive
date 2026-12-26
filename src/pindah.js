@@ -59,6 +59,7 @@ const ERR = {
   kunci_salah: 'Kunci di app ini beda dengan AWK_TRANSFER_KEY di Vercel.',
   token_belum_diatur: 'Token GitHub belum dipasang di Vercel.',
   izin_token: 'Token GitHub di Vercel belum punya izin Actions dan Secrets (Read and write).',
+  github_sibuk: 'GitHub sedang membatasi permintaan. Coba lagi beberapa menit lagi.',
   tidak_ditemukan: 'Workflow pemindahan belum ada di GitHub.',
   sesi_tidak_valid: 'Login server tidak valid. Coba sambungkan lagi.',
   kunci_google_tidak_valid: 'Kunci Google API tidak valid.',
