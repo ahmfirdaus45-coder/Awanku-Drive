@@ -2078,10 +2078,19 @@ export function startDrive(root, { onLogout }) {
   // Pindah antara Wi-Fi dan data seluler: mulai upload yang menunggu Wi-Fi
   navigator.connection?.addEventListener?.('change', () => { pumpUp(); showSoon(); });
   // Sinyal kembali: lanjutkan otomatis upload yang gagal karena koneksi
+  // Unduhan yang gagal karena sinyal hilang ditandai, supaya otomatis dicoba lagi begitu internet kembali
+  // (seperti upload). Gagal karena hal lain (file terhapus, ruang penuh) tetap menunggu "Coba lagi".
+  function markNet(j, e) {
+    if (!navigator.onLine || /network|internet|koneksi|timeout|timed out|macet|failed to fetch|disconnect/i.test(`${e?.message || ''} ${j.msg || ''}`)) j.netAt = Date.now();
+  }
   window.addEventListener('online', () => {
     let any = false;
     for (const j of jobs) if (j.type === 'up' && j.st === 'bad' && j.f) { j.st = 'wait'; any = true; }
     if (any) { showJobs(); pumpUp(); }
+    // Unduhan/simpan offline yang putus dalam 30 menit terakhir: lanjutkan sendiri (sekali per kegagalan)
+    const again = jobs.filter((j) => j.type === 'dl' && j.retry && j.netAt && Date.now() - j.netAt < 30 * 60 * 1000);
+    for (const j of again) { const i = jobs.indexOf(j); if (i >= 0) jobs.splice(i, 1); j.retry(); }
+    if (again.length) toast(again.length > 1 ? `Internet kembali, ${again.length} unduhan dilanjutkan` : `Internet kembali, "${again[0].name}" diunduh lagi`);
   });
   // Kirim salinan (seperti Google Drive/OneDrive): APK lewat lembar Bagikan Android; web lewat menu bagikan
   // browser untuk file sampai 50 MB (file dibaca utuh ke memori).
@@ -2128,7 +2137,7 @@ export function startDrive(root, { onLogout }) {
     } catch (e) {
       j.st = 'cancel';
       j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : tg.errText(e);
-      if (e.message !== 'CANCELLED') j.retry = () => download(items.get(it.id) || it, { open, send });
+      if (e.message !== 'CANCELLED') { j.retry = () => download(items.get(it.id) || it, { open, send }); markNet(j, e); }
     }
     showJobs();
     if (j.open && j.uri) openLocal(j);
@@ -2200,7 +2209,7 @@ export function startDrive(root, { onLogout }) {
       console.error(e);
       j.st = 'cancel';
       j.msg = e.message === 'CANCELLED' ? 'Dibatalkan' : `Gagal menyimpan offline: ${tg.errText(e)}`;
-      if (e.message !== 'CANCELLED') j.retry = () => toOffline(items.get(it.id) || it);
+      if (e.message !== 'CANCELLED') { j.retry = () => toOffline(items.get(it.id) || it); markNet(j, e); }
     }
     showJobs();
   }
