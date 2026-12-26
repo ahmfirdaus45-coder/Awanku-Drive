@@ -828,7 +828,9 @@ async function refreshPart(part) {
   const [m] = await client.getMessages(peer, { ids: [part.msgId] });
   if (m?.media?.document) { part.doc = m.media.document; part.msg = m; }
 }
-const guard = stallGuard();
+// 25 dtk, bukan 12: satu permintaan 512 KB di data seluler lemah (<45 KB/dtk) butuh lebih dari 12 dtk, dulu selalu
+// dianggap macet, sambungannya diputus, dan unduhan/putar video gagal sesudah 7 percobaan
+const guard = stallGuard({ ms: 25000 });
 async function fetchChunk(part, offset) {
   for (let a = 0; ; a++) {
     // File yang baru diunggah kadang tercatat tanpa data dokumen (balasan Telegram tidak membawanya):
