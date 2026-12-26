@@ -100,7 +100,7 @@ export function initGallery(h) {
       if (access === 'none') { note = 'Izin galeri belum diberikan'; return; }
       if (!net.online) { note = 'Menunggu internet'; return; }
       if (waitingWifi()) { note = 'Menunggu Wi-Fi'; return; }
-      if (activeBk().length) { note = 'Sedang mencadangkan'; return; }
+      if (activeBk().length) { note = activeBk().every((j) => j.st === 'pause') ? 'Cadangan dijeda' : 'Sedang mencadangkan'; return; }
       const from = Math.max(cfg.since || 0, cfg.mark || 0);
       const { items: media = [] } = await G.scan({ since: from, buckets: cfg.buckets, limit: 2000 });
       const root = await destRoot();
@@ -191,9 +191,13 @@ export function initGallery(h) {
   function status() {
     if (!cfg.on) return { t: 'Mati', c: '' };
     if (access === 'none') return { t: 'Izin galeri belum diberikan', c: 'warn' };
-    const n = activeBk().length;
+    const all = activeBk();
+    const pz = all.filter((j) => j.st === 'pause').length;
+    const n = all.length - pz;
     if (n && waitingWifi()) return { t: `${n} file menunggu Wi-Fi`, c: 'warn' };
-    if (n) return { t: `Mencadangkan ${n} file…`, c: 'on' };
+    if (n) return { t: `Mencadangkan ${n} file…${pz ? ` (${pz} dijeda)` : ''}`, c: 'on' };
+    // Hanya yang dijeda: cadangan foto baru ikut tertahan sampai dilanjutkan, jangan bilang "sedang mencadangkan"
+    if (pz) return { t: `${pz} file dijeda. Lanjutkan di panel transfer supaya foto baru ikut dicadangkan`, c: 'warn' };
     if (note) return { t: note, c: note.startsWith('Gagal') || note.startsWith('Menunggu') ? 'warn' : 'on' };
     return { t: 'Semua sudah dicadangkan', c: 'on' };
   }
