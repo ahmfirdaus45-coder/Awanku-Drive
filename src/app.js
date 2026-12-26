@@ -921,7 +921,8 @@ export function startDrive(root, { onLogout }) {
       : acts.map((a, i) => `<button class="act${a.bad ? ' bad' : ''}${a.sep ? ' sep' : ''}" data-i="${i}">${ic(a.i)}${esc(a.t)}</button>`).join('');
     ov.innerHTML = `<div class="sheet${o.tiles ? ' tl' : ''}" role="dialog" aria-label="${esc(title)}"><div class="grab"></div>${head}${extra}${body}</div>`;
     showOv();
-    ov.querySelectorAll('.act').forEach((b) => (b.onclick = () => { close(); acts[+b.dataset.i].f(); }));
+    // Memilih salah satu aksi bukan "batal": langkah batal lembar ini (kalau ada) tidak dijalankan
+    ov.querySelectorAll('.act').forEach((b) => (b.onclick = () => { ov._onClose = null; close(); acts[+b.dataset.i].f(); }));
   }
   function ask(title, val, ok, cb) {
     ov.className = 'ov c';
@@ -1246,9 +1247,12 @@ export function startDrive(root, { onLogout }) {
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg"><h3>${n > 1 ? `${n} file sudah ada` : 'File sudah ada'}</h3><p>${n > 1 ? 'Beberapa file' : 'File'} dengan nama yang sama sudah ada di folder ini. Simpan sebagai versi baru? File lama tetap disimpan sebagai versi lama dan bisa dipulihkan kapan saja.</p><div class="row col"><button class="btn p" id="dv1">Simpan sebagai versi baru</button><button class="btn" id="dv2">Simpan keduanya</button><button class="btn" id="dc">Batal</button></div></div>`;
     showOv();
-    $('#dv1').onclick = () => { close(); cb('ver'); };
-    $('#dv2').onclick = () => { close(); cb('both'); };
-    $('#dc').onclick = () => { close(); cb(null); };
+    // Ditutup lewat Esc, tombol kembali, atau ketuk di luar = Batal (file dari menu Bagikan tetap dibersihkan)
+    ov._onClose = () => cb(null);
+    const pick = (v) => () => { ov._onClose = null; close(); cb(v); };
+    $('#dv1').onclick = pick('ver');
+    $('#dv2').onclick = pick('both');
+    $('#dc').onclick = pick(null);
   }
   function trash(it) {
     act(async () => {
@@ -3396,11 +3400,17 @@ export function startDrive(root, { onLogout }) {
       showOv();
       const i = $('#dv');
       i.focus();
-      $('#dc').onclick = () => { close(); res(null); };
-      ov.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = i.value.trim(); if (!v) return; close(); res(v); };
+      // Ditutup lewat Esc, tombol kembali, atau ketuk di luar = batal. Tanpa ini Promise-nya menggantung dan
+      // dialog sandi mesin native tidak bisa dibuka lagi sampai app dimulai ulang.
+      ov._onClose = () => res(null);
+      $('#dc').onclick = () => { ov._onClose = null; close(); res(null); };
+      ov.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = i.value.trim(); if (!v) return; ov._onClose = null; close(); res(v); };
     });
   }
-  const chooseOne = (title, opts) => new Promise((res) => sheet(title, opts.map(([k, t]) => ({ i: k === 'code' ? 'text' : 'refresh', t, f: () => res(k) }))));
+  const chooseOne = (title, opts) => new Promise((res) => {
+    sheet(title, opts.map(([k, t]) => ({ i: k === 'code' ? 'text' : 'refresh', t, f: () => res(k) })));
+    ov._onClose = () => res(null); // ditutup tanpa memilih
+  });
   if (tdSupported) {
     extras.push({ key: 'td', i: 'shield', t: 'Mesin Telegram native', d: () => tdSummary(), open: () => tdOpen() });
     tdBoot({ ask: askText, choose: chooseOne, toast, onChange: () => { if (!$('#set').hidden) setPage.paint(); } });
