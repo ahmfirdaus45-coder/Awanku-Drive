@@ -140,7 +140,7 @@ export const SANDBOX_CSP = 'sandbox allow-scripts allow-forms allow-popups allow
 export function withBase(html, base) {
   if (/<base\s/i.test(html)) return html;
   const tag = `<base href="${base.replace(/"/g, '%22')}">`;
-  const m = /<head[^>]*>/i.exec(html);
+  const m = /<head(?:\s[^>]*)?>/i.exec(html); // bukan <header>
   return m ? html.slice(0, m.index + m[0].length) + tag + html.slice(m.index + m[0].length) : tag + html;
 }
 
