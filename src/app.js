@@ -85,7 +85,7 @@ export function startDrive(root, { onLogout }) {
 
   root.innerHTML = `
 <header><div class="wrap">
-  <div class="top"><div class="brand"><div class="logo">${ic('cloud')}</div><h1>Awanku Drive</h1></div>
+  <div class="top"><div class="brand"><div class="logo" aria-hidden="true"></div><h1>Awanku Drive</h1></div>
     <label class="srch">${ic('search')}<input id="q" type="search" placeholder="Cari di Drive" aria-label="Cari file">
       <button class="ib" id="qx" aria-label="Hapus pencarian" hidden>${ic('close')}</button>
       <button class="ib" id="rf" aria-label="Muat ulang" title="Muat ulang">${ic('refresh')}</button></label>
