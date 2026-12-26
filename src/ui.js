@@ -134,8 +134,11 @@ export function fmt(b) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   b = +b;
-  while (b >= 1024 && i < 4) { b /= 1024; i++; }
-  return (i ? b.toFixed(b < 10 ? 1 : 0).replace('.', ',') : b) + ' ' + u[i];
+  if (!Number.isFinite(b)) return '';
+  const round = (x, k) => (k ? +x.toFixed(x < 10 ? 1 : 0) : Math.round(x));
+  while (i < 4 && (b >= 1024 || round(b, i) >= 1024)) { b /= 1024; i++; }
+  // Byte selalu bulat (dulu "733.4521 B" saat menampilkan bagian yang sudah terkirim)
+  return (i ? b.toFixed(b < 10 ? 1 : 0).replace('.', ',') : Math.round(b)) + ' ' + u[i];
 }
 // Formatter & pembanding dibuat sekali: toLocaleDateString/localeCompare dengan opsi membuat formatter baru tiap panggilan
 // (puluhan kali lebih lambat), padahal dipanggil untuk setiap kartu di setiap render.
