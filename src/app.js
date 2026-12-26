@@ -3065,7 +3065,8 @@ export function startDrive(root, { onLogout }) {
   let lpAt = 0;
   let lpFired = false;
   let lpXY = null;
-  const lpStop = () => { clearTimeout(lpT); lpT = 0; };
+  let lpGo = null; // langkah tekan lama yang sedang ditunggu (bisa dijalankan lebih awal oleh contextmenu)
+  const lpStop = () => { clearTimeout(lpT); lpT = 0; lpGo = null; };
   $('#out').addEventListener('pointerdown', (e) => {
     // Direset di setiap sentuhan baru (juga pada tombol ⋮ dan kartu Akses cepat), supaya ketukan pertama sesudah tekan lama tidak hilang
     lpFired = false;
@@ -3073,8 +3074,8 @@ export function startDrive(root, { onLogout }) {
     if (!c || e.target.closest('[data-m]') || (e.pointerType === 'mouse' && e.button !== 0)) return;
     lpXY = [e.clientX, e.clientY];
     lpStop();
-    lpT = setTimeout(() => {
-      lpT = 0; lpAt = Date.now(); lpFired = true;
+    lpGo = () => {
+      lpT = 0; lpGo = null; lpAt = Date.now(); lpFired = true;
       const it = items.get(c.dataset.id);
       if (!it) return;
       // Layar sentuh: geser tanpa mengangkat jari untuk memilih deretan item (seperti Google Foto/Files).
@@ -3086,7 +3087,8 @@ export function startDrive(root, { onLogout }) {
         paintSel();
         dragSel = { from: it.id, base: new Set(sel), last: it.id, y: e.clientY };
       } else toggleSel(it);
-    }, 480);
+    };
+    lpT = setTimeout(lpGo, 480);
   });
   // ---------- tekan lama lalu geser: pilih rentang ----------
   let dragSel = null;
@@ -3145,6 +3147,9 @@ export function startDrive(root, { onLogout }) {
     if (!c) return;
     e.preventDefault();
     if (Date.now() - lpAt < 1200) return; // sudah ditangani tekan lama
+    // Android 12+ mengirim contextmenu sekitar 400 md, sebelum penghitung 480 md: jalankan tekan lamanya sekarang,
+    // jangan memilih di sini lalu dibatalkan lagi oleh penghitung itu
+    if (e.pointerType === 'touch' && lpT && lpGo) { const go = lpGo; clearTimeout(lpT); go(); return; }
     const it = items.get(c.dataset.id);
     if (it) (e.pointerType === 'touch' || sel.size ? toggleSel(it) : menu(it));
   });
