@@ -182,7 +182,8 @@ export function openSite(folder, all, h) {
         busy = '';
         if (live()) paint();
       };
-      h.confirm('Berhenti publikasikan?', 'Alamat ini langsung tidak bisa dibuka lagi (paling lama 1 menit). File di Drive tetap aman.', 'Hentikan', go);
+      // Aset situs (gambar, skrip) disimpan CDN sampai 10 menit; isi halaman folder hanya ~1 menit
+      h.confirm('Berhenti publikasikan?', `Alamat ini berhenti bisa dibuka paling lama ${rec.md === 'site' ? '10 menit (gambar dan skrip situs masih tersimpan sebentar di jaringan server)' : '1 menit'}. File di Drive tetap aman.`, 'Hentikan', go);
     };
   };
   const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr.site');

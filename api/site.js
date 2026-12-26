@@ -186,7 +186,7 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Accept-Ranges', html ? 'none' : 'bytes');
   if (!site) res.setHeader('X-Robots-Tag', 'noindex');
-  const ch = cacheHeaders(path);
+  const ch = cacheHeaders(path, { list: !site });
   if (range || status !== 200) res.setHeader('Cache-Control', 'no-store');
   else for (const [k, v] of Object.entries(ch)) res.setHeader(k, v);
   if (html) {
