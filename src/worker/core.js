@@ -489,9 +489,11 @@ async function retry(fn, signal) {
       const badReq = e.code >= 400 && e.code < 500 && e.code !== 420 && !e.seconds;
       const fatal = signal?.aborted || e.message === 'CANCELLED' || badReq || (e.errorMessage && FATAL.test(e.errorMessage)) || /FILE_PART_\d+_MISSING/.test(e.errorMessage || '') || a >= 45;
       if (fatal) { done(); throw signal?.aborted ? new Error('CANCELLED') : e; }
-      if (e.seconds) { await sleep(e.seconds * 1000 + 500); continue; }
+      // Jeda/Batal harus langsung berlaku juga saat menunggu (batas laju Telegram bisa beberapa menit)
+      const nap = (ms) => abortable(sleep(ms), signal).catch((x) => { done(); throw x; });
+      if (e.seconds) { await nap(e.seconds * 1000 + 500); continue; }
       if (a >= 1 && !waiting) { waiting = true; if (!netWaiters++) emit('netWait', true); }
-      await sleep(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
+      await nap(Math.min(30000, 1000 * 2 ** Math.min(a, 5)));
     }
   }
 }
