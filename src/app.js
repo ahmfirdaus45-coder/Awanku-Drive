@@ -1290,7 +1290,8 @@ export function startDrive(root, { onLogout }) {
     const seenW = new Set();
     const walk = (to, d) => (kidsOf.get(to) || []).sort((a, b) => cmpName(a.n, b.n)).forEach((x) => { if (seenW.has(x.id)) return; seenW.add(x.id); tree.push([x, d]); walk(x.id, d + 1); });
     walk('root', 1);
-    let sel = items.has(initial) || initial === 'root' ? initial : 'root';
+    // Pilihan awal harus folder yang memang tampil: folder yang dikecualikan (item itu sendiri atau isinya) tidak boleh terpilih diam-diam
+    let sel = initial !== 'root' && F.some((x) => x.id === initial) ? initial : 'root';
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px;${folderHex(x.fc) ? `--fc:${folderHex(x.fc)}` : ''}">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
     showOv();
@@ -1313,7 +1314,11 @@ export function startDrive(root, { onLogout }) {
    * dengan nama lamanya, kecuali folder asal sudah dihapus atau namanya sudah dipakai.
    */
   async function moveItems(list, dest) {
-    const todo = list.filter((it) => items.has(it.id) && pid(it) !== dest);
+    // Folder tidak boleh dipindah ke dirinya sendiri atau ke salah satu subfoldernya (pohon jadi melingkar)
+    const inside = (it) => dest === it.id || (it.k === 'folder' && desc(it.id).some((d) => d.id === dest));
+    const loop = list.filter((it) => items.has(it.id) && inside(it));
+    const todo = list.filter((it) => items.has(it.id) && pid(it) !== dest && !inside(it));
+    if (loop.length) toast(loop.length === 1 ? `"${loop[0].n}" tidak bisa dipindah ke dalam foldernya sendiri` : `${loop.length} folder tidak bisa dipindah ke dalam dirinya sendiri`);
     if (!todo.length) return;
     const used = namesIn(dest);
     const back = new Map(todo.map((it) => [it.id, { p: pid(it), n: it.n }]));
