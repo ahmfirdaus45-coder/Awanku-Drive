@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  encodeSite, decodeSite, cleanPath, parseManifest, resolve, listDir, typeOf, withBase, planPublish, pickFiles, SITE_SIG,
+  encodeSite, decodeSite, cleanPath, parseManifest, resolve, listDir, typeOf, withBase, cacheHeaders, planPublish, pickFiles, SITE_SIG,
 } from '../server/site.js';
 import handler, { signSite, checkSite, collectIds } from '../api/site.js';
 import { signPayload } from '../api/share.js';
@@ -76,6 +76,8 @@ test('jenis file & base', () => {
   assert.equal(withBase('<html><head><title>x</title></head>', '/w/t/'), '<html><head><base href="/w/t/"><title>x</title></head>');
   assert.equal(withBase('<p>hai</p>', '/w/t/'), '<base href="/w/t/"><p>hai</p>');
   assert.equal(withBase('<header>x</header><head lang="id"></head>', '/w/t/'), '<header>x</header><head lang="id"><base href="/w/t/"></head>');
+  assert.match(cacheHeaders('a.jpg', { list: true })['CDN-Cache-Control'], /s-maxage=60,/);
+  assert.match(cacheHeaders('a.jpg')['CDN-Cache-Control'], /s-maxage=600,/);
   assert.equal(withBase('<head><base href="/x/"></head>', '/w/t/'), '<head><base href="/x/"></head>');
 });
 

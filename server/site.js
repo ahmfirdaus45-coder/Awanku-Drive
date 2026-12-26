@@ -122,11 +122,14 @@ export function listDir(man, dir) {
 }
 
 /** Header cache CDN Vercel: halaman cepat diperbarui, aset lebih lama, semua tetap segar di latar. */
-export function cacheHeaders(path) {
+export function cacheHeaders(path, { list = false } = {}) {
   const html = isHtml(path);
-  const edge = html ? 60 : 600;
+  // Mode folder: isinya file pribadi (foto, PDF, video), jadi saat publikasi dihentikan salinannya juga harus cepat
+  // hilang dari CDN (paling lama ~1 menit seperti yang dijanjikan aplikasi), bukan 10 menit seperti aset situs
+  const short = html || list;
+  const edge = short ? 60 : 600;
   return {
-    'Cache-Control': `public, max-age=${html ? 0 : 300}, must-revalidate`,
+    'Cache-Control': `public, max-age=${short ? 0 : 300}, must-revalidate`,
     // Salinan basi hanya sebentar: situs yang dihentikan atau habis masa berlakunya tidak tersaji lama dari CDN
     'CDN-Cache-Control': `public, s-maxage=${edge}, stale-while-revalidate=60`,
   };
