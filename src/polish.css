@@ -59,3 +59,6 @@
 .pjob details .bad{color:var(--bad)}
 .pindah .pnote.empty{min-height:0!important;padding:14px 0!important;margin:0!important;display:block!important}
 #psub:empty{display:none}
+
+/* Dialog (file sudah ada, kata sandi Telegram) muncul di atas pratinjau, bukan tersembunyi di belakangnya */
+.ov{z-index:35}
