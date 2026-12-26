@@ -456,3 +456,5 @@ dl.info dd{font-weight:600;color:var(--ink)}
   .qtr{display:flex;align-items:center;gap:8px}
   .qtb{display:block;font-size:10px;line-height:1.2;white-space:nowrap;font-weight:700;letter-spacing:.02em;padding:3px 8px;border-radius:999px;color:#fff;background:linear-gradient(135deg,#4f46e5,#7c3aed);box-shadow:0 4px 12px rgba(99,72,230,.35)}
 }
+/* logo asli tampil langsung di bilah atas, tanpa kotak */
+.brand .logo{background:url(/logo.png) center/contain no-repeat;box-shadow:none;border-radius:0}
