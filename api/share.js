@@ -181,6 +181,13 @@ export default async function handler(req, res) {
     if (!res.headersSent) return busy(res);
     return res.destroy();
   }
+  // "Berhenti membagikan" menghapus salinan di channel bot: halaman langsung bilang link tidak berlaku (seperti
+  // Google Drive/Dropbox), bukan menampilkan nama dan tombol Unduh yang ternyata gagal. Lokasi yang ditemukan
+  // disimpan 3 menit, jadi pratinjau dan Unduh sesudahnya tidak meneruskan pesan lagi. Telegram sibuk: tetap tampil.
+  try {
+    const loc = await locate(info);
+    if (loc.gone != null) return gone(res, loc.gone);
+  } catch {}
   const base = `/s/${encodeURIComponent(tok)}`;
   const t = info.t || '';
   const pv = /^image\//.test(t) && safeInline(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
