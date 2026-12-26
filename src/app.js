@@ -722,6 +722,14 @@ export function startDrive(root, { onLogout }) {
   }
   const selItems = () => [...sel].map((id) => items.get(id)).filter(Boolean);
   function clearSel() { if (!sel.size) return; sel.clear(); render(); }
+  /** Daftar digambar ulang (mis. mode pilih berubah): kartu yang sedang difokus keyboard diganti elemen baru, jadi fokus dikembalikan ke kartu yang sama. */
+  function keepCardFocus(fn) {
+    const id = document.activeElement?.closest?.('#out [data-id]')?.dataset.id;
+    fn();
+    if (!id) return;
+    const el = cardEl(id);
+    if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+  }
   let anchor = null; // item terakhir yang dipilih, untuk Shift+klik
   function toggleSel(it) {
     anchor = it.id;
@@ -874,7 +882,7 @@ export function startDrive(root, { onLogout }) {
     // Pintasan desktop: Ctrl+A pilih semua, F2 ganti nama, / cari
     if (free && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       const L = rows();
-      if (L.length) { e.preventDefault(); L.forEach((x) => sel.add(x.id)); render(); }
+      if (L.length) { e.preventDefault(); keepCardFocus(() => { L.forEach((x) => sel.add(x.id)); render(); }); }
       return;
     }
     if (free && e.key === 'F2' && sel.size === 1 && st.tab !== 'trash') {
@@ -885,7 +893,7 @@ export function startDrive(root, { onLogout }) {
     }
     if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
     if (free && e.key === '?' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); keysHelp(); return; }
-    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else clearSel(); }
+    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else keepCardFocus(clearSel); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
     // + / - / 0 di pratinjau foto: perbesar, perkecil, ukuran asli
@@ -3176,7 +3184,7 @@ export function startDrive(root, { onLogout }) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.id) {
       e.preventDefault();
       const it = items.get(e.target.dataset.id);
-      if (it) (sel.size || e.key === ' ' ? toggleSel(it) : openItem(it));
+      if (it) (sel.size || e.key === ' ' ? keepCardFocus(() => toggleSel(it)) : openItem(it));
     }
   });
   // Panah/Home/End berpindah antar kartu (seperti Google Drive, Dropbox, OneDrive di komputer). Di kisi, atas/bawah
