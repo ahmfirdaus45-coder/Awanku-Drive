@@ -509,8 +509,15 @@ async function gfetch(id, name, cred, dir, o = {}) {
 
 /** Nama file aman untuk disk Linux (nama asli tetap dipakai di Drive). */
 export function safeName(n) {
-  const s = String(n || 'file').replace(/[/\x00]+/g, '_').trim() || 'file';
-  return Buffer.byteLength(s) > 240 ? s.slice(0, 120) : s;
+  let s = String(n || 'file').replace(/[/\x00]+/g, '_').trim() || 'file';
+  if (s === '.' || s === '..') s = '_';
+  // Batas ext4 255 BYTE, bukan huruf: nama Jepang/Korea 94 huruf sudah 274 byte. Dipotong per byte, ekstensinya tetap.
+  if (Buffer.byteLength(s) <= 240) return s;
+  const dot = s.lastIndexOf('.');
+  const ext = dot > 0 && s.length - dot <= 12 ? s.slice(dot) : '';
+  const base = [...(ext ? s.slice(0, dot) : s)]; // per titik kode, supaya emoji/huruf CJK tidak terbelah
+  while (base.length && Buffer.byteLength(base.join('') + ext) > 240) base.pop();
+  return (base.join('') || 'file') + ext;
 }
 
 
