@@ -80,3 +80,17 @@ test('halaman link saat Telegram sibuk tetap tampil dengan tombol Unduh', () => 
   assert.equal(r.statusCode, 200);
   assert.match(r.body, /Unduh/);
 }));
+
+test('halaman link: jenis file, pratinjau link (og), dan tombol Lihat untuk PDF', () => withBot({ ok: true, result: { message_id: 9, document: { file_id: 'f', file_size: 100 } } }, async () => {
+  const p = encodePayload({ c: '-1001234567', m: 21, n: 'Laporan.pdf', s: 2048, t: 'application/pdf' });
+  const res = new Writable({ write(c, e, cb) { cb(); } });
+  res.h = {};
+  res.setHeader = (k, v) => { res.h[k] = v; };
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.send = (b) => { res.body = b; return res; };
+  await handler({ query: { t: `${p}.${signPayload(p, 'kunci')}` }, headers: { host: 'awanku.example' }, method: 'GET' }, res);
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /og:title" content="Laporan\.pdf"/);
+  assert.match(res.body, /class="k">PDF</);
+  assert.match(res.body, /Lihat di browser/);
+}));
