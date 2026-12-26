@@ -121,6 +121,7 @@ export async function renderPdf(box, blob, { signal } = {}) {
   }));
   const stop = () => { obs.disconnect(); doc.destroy(); };
   signal?.addEventListener('abort', stop, { once: true });
+  if (signal?.aborted) stop(); // pratinjau ditutup selagi halaman pertama dimuat: dokumen tetap dilepas
   return stop;
 }
 
