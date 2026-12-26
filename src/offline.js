@@ -82,24 +82,37 @@ export async function makeOffline(item, onProg, signal) {
   emit();
 }
 
+const dropCopy = async (id) => {
+  if (native) await Filesystem.deleteFile({ path: fname(id), directory: Directory.Data }).catch(() => {});
+  else if (hasCaches()) await caches.open(CACHE).then((c) => c.delete(webUrl(id))).catch(() => {});
+};
+
 export async function removeOffline(id) {
   const m = read();
   delete m[id];
   write(m);
-  if (native) await Filesystem.deleteFile({ path: fname(id), directory: Directory.Data }).catch(() => {});
-  else if (hasCaches()) await caches.open(CACHE).then((c) => c.delete(webUrl(id))).catch(() => {});
+  await dropCopy(id);
   emit();
 }
 
-/** File yang dihapus permanen dari Drive: buang juga salinan offline-nya dari perangkat ini. */
+/**
+ * File yang dihapus permanen dari Drive: buang juga salinan offline-nya dari perangkat ini.
+ * Daftar disimpan dan diumumkan sekali saja (dulu sekali per file: ratusan kali gambar ulang daftar Drive).
+ */
 export async function forgetOffline(ids) {
   const m = read();
-  for (const id of ids) if (m[id]) await removeOffline(id);
+  const gone = ids.filter((id) => m[id]);
+  if (!gone.length) return;
+  for (const id of gone) delete m[id];
+  write(m);
+  emit();
+  for (const id of gone) await dropCopy(id);
 }
 
 export async function clearOffline() {
-  for (const r of offlineList()) await removeOffline(r.id);
-  if (native) await Filesystem.rmdir({ path: 'offline', directory: Directory.Data, recursive: true }).catch(() => {});
+  // Satu folder sekaligus; kalau gagal, baru per file. Tanpa emit per file (dulu ratusan kali gambar ulang saat keluar akun).
+  const ids = offlineList().map((r) => r.id);
+  if (native) await Filesystem.rmdir({ path: 'offline', directory: Directory.Data, recursive: true }).catch(async () => { for (const id of ids) await dropCopy(id); });
   else if (hasCaches()) await caches.delete(CACHE).catch(() => {});
   write({});
   emit();
