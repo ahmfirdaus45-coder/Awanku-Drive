@@ -3,6 +3,7 @@ import { readSharedB64, nativeThumb } from './share.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from './mime.js';
 import { getThumb, putThumb, clearThumbs } from './thumbcache.js';
 import * as session from './session.js';
+import { abortable } from './worker/upnet.js';
 export { guessMime };
 
 export const configured = !!(import.meta.env.VITE_TG_API_ID && import.meta.env.VITE_TG_API_HASH);
@@ -154,7 +155,8 @@ export async function* iterFile(item, signal, b64 = false) {
   let off = 0;
   while (off < item.s) {
     if (signal?.aborted) throw new Error('CANCELLED');
-    const v = await readAt(item.id, off, Math.min(CHUNK, item.s - off), b64);
+    // Saat Telegram belum tersambung (mode pesawat, baru membuka app) readAt menunggu lama: Batal harus langsung berlaku
+    const v = await abortable(readAt(item.id, off, Math.min(CHUNK, item.s - off), b64), signal);
     const len = b64 ? Math.floor((v.length * 3) / 4) - (v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0) : v.byteLength;
     if (!len) throw new Error('Data file tidak lengkap');
     off += len;
