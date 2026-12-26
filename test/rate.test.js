@@ -47,3 +47,11 @@ test('overall tahan data kosong atau aneh', () => {
   assert.equal(o.pct, 50);
   assert.equal(overallText(o, String), '50%');
 });
+
+test('kecepatan lama tidak ditampilkan saat tidak ada kemajuan lebih dari 10 detik', () => {
+  const m = { v: 100, b: 500, t: 1000 };
+  assert.equal(rateText(m, 1500, (n) => `${n}B`, 5000), '100B/dtk · sisa 10 dtk');
+  assert.equal(rateText(m, 1500, (n) => `${n}B`, 20000), '');
+  assert.equal(overall([{ st: 'go', p: 0.5, size: 100, m }], 20000).v, 0);
+  assert.equal(overall([{ st: 'go', p: 0.5, size: 100, m }], 2000).v, 100);
+});
