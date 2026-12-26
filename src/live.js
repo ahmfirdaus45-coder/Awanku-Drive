@@ -133,8 +133,26 @@ export function upRec(j) {
 }
 
 /** Job "Terputus" (atau "Dijeda" kalau dijeda pengguna) dari catatan upRec. */
+/**
+ * Byte yang sudah terkirim menurut catatan lanjut upload: bagian 1,95 GB yang selesai + potongan 512 KB bagian
+ * yang sedang jalan ("0-99,101-120"). Dulu hanya bagian utuh, jadi upload satu bagian yang sudah setengah jalan
+ * tampil 0% sesudah aplikasi dibuka ulang.
+ */
+export function sentBytes(resume, size) {
+  if (!resume || !size) return 0;
+  let n = 0;
+  for (const r of String(resume.cur?.done || '').split(',')) {
+    if (!r) continue;
+    const [x, y] = r.split('-').map(Number);
+    if (Number.isFinite(x)) n += (Number.isFinite(y) ? y : x) - x + 1;
+  }
+  const piece = 1950 * 1024 * 1024;
+  const base = (resume.piecesDone || 0) * piece;
+  const cur = Math.min(n * 512 * 1024, Math.max(0, Math.min(piece, size - base)));
+  return Math.min(size, base + cur);
+}
 export function fromUpRec(r) {
-  const j = { type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, ver: r.ver || null, f: null, st: r.pz ? 'pause' : 'lost', p: r.resume ? (r.resume.piecesDone * 1950 * 1024 * 1024) / r.size : 0 };
+  const j = { type: 'up', jobId: r.jobId, name: r.name, size: r.size, dest: r.dest, resume: r.resume, uri: r.uri || null, ver: r.ver || null, f: null, st: r.pz ? 'pause' : 'lost', p: r.size ? sentBytes(r.resume, r.size) / r.size : 0 };
   if (r.bk) Object.assign(j, { bk: true, gk: r.gk || null, gname: r.gname || null, album: r.album || null, quiet: true });
   return j;
 }
