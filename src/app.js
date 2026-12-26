@@ -898,7 +898,7 @@ export function startDrive(root, { onLogout }) {
     }
     if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
     if (free && e.key === '?' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); keysHelp(); return; }
-    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else keepCardFocus(clearSel); }
+    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else if (!$('#up').hidden && !upMin && !typing) closeUp(); else keepCardFocus(clearSel); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
     // + / - / 0 di pratinjau foto: perbesar, perkecil, ukuran asli
@@ -3333,7 +3333,11 @@ export function startDrive(root, { onLogout }) {
     if (Math.abs(y - lastY) > 10) { $('#fab').classList.toggle('mini', y > lastY && y > 160); lastY = y; }
   }, { passive: true });
   $('#q').addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== $('#q') && !$('#qh').contains(document.activeElement)) $('#qh').hidden = true; }, 150));
-  $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && st.q.trim()) { rememberQ(st.q); $('#qh').hidden = true; e.target.blur(); } else if (e.key === 'Escape') $('#qh').hidden = true; });
+  $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && st.q.trim()) { rememberQ(st.q); $('#qh').hidden = true; e.target.blur(); } else if (e.key === 'Escape') {
+    // Esc pertama menutup riwayat; Esc berikutnya mengosongkan pencarian (seperti Google Drive)
+    if (!$('#qh').hidden) $('#qh').hidden = true;
+    else if (st.q) { clearTimeout(qT); clearQ(); render(); }
+  } });
   // pointerdown + preventDefault: kotak cari tidak kehilangan fokus sebelum klik terbaca
   $('#qh').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   $('#qh').addEventListener('click', (e) => {
