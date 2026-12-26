@@ -1,5 +1,8 @@
 /* Lapisan penyempurnaan terakhir (dimuat sesudah theme.css): tampilan lebih rapi dan ringan digulir di HP. */
 
+/* HP 360 dp (banyak Samsung, atau ukuran tampilan diperbesar): kisi tetap dua kolom, bukan satu kartu raksasa */
+@media (max-width:599px){.grid{grid-template-columns:repeat(auto-fill,minmax(146px,1fr))!important}}
+
 /* Kartu folder: nama + jumlah isi di bawahnya (seperti Dropbox/OneDrive) */
 .fold .fmeta{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .fold .fmeta small{color:var(--mut);font-size:11.5px;font-weight:500;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
