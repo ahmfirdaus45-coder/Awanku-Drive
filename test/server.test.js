@@ -62,6 +62,10 @@ test('tempelan dipecah jadi link unik', () => {
   assert.equal(shortLink('https://www.contoh.com/path/file.mp4?token=rahasia'), 'contoh.com/path/file.mp4');
   assert.equal(nameFromUrl('https://a.com/x/Film%20Bagus.mkv?x=1'), 'Film Bagus.mkv');
   assert.equal(safeName('a/b'), 'a_b');
+  const jp = safeName('進撃の巨人'.repeat(18) + '.mkv');
+  assert.ok(Buffer.byteLength(jp) <= 240 && jp.endsWith('.mkv'));
+  assert.equal(safeName('..'), '_');
+  assert.equal(safeName('a'.repeat(300) + '.mp4').length, 240);
 });
 
 test('catatan pemindahan: dibaca balik, tidak terbaca sebagai item Drive, muat 4096 karakter', () => {
