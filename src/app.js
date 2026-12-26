@@ -923,16 +923,28 @@ export function startDrive(root, { onLogout }) {
     showOv();
     ov.querySelectorAll('.act').forEach((b) => (b.onclick = () => { close(); acts[+b.dataset.i].f(); }));
   }
-  function ask(title, val, ok, cb) {
+  /**
+   * Dialog isian satu baris. o.dir: nama folder, jadi seluruh nama terpilih (bukan sampai titik terakhir, "Season 1.5").
+   * o.check(v): kembalikan teks galat supaya dialog tetap terbuka dan nama yang diketik tidak hilang (seperti Google Drive).
+   */
+  function ask(title, val, ok, cb, o = {}) {
     ov.className = 'ov c';
-    ov.innerHTML = `<form class="dlg"><h3>${esc(title)}</h3><input id="dv" value="${esc(val)}" maxlength="200" required><div class="row"><button type="button" class="btn" id="dc">Batal</button><button class="btn p">${esc(ok)}</button></div></form>`;
+    ov.innerHTML = `<form class="dlg"><h3>${esc(title)}</h3><input id="dv" value="${esc(val)}" maxlength="200" required aria-label="${esc(title)}" aria-describedby="dve"><p class="err" id="dve" role="alert" hidden></p><div class="row"><button type="button" class="btn" id="dc">Batal</button><button class="btn p">${esc(ok)}</button></div></form>`;
     showOv();
-    const i = $('#dv');
+    const i = $('#dv'), er = $('#dve');
     i.focus();
-    const dot = val.lastIndexOf('.');
+    const dot = o.dir ? -1 : val.lastIndexOf('.');
     i.setSelectionRange(0, dot > 0 ? dot : val.length);
+    i.oninput = () => { er.hidden = true; i.removeAttribute('aria-invalid'); };
     $('#dc').onclick = close;
-    ov.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = i.value.trim(); if (!v) return; close(); cb(v); };
+    ov.querySelector('form').onsubmit = (e) => {
+      e.preventDefault();
+      const v = i.value.trim();
+      if (!v) return;
+      const bad = o.check?.(v);
+      if (bad) { er.textContent = bad; er.hidden = false; i.setAttribute('aria-invalid', 'true'); i.focus(); return; }
+      close(); cb(v);
+    };
   }
   function confirmD(title, text, ok, cb) {
     ov.className = 'ov c';
@@ -1018,11 +1030,12 @@ export function startDrive(root, { onLogout }) {
     }));
   }
   function renameDlg(it) {
+    const taken = (v) => v.toLowerCase() !== it.n.toLowerCase() && namesIn(pid(it), it.id).has(v.toLowerCase());
     ask('Ganti nama', it.n, 'Simpan', (v) => {
       if (v === it.n) return;
-      if (v.toLowerCase() !== it.n.toLowerCase() && namesIn(pid(it), it.id).has(v.toLowerCase())) return toast(`Sudah ada "${v}" di folder ini. Pakai nama lain.`);
+      if (taken(v)) return toast(`Sudah ada "${v}" di folder ini. Pakai nama lain.`);
       act(() => tg.editMeta(it, { n: v }));
-    });
+    }, { dir: it.k === 'folder', check: (v) => (taken(v) ? `Sudah ada "${v}" di folder ini. Pakai nama lain.` : '') });
   }
   function storage() {
     const all = [...items.values()];
@@ -1381,7 +1394,7 @@ export function startDrive(root, { onLogout }) {
         items.set(f.id, f);
         if (n !== v) toast(`Sudah ada "${v}", folder dibuat sebagai "${n}"`);
       }, 'Gagal membuat folder');
-    });
+    }, { dir: true });
   }
 
   // ---------- transfers (upload & unduh) ----------
