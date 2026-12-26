@@ -58,3 +58,25 @@ test('isBusy membedakan gangguan sementara dan penolakan', () => {
   assert.equal(isBusy({ ok: false, description: 'HTTP 502' }), true);
   assert.equal(isBusy({ ok: false, error_code: 403, description: 'Forbidden' }), false);
 });
+
+async function page(m) {
+  const res = new Writable({ write(c, e, cb) { cb(); } });
+  res.h = {};
+  res.setHeader = (k, v) => { res.h[k] = v; };
+  res.status = (c) => { res.statusCode = c; return res; };
+  res.send = (b) => { res.body = b; return res; };
+  await handler({ query: { t: token(m) }, headers: {}, method: 'GET' }, res);
+  return res;
+}
+
+test('halaman link yang sudah berhenti dibagikan: langsung tidak berlaku', () => withBot({ ok: false, error_code: 400, description: 'Bad Request: message to forward not found' }, async () => {
+  const r = await page(11);
+  assert.equal(r.statusCode, 404);
+  assert.match(r.body, /tidak berlaku/);
+}));
+
+test('halaman link saat Telegram sibuk tetap tampil dengan tombol Unduh', () => withBot({ ok: false, error_code: 429, description: 'Too Many Requests: retry after 5' }, async () => {
+  const r = await page(12);
+  assert.equal(r.statusCode, 200);
+  assert.match(r.body, /Unduh/);
+}));
