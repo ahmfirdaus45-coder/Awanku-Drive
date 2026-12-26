@@ -62,3 +62,9 @@
 
 /* Dialog (file sudah ada, kata sandi Telegram) muncul di atas pratinjau, bukan tersembunyi di belakangnya */
 .ov{z-index:35}
+
+/* Nama file panjang tanpa spasi ("[Erai-raws]_Judul_-_01_[1080p].mkv") dipatahkan, tidak keluar dari kotak */
+.toast span{min-width:0;overflow-wrap:anywhere}
+.toast button{flex:none}
+.sheet .act{overflow-wrap:anywhere;min-width:0}
+.dlg p,.dlg h3{overflow-wrap:anywhere}
