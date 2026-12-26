@@ -41,6 +41,7 @@ async function tg(method, body) {
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function fmtSize(b) {
+  if (b === 0) return '0 B';
   if (!b) return '';
   const u = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
@@ -48,9 +49,9 @@ export function fmtSize(b) {
   return `${b >= 10 || i === 0 ? Math.round(b) : b.toFixed(1).replace('.', ',')} ${u[i]}`;
 }
 
-function page(title, body) {
+function page(title, body, head = '') {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>${esc(title)} · Awanku Drive</title>
+<meta name="robots" content="noindex"><title>${esc(title)} · Awanku Drive</title>${head}
 <style>
 :root{color-scheme:dark;--bg:#0b1020;--card:#141b2e;--line:#232c45;--ink:#eef2ff;--mut:#97a3c2;--acc:#7c9cff}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 50% -10%,#1d2a55 0,var(--bg) 60%);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:24px}
@@ -60,14 +61,27 @@ function page(title, body) {
 h1{font-size:19px;line-height:1.35;margin:0 0 6px;word-break:break-word}.m{color:var(--mut);margin:0 0 22px}
 .pv{margin:0 0 20px;border-radius:16px;overflow:hidden;background:#0a0f1d;border:1px solid var(--line)}.pv img,.pv video{display:block;width:100%;max-height:60vh;object-fit:contain}
 a.b{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:14px;background:linear-gradient(135deg,#7c9cff,#8f7bff);color:#0b1020;font-weight:700;text-decoration:none}
+a.b.s{margin-top:10px;background:transparent;border:1px solid var(--line);color:var(--ink);font-weight:600}
+.k{display:inline-block;padding:1px 7px;margin-right:6px;border-radius:6px;background:#1d2640;color:var(--ink);font-size:11px;font-weight:700;letter-spacing:.04em}
 .f{margin-top:18px;color:var(--mut);font-size:12px;text-align:center}
 </style></head><body><main class="c"><div class="brand"><i></i>Awanku Drive</div>${body}</main></body></html>`;
 }
-const sendPage = (res, code, title, body) => {
+const sendPage = (res, code, title, body, head = '') => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Robots-Tag', 'noindex');
-  return res.status(code).send(page(title, body));
+  return res.status(code).send(page(title, body, head));
+};
+/** Alamat situs ini untuk pratinjau link di WhatsApp/Telegram (og:image butuh alamat lengkap). Host aneh = tanpa gambar. */
+const origin = (req) => {
+  const h = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
+  return /^[a-z0-9.-]+(:\d{1,5})?$/i.test(h) ? `https://${h}` : '';
+};
+const ext = (n) => { const m = /\.([a-z0-9]{1,5})$/i.exec(String(n || '')); return m ? m[1].toUpperCase() : ''; };
+const until = (x) => {
+  const d = new Date(x);
+  const thisYear = new Date().getFullYear() === d.getFullYear();
+  return d.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' });
 };
 const gone = (res, text) => sendPage(res, 404, 'Link tidak berlaku', `<h1>Link tidak berlaku</h1><p class="m">${esc(text || 'File ini sudah tidak dibagikan lagi, atau linknya salah.')}</p>`);
 /** Telegram sedang sibuk atau tidak terjangkau: jangan bilang link-nya mati. */
@@ -200,5 +214,13 @@ export default async function handler(req, res) {
   const pv = /^image\//.test(t) && safeInline(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
     : /^video\/(mp4|webm)/.test(t) ? `<div class="pv"><video src="${base}/lihat" controls playsinline preload="metadata"></video></div>`
       : /^audio\//.test(t) ? `<audio src="${base}/lihat" controls style="width:100%;margin:0 0 20px"></audio>` : '';
-  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${esc(fmtSize(info.s))}${info.x ? ` · berlaku sampai ${esc(new Date(info.x).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))} WIB` : ''}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a><p class="f">Dibagikan dari Awanku Drive</p>`);
+  // PDF dan video yang tidak bisa dipratinjau di sini tetap bisa dibuka di tab browser (seperti Google Drive)
+  const view = !pv && safeInline(t) ? `<a class="b s" href="${base}/lihat" target="_blank" rel="noopener">Lihat di browser</a>` : '';
+  const k = ext(info.n);
+  const meta = [fmtSize(info.s), info.x ? `berlaku sampai ${until(info.x)} WIB` : ''].filter(Boolean).join(' · ');
+  // Pratinjau link saat dikirim lewat WhatsApp/Telegram: nama, ukuran, dan gambarnya (kalau foto)
+  const o = origin(req);
+  const og = `<meta property="og:title" content="${esc(info.n)}"><meta property="og:description" content="${esc([k, fmtSize(info.s), 'Awanku Drive'].filter(Boolean).join(' · '))}"><meta property="og:type" content="website">`
+    + (o && /^image\//.test(t) && safeInline(t) ? `<meta property="og:image" content="${esc(o + base)}/lihat">` : '');
+  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(meta)}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a>${view}<p class="f">Dibagikan dari Awanku Drive</p>`, og);
 }
