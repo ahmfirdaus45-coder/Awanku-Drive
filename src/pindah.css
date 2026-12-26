@@ -73,3 +73,10 @@
 .pparts .ok::before{background:#16a34a;opacity:1}
 .pparts .hold::before{background:#d97706;opacity:1}
 .pparts .bad::before{background:var(--bad);opacity:1}
+.phard{border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.phard summary{cursor:pointer;display:flex;flex-direction:column;gap:3px;list-style:none}
+.phard summary::-webkit-details-marker{display:none}
+.phard summary b{font-size:14px;color:var(--ink);overflow-wrap:anywhere}
+.phard small{font-size:12px;color:var(--mut)}
+.phard small.on{color:#d98a00}
+.phard ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--mut);overflow-wrap:anywhere}

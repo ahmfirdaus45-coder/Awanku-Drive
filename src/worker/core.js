@@ -185,6 +185,8 @@ function summary(it) {
     o.broken = !!it.broken;
     o.pieces = it.parts.length;
     o.count = it.meta?.c || 1;
+    // Tanda subtitle dari server, untuk daftar hardsub (src/hardlist.js)
+    for (const k of ['sb', 'si', 'hs']) if (it.meta?.[k]) o[k] = it.meta[k];
     o.hasThumb = !!it.meta?.tm || (it.parts[0]?.doc?.thumbs || []).some((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
   }
   return o;
