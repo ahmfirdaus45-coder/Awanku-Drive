@@ -137,6 +137,13 @@ async function stream(req, res, info, tok, inline) {
   if (loc.gone != null) return gone(res, loc.gone);
   const range = req.headers.range;
   const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: range ? { Range: range } : {} });
+  // Rentang di luar ukuran file (pengelola unduhan/pemutar melanjutkan file yang sudah selesai): 416 apa adanya,
+  // bukan halaman "sedang sibuk", dan lokasi file tetap disimpan
+  if (up.status === 416) {
+    res.setHeader('Content-Range', up.headers.get('content-range') || `bytes */${info.s || 0}`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(416).end();
+  }
   // Lokasi lama sudah tidak berlaku: buang dari simpanan supaya permintaan berikutnya mengambil ulang
   if (!up.ok && up.status !== 206) forgetFile(`${info.c}:${info.m}`);
   if (!up.ok && up.status !== 206) return busy(res);
