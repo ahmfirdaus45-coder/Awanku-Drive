@@ -3523,7 +3523,7 @@ export function startDrive(root, { onLogout }) {
   // Pindah dari link (Google Drive, Mega, dll) lewat server: tujuan = folder yang sedang dibuka
   function pindah() {
     const f = st.tab === 'home' && st.folder !== 'root' ? items.get(st.folder) : null;
-    openPindah({ ov, showOv, close, toast, folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load(), onClose: srvWatch });
+    openPindah({ ov, showOv, close, toast, items: () => items.values(), folder: { id: f ? f.id : 'root', name: f ? f.n : 'Drive Saya' }, onDone: () => load(), onClose: srvWatch });
   }
   // Tombol kembali Android / browser: tutup lapisan paling atas dulu, lalu naik folder satu per satu.
   /** Buka folder induk `f` dan kembalikan posisi gulirnya seperti saat ditinggalkan. */

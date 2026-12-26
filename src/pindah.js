@@ -6,6 +6,7 @@ import { get as savedGet } from './session.js';
 import { splitLinks, classify, takeBatch, acefileFromHtml } from '../server/links.js';
 import { jobView, etaText, overdueWait } from './jobs.js';
 import { subView } from './substatus.js';
+import { hardsubTitles, hardsubText } from './hardlist.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
 import { onAppBack } from './appback.js';
@@ -260,7 +261,19 @@ export function openPindah(h) {
       <p class="pl full">${esc(v.line)}</p>
       ${meta ? `<p class="pm">${esc(meta)}</p>` : ''}
       ${L.length ? `<ul class="pparts">${L.join('')}</ul>` : ''}
-      ${v.last.length ? `<details data-k="sublast"${subOpen ? ' open' : ''}><summary>Terakhir dikerjakan</summary><ul>${v.last.map((x) => `<li>${x.ok ? '' : '<b class="bad">Gagal</b> '}${esc(x.n)}</li>`).join('')}</ul></details>` : ''}</div>`;
+      ${v.last.length ? `<details data-k="sublast"${subOpen ? ' open' : ''}><summary>Terakhir dikerjakan</summary><ul>${v.last.map((x) => `<li>${x.ok ? '' : '<b class="bad">Gagal</b> '}${esc(x.n)}</li>`).join('')}</ul></details>` : ''}
+      ${h.items ? '<div class="pacts"><button class="btn" data-a="hard">Judul yang hardsub</button></div>' : ''}</div>`;
+  }
+  // Judul yang subtitlenya menempel di gambar, supaya filenya bisa diganti
+  function renderHard() {
+    const L = hardsubTitles(h.items());
+    const sure = L.filter((t) => t.sure).length;
+    let cat = null;
+    body().innerHTML = `
+      <div class="pacts"><button class="btn" data-a="back">Kembali</button>${L.length ? '<button class="btn p" data-a="hardcopy">Salin daftar</button>' : ''}</div>
+      <p class="pnote">${L.length ? `<b>${L.length} judul</b> di Anime dan Movie. ${sure} pasti hardsub (tulisan di gambarnya sudah terbaca). ${L.length - sure} belum dicek: tidak punya subtitle terpisah, jadi bisa hardsub atau memang tanpa subtitle.` : 'Belum ada judul hardsub yang ditemukan.'}</p>
+      ${L.map((t) => `${t.cat !== cat ? `<div class="psec"><span>${esc(cat = t.cat)}</span></div>` : ''}<details class="phard" data-k="${esc(t.id)}"><summary><b>${esc(t.title)}</b><small class="${t.sure ? 'on' : ''}">${t.sure ? 'Pasti' : 'Belum dicek'} · ${t.eps.length} dari ${t.total} video</small></summary><ul>${t.eps.map((e) => `<li>${esc(e.n)}</li>`).join('')}</ul></details>`).join('')}`;
+    body().closest('.dlg').scrollTop = 0;
   }
   // Rincian yang sedang dibuka tidak ikut tertutup waktu kartunya digambar ulang
   const paintSub = () => {
@@ -355,6 +368,7 @@ export function openPindah(h) {
   function render() {
     if (!alive) return;
     if (view === 'setup') renderSetup();
+    else if (view === 'hard') renderHard();
     else renderMain();
   }
 
@@ -420,7 +434,7 @@ export function openPindah(h) {
         if (sl && sl.parentElement === body()) sl.outerHTML = serverLine();
         const go = body().querySelector('#pgo');
         if (go) go.disabled = !setupOk();
-      } else render();
+      } else if (view === 'setup') render(); // daftar hardsub tidak digambar ulang selagi dibaca
     }
     timer = setTimeout(poll, busy ? 3000 : 12000);
   }
@@ -539,6 +553,13 @@ export function openPindah(h) {
     if (!b) return;
     const a = b.dataset.a;
     if (a === 'setup') { view = 'setup'; render(); }
+    else if (a === 'hard') { view = 'hard'; render(); }
+    else if (a === 'hardcopy') {
+      const text = hardsubText(hardsubTitles(h.items()));
+      try { await navigator.clipboard.writeText(text); }
+      catch { const x = document.createElement('textarea'); x.value = text; body().append(x); x.select(); document.execCommand?.('copy'); x.remove(); }
+      toast('Daftar disalin');
+    }
     else if (a === 'back') { view = 'main'; render(); }
     else if (a === 'kick') {
       b.disabled = true;
