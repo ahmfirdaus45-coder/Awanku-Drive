@@ -963,9 +963,11 @@ export function startDrive(root, { onLogout }) {
     if (it.t || it.broken) {
       const A = [];
       if (it.t) A.push({ i: 'restore', t: 'Pulihkan', f: () => restore(it) });
-      if (it.broken && !it.t) A.push({ i: 'upload', t: 'Lanjutkan upload', f: () => resumeBroken(it) });
+      const upNow = it.broken && !it.t && jobs.some((x) => x.type === 'up' && active(x) && x.resume?.itemId === it.id);
+      if (upNow) A.push({ i: 'upload', t: 'Sedang diunggah (lihat transfer)', f: () => { upMin = false; showJobs(); } });
+      else if (it.broken && !it.t) A.push({ i: 'upload', t: 'Lanjutkan upload', f: () => resumeBroken(it) });
       if (it.t) A.push({ i: 'check', t: 'Pilih', f: () => toggleSel(it) });
-      A.push({ i: 'trash', t: 'Hapus permanen', bad: 1, f: () => confirmD('Hapus permanen?', `"${it.n}"${it.k === 'folder' ? ' beserta isinya' : ''} akan dihapus selamanya dari Telegram.`, 'Hapus', () => purge([it])) });
+      if (!upNow) A.push({ i: 'trash', t: 'Hapus permanen', bad: 1, f: () => confirmD('Hapus permanen?', `"${it.n}"${it.k === 'folder' ? ' beserta isinya' : ''} akan dihapus selamanya dari Telegram.`, 'Hapus', () => purge([it])) });
       return sheet(it.n, A, '', { head: sheetHead(it) });
     }
     const A = [{ i: 'open', t: 'Buka', f: () => openItem(it) }];
@@ -1443,6 +1445,9 @@ export function startDrive(root, { onLogout }) {
   /** Lanjutkan upload: buka file yang sama kalau bisa, kalau tidak baru minta pilih file. */
   async function continueUp(j) {
     if (j.opening) return;
+    // Masih berjalan/antre (file >1,95 GB yang bagian pertamanya sudah tampil sebagai "Upload belum selesai"):
+    // jangan dijalankan kedua kalinya, nanti dua upload mengirim bagian yang sama dan yang pertama tidak bisa dijeda
+    if (active(j) && !j.remote) { upMin = false; showJobs(); return toast(`"${j.name}" masih diunggah`); }
     j.opening = true;
     try {
       if (!j.f && await reopenFor(j)) toast(`Melanjutkan "${j.name}" dari bagian terakhir`);
