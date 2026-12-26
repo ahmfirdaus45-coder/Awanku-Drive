@@ -12,7 +12,7 @@ import { sigEncode, expired } from '../server/sharelink.js';
 import {
   SITE_SIG, decodeSite, parseManifest, resolve, listDir, typeOf, isHtml, cacheHeaders, SANDBOX_CSP, withBase, SITE_MAX_FILE,
 } from '../server/site.js';
-import { safeInline, fmtSize } from './share.js';
+import { safeInline, fmtSize, isBusy } from './share.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
 const KEY = () => process.env.AWK_TRANSFER_KEY || '';
@@ -63,8 +63,10 @@ async function readManifest(info, key, hit) {
   // Bot hanya bisa membaca pesan yang dia "lihat": teruskan pesan manifest ke channel yang sama sebentar
   const f = await tg('forwardMessage', { chat_id: info.c, from_chat_id: info.c, message_id: info.m, disable_notification: true });
   if (!f.ok) {
-    // Telegram sibuk: pakai salinan terakhir sampai 1 jam; pesan sudah dihapus: situs berhenti
-    const busy = /retry|Too Many/i.test(f.description || '');
+    // Telegram sibuk: pakai salinan terakhir sampai 1 jam; pesan sudah dihapus: situs berhenti.
+    // isBusy juga menghitung galat server Telegram (5xx, jawaban bukan JSON) sebagai sibuk; dulu itu dianggap
+    // "tidak dipublikasikan" dan salinan manifest dibuang.
+    const busy = isBusy(f);
     if (hit && busy && Date.now() - hit.exp < 3600e3) return hit.man;
     // Sibuk tanpa salinan: situs masih terbit, jangan dibilang "tidak dipublikasikan"
     if (busy) return BUSY;
@@ -89,6 +91,7 @@ async function filePath(fid) {
   const hit = paths.get(fid);
   if (hit && hit.exp > Date.now()) return hit.path;
   const g = await tg('getFile', { file_id: fid });
+  if (!g.ok && isBusy(g)) return BUSY;
   if (!g.ok || !g.result?.file_path) return null;
   trim(paths, 2000);
   paths.set(fid, { path: g.result.file_path, exp: Date.now() + PATH_TTL });
@@ -151,12 +154,23 @@ function listPage(res, man, tok, dir) {
 async function serveFile(req, res, man, tok, path, { status = 200, index = false, base = index } = {}) {
   const [fid] = man.f[path];
   const loc = await filePath(fid);
+  if (loc === BUSY) return busyPage(res);
   if (!loc) return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
   const site = man.md === 'site';
   const html = site && isHtml(path);
   const range = !html && req.headers.range;
   const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: range ? { Range: range } : {} });
-  if (!up.ok && up.status !== 206) { paths.delete(fid); return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.'); }
+  // Rentang di luar ukuran file (pengelola unduhan melanjutkan file yang sudah selesai): 416 apa adanya, bukan halaman galat
+  if (up.status === 416) {
+    res.setHeader('Content-Range', up.headers.get('content-range') || `bytes */${man.f[path][1] || 0}`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(416).end();
+  }
+  if (!up.ok && up.status !== 206) {
+    paths.delete(fid);
+    if (up.status === 429 || up.status >= 500) return busyPage(res);
+    return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  }
   let type = typeOf(path);
   if (!site && !safeInline(type)) {
     // Mode folder: hanya jenis aman yang ditampilkan, sisanya diunduh
@@ -286,7 +300,8 @@ export default async function handler(req, res) {
     return notFound(res, 'Halaman ini tidak ada di situs.');
   } catch (e) {
     console.error('situs', e);
-    if (!res.headersSent) return notFound(res, 'Situs tidak bisa dibuka sekarang. Coba lagi sebentar lagi.');
+    // Gangguan sementara (jaringan ke Telegram putus): 503 supaya peramban/CDN mencoba lagi, bukan 404 "tidak ada"
+    if (!res.headersSent) return busyPage(res);
     return res.destroy();
   }
 }

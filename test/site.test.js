@@ -75,6 +75,7 @@ test('jenis file & base', () => {
   assert.equal(typeOf('tanpa'), 'application/octet-stream');
   assert.equal(withBase('<html><head><title>x</title></head>', '/w/t/'), '<html><head><base href="/w/t/"><title>x</title></head>');
   assert.equal(withBase('<p>hai</p>', '/w/t/'), '<base href="/w/t/"><p>hai</p>');
+  assert.equal(withBase('<header>x</header><head lang="id"></head>', '/w/t/'), '<header>x</header><head lang="id"><base href="/w/t/"></head>');
   assert.equal(withBase('<head><base href="/x/"></head>', '/w/t/'), '<head><base href="/x/"></head>');
 });
 
