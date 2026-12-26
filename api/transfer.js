@@ -58,6 +58,9 @@ export async function gh(path, init = {}) {
       ...(init.headers || {}),
     },
   });
+  // 403 karena batas laju GitHub (sementara) bukan masalah izin token: jangan suruh pemilik mengganti token
+  const limited = r.status === 429 || (r.status === 403 && (r.headers.get('x-ratelimit-remaining') === '0' || r.headers.get('retry-after')));
+  if (limited) throw Object.assign(new Error('batas laju GitHub'), { code: 'github_sibuk' });
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error('izin'), { code: 'izin_token' });
   if (r.status === 404) throw Object.assign(new Error('tidak ada'), { code: 'tidak_ditemukan' });
   if (!r.ok && r.status !== 204 && r.status !== 202) throw new Error(`GitHub ${r.status}`);
@@ -199,6 +202,6 @@ export default async function handler(req, res) {
     }
     return res.status(400).json({ error: 'aksi' });
   } catch (e) {
-    return res.status(e.code === 'izin_token' ? 403 : 502).json({ error: e.code || 'gagal', detail: String(e?.message || e).slice(0, 200) });
+    return res.status(e.code === 'izin_token' ? 403 : e.code === 'github_sibuk' ? 503 : 502).json({ error: e.code || 'gagal', detail: String(e?.message || e).slice(0, 200) });
   }
 }
