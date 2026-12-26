@@ -117,3 +117,12 @@ test('snapshot dan mergeRemote membawa penanda cadangan galeri', () => {
   assert.equal(jobs[0].album, 'Camera');
   assert.equal(snapshot([{ jobId: 'c', type: 'up', name: 'a', st: 'go' }])[0].bk, undefined);
 });
+
+test('fromUpRec: kemajuan upload satu bagian yang setengah jalan tidak tampil 0%', async () => {
+  const { sentBytes } = await import('../src/live.js');
+  const size = 10 * 512 * 1024;
+  const j = fromUpRec({ jobId: 'h', name: 'v.mp4', size, dest: 'd', resume: { itemId: 'i', piecesDone: 0, cur: { piece: 0, done: '0-4' } } });
+  assert.equal(j.p, 0.5);
+  assert.equal(sentBytes({ piecesDone: 0, cur: { done: '0-9,11' } }, size), size); // tidak lebih dari ukuran file
+  assert.equal(fromUpRec({ jobId: 'k', name: 'x', size: 0, dest: 'd' }).p, 0);
+});
