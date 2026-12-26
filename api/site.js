@@ -204,9 +204,13 @@ async function readBody(req) {
  * file_id Bot API untuk pesan yang baru dikirim aplikasi ke channel bot. Diambil dari antrean kabar bot
  * (getUpdates: tidak kena batas 20 pesan/menit per channel). Yang tidak ada di antrean diteruskan satu per satu.
  */
-export async function collectIds(c, ids, { forwardMax = 10 } = {}) {
+export async function collectIds(c, ids, { forwardMax = 10, all = false } = {}) {
   const want = new Set(ids.map(Number));
   const fid = {};
+  // all: file lain dari channel yang sama ikut dikembalikan. Aplikasi meminta id per 400; antrean kabar sudah
+  // dikonfirmasi (dibuang) sesudah permintaan pertama, jadi tanpa ini kelompok berikutnya kehilangan id-nya dan
+  // situs/folder lebih dari 400 file baru kehilangan sebagian besar file.
+  const extra = {};
   let offset;
   for (let round = 0; round < 30 && want.size; round++) {
     const u = await tg('getUpdates', { offset, timeout: 0, limit: 100, allowed_updates: ['channel_post', 'edited_channel_post'] });
@@ -214,9 +218,11 @@ export async function collectIds(c, ids, { forwardMax = 10 } = {}) {
     for (const x of u.result) {
       offset = x.update_id + 1;
       const msg = x.channel_post || x.edited_channel_post;
-      if (!msg || String(msg.chat?.id) !== String(c) || !want.has(msg.message_id)) continue;
+      if (!msg || String(msg.chat?.id) !== String(c)) continue;
       const d = docOf(msg);
-      if (d?.file_id && (d.file_size || 0) <= SITE_MAX_FILE) { fid[msg.message_id] = d.file_id; want.delete(msg.message_id); }
+      if (!d?.file_id || (d.file_size || 0) > SITE_MAX_FILE) continue;
+      if (want.has(msg.message_id)) { fid[msg.message_id] = d.file_id; want.delete(msg.message_id); }
+      else if (all) extra[msg.message_id] = d.file_id;
     }
   }
   if (offset) await tg('getUpdates', { offset, timeout: 0, limit: 1 }).catch(() => {});
@@ -229,7 +235,7 @@ export async function collectIds(c, ids, { forwardMax = 10 } = {}) {
     const d = docOf(f.result);
     if (d?.file_id && (d.file_size || 0) <= SITE_MAX_FILE) fid[id] = d.file_id;
   }
-  return fid;
+  return all ? { ...extra, ...fid } : fid;
 }
 
 export default async function handler(req, res) {
@@ -247,7 +253,10 @@ export default async function handler(req, res) {
       const b = await readBody(req);
       const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
       if (!/^-100\d{5,20}$/.test(String(b.c || '')) || !ids.length) return res.status(400).json({ error: 'permintaan_salah' });
-      return res.status(200).json({ fid: await collectIds(String(b.c), ids, { forwardMax: Math.min(20, Math.max(0, Number(b.fw) || 10)) }) });
+      // fw 0 berarti memang tanpa penerusan (putaran awal aplikasi); dulu `0 || 10` jadi 10 dan menghabiskan jatah
+      // ~20 penerusan per menit channel itu, sehingga halaman bagikan di channel yang sama ikut kena 429
+      const fw = b.fw == null || b.fw === '' || !Number.isFinite(Number(b.fw)) ? 10 : Number(b.fw);
+      return res.status(200).json({ fid: await collectIds(String(b.c), ids, { forwardMax: Math.min(20, Math.max(0, fw)), all: true }) });
     }
     return res.status(400).json({ error: 'permintaan_salah' });
   }

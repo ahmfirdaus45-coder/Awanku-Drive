@@ -219,3 +219,21 @@ test('nama file berisi persen, 404 dengan <base>, jumlah file per folder', async
   assert.match(sub.body, /2 file ·/);
   assert.match((await get(t2, 'Bab 1/c')).body, /1 file ·/);
 });
+
+test('collectIds all: file lain di channel yang sama ikut dikembalikan untuk kelompok berikutnya', async () => {
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  const calls = fakeTg({});
+  const fid = await collectIds('-1001234567890', [8], { forwardMax: 0, all: true });
+  assert.deepEqual(fid, { 5: 'U5' }); // 8 tidak ada di antrean dan tidak diteruskan; 6 dari channel lain tidak ikut
+  assert.equal(calls.filter((c) => c.endsWith('/forwardMessage')).length, 0);
+});
+
+test('act=ids dengan fw 0 tidak meneruskan pesan', async () => {
+  process.env.AWK_TRANSFER_KEY = KEY;
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  const calls = fakeTg({});
+  const res = fakeRes();
+  await handler({ query: { act: 'ids' }, method: 'POST', headers: { 'x-awk-key': KEY }, body: { c: '-1001234567890', ids: [5, 8], fw: 0 } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(calls.filter((c) => c.endsWith('/forwardMessage')).length, 0);
+});
