@@ -569,12 +569,28 @@ let openUpSender = async () => {
 };
 const closeUpSender = (s) => { try { s.disconnect(); } catch {} };
 
+// Koneksi tambahan yang sudah mati (putus, atau kiriman terlalu lama) tidak pernah pulih sendiri. Antrean upload
+// beruntun (cadangan galeri, banyak video) meminjam kumpulan yang sama terus-menerus sehingga kumpulan itu tidak pernah
+// dibuat ulang; dulu sesudah satu sinyal putus, semua upload berikutnya hanya lewat koneksi utama (lambat).
+const UP_REFILL_MS = 30 * 1000;
+let upRefillAt = 0;
+const upGone = (s) => !s || s.__dead || (!s.isReconnecting && !s.isConnected());
 async function borrowUpSenders() {
   upUsers++;
   clearTimeout(upIdle);
   if (!upPool) {
+    upRefillAt = Date.now();
     upPool = Promise.all(Array.from({ length: UP_CONNS }, () => openUpSender().catch(() => null)))
       .then((list) => list.filter(Boolean));
+  } else if (Date.now() - upRefillAt > UP_REFILL_MS) {
+    upRefillAt = Date.now();
+    upPool = upPool.catch(() => []).then(async (list) => {
+      const live = list.filter((x) => !upGone(x));
+      if (live.length >= UP_CONNS) return list;
+      list.filter(upGone).forEach((x) => x && closeUpSender(x));
+      const add = await Promise.all(Array.from({ length: UP_CONNS - live.length }, () => openUpSender().catch(() => null)));
+      return [...live, ...add.filter(Boolean)];
+    });
   }
   return upPool;
 }
