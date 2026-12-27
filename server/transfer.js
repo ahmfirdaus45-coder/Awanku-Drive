@@ -141,8 +141,24 @@ class Job {
     this.d = data;
     this.next = 0;
     this.saving = null;
+    // Dibatalkan dari aplikasi: unduhan/unggahan yang sedang berjalan langsung diputus. Dulu pembatalan baru terbaca saat ada
+    // kemajuan, jadi unduhan yang diam tetap memegang giliran dan link berikutnya ikut menunggu.
+    this.stopper = new AbortController();
+    this.signal = AbortSignal.any([hard.signal, this.stopper.signal]);
     this.up = 0; // byte yang sudah selesai diunggah di run ini
     this.hist = []; // [waktu, byte terunggah] beberapa menit terakhir, untuk kecepatan & sisa waktu yang stabil
+  }
+  cancel() { this.cancelled = true; this.stopper.abort(); }
+  /** Tiap 15 detik cek pembatalan, juga saat tidak ada kemajuan yang disimpan. Hasil: fungsi untuk berhenti. */
+  watch(every = 15000) {
+    let busy = false;
+    const t = setInterval(async () => {
+      if (busy || this.cancelled) return;
+      busy = true;
+      try { const now = await this.drive.job(this.d.msgId, { maxFlood: 0, tries: 0, timeout: 20000 }); if (now?.st === 'batal' || now === null) this.cancel(); } catch {} finally { busy = false; }
+    }, every);
+    t.unref?.();
+    return () => clearInterval(t);
   }
   /** Kecepatan unggah rata-rata ~3 menit terakhir (byte/dtk), disimpan sebagai `v` di catatan. */
   speed(now = Date.now()) {
@@ -156,14 +172,14 @@ class Job {
    * Simpan progres ke catatan (paling sering tiap 10 detik kecuali `force`). Pembatalan dari aplikasi dihormati.
    * Kalau Telegram minta jeda lama, simpanan biasa dilewati sampai jedanya habis (pemindahan tidak ikut berhenti).
    */
-  async save(force = false) {
+  async save(force = false, maxWait = Infinity) {
     if (!force && Date.now() < this.next) return;
     if (this.saving) { await this.saving.catch(() => {}); if (!force) return; }
     this.next = Date.now() + SAVE_MS * Math.max(1, beatJobs.size); // berjalan bersamaan: catatan bergantian disimpan, supaya Telegram tidak minta jeda
-    const maxFlood = force ? Infinity : 20;
+    const maxFlood = force ? maxWait : 20;
     this.saving = (async () => {
       const now = await this.drive.job(this.d.msgId, { maxFlood, tries: 3 }).catch((e) => { if (e.seconds) throw e; return undefined; }); // undefined = gagal baca, null = catatan dihapus
-      if (now?.st === 'batal' || now === null) this.cancelled = true;
+      if (now?.st === 'batal' || now === null) this.cancel();
       if (this.cancelled && this.d.st !== 'batal') { this.d.st = 'batal'; this.d.cur = null; }
       this.d.upd = Date.now();
       // Login Google di server dicabut/kedaluwarsa: tandai supaya aplikasi meminta Sambungkan ulang
@@ -189,6 +205,11 @@ setInterval(() => {
 
 async function processJob(drive, d, slot = 0) {
   const job = new Job(drive, d);
+  const off = job.watch();
+  try { return await doJob(drive, d, slot, job); } finally { off(); }
+}
+
+async function doJob(drive, d, slot, job) {
   const W = path.join(WORK, `p${slot}`); // ruang kerja sendiri: pemindahan lain bisa berjalan bersamaan
   await fs.mkdir(W, { recursive: true });
   const dk = (k) => `${slot}/${k}`;
@@ -198,9 +219,9 @@ async function processJob(drive, d, slot = 0) {
   d.t0 ||= Date.now();
   d.err = '';
   d.cur = { n: 'Server mulai, membaca isi link…', ph: 'baca' };
-  await job.save(true);
-  if (job.cancelled) return 'batal';
+  await job.save(true, 15); // jeda Telegram untuk catatan tidak menahan pemindahannya
 
+  if (job.cancelled) return 'batal';
   // Sisa upload setengah jadi dari run sebelumnya: buang supaya tidak dobel
   if (d.it && drive.files.get(d.it)?.broken) { log('Membersihkan upload yang terputus'); await drive.removeItem(d.it); }
   d.it = null;
@@ -257,7 +278,7 @@ async function processJob(drive, d, slot = 0) {
       const t1 = Date.now();
       try {
         await uploadVia(drive, f.abs, {
-          name, parent: fid, mime, thumb, itemId, workers: UP_WORKERS, signal: hard.signal,
+          name, parent: fid, mime, thumb, itemId, workers: UP_WORKERS, signal: job.signal,
           onProg: (b) => { if (d.cur) { d.cur.b = b; d.cur.v = Math.round(b / Math.max(1, (Date.now() - t1) / 1000)); } job.save(); },
         });
         d.it = null;
@@ -299,7 +320,7 @@ async function processJob(drive, d, slot = 0) {
       const out = path.join(W, 'isi', mark(k + name));
       let fid = null, n = 0, bad = false, cnt = 0;
       try {
-        for await (const { info, files } of unpack(vols[0].abs, out, { signal: hard.signal, free: () => disk.free(freeBytes(WORK), slot), volumes: vols.map((v) => v.abs) })) {
+        for await (const { info, files } of unpack(vols[0].abs, out, { signal: job.signal, free: () => disk.free(freeBytes(WORK), slot), volumes: vols.map((v) => v.abs) })) {
           if (fid == null) {
             cnt = info.n;
             total += cnt - vols.length;
@@ -331,6 +352,7 @@ async function processJob(drive, d, slot = 0) {
         return '';
       } catch (err) {
         if (hard.signal.aborted) return 'waktu';
+        if (job.cancelled) return '';
         if (!err.why) throw err;
         log(`${samar(name)} tidak dikeluarkan isinya: ${err.message}`);
         if (wait && err.why !== 'sandi') {
@@ -373,7 +395,7 @@ async function processJob(drive, d, slot = 0) {
       if (elapsed() > SOFT) return 'waktu';
       let src;
       try {
-        src = await resolveLink(link, { gkey, gauth, tmp: path.join(W, 'meta'), signal: hard.signal, log });
+        src = await resolveLink(link, { gkey, gauth, tmp: path.join(W, 'meta'), signal: job.signal, log });
       } catch (e) {
         if (hard.signal.aborted) return 'waktu';
         failures.push({ n: shortLink(link), e: e.message });
@@ -402,7 +424,7 @@ async function processJob(drive, d, slot = 0) {
         const p = (async () => {
           await fs.rm(dir, { recursive: true, force: true });
           return e.fetch(dir, {
-            signal: hard.signal,
+            signal: job.signal,
             onProg: (b) => { disk.got(dk(k), b); if (d.cur?.k === k) { d.cur.b = b; d.cur.ph = 'unduh'; d.cur.v = Math.round(b / Math.max(1, (Date.now() - (d.cur.t0 ||= Date.now())) / 1000)); job.save(); } },
           });
         })();
@@ -600,7 +622,7 @@ function inTrash(drive, f) {
  * Kerjakan antrean pemindahan selama run hidup. bg: pekerjaan latar (subtitle, perapian); server tetap mengambil pemindahan
  * baru selama itu berjalan. Hasil true kalau masih ada yang harus disambung ke run berikutnya.
  */
-export async function runPool({ drive, bg, run = processJob, par = PARALLEL, poll = IDLE_POLL, warm = WARM }) {
+export async function runPool({ drive, bg, run = processJob, par = PARALLEL, poll = IDLE_POLL, warm = WARM, onState = null }) {
   const turn = runQueue();
   let bgDone = false, idleLogged = false, warmTill = 0;
   bg = Promise.resolve(bg).then(() => { bgDone = true; });
@@ -611,6 +633,8 @@ export async function runPool({ drive, bg, run = processJob, par = PARALLEL, pol
   const idle = () => !active.size && bgDone && Date.now() >= warmTill;
   const closing = () => stop || hard.signal.aborted || elapsed() > SOFT - 2 * MIN;
   const ready = (j) => turn.can(j) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()) && ![...active.values()].some((x) => sameLink(x.d, j));
+  const S = { antre: 0, jalan: 0, aktif: 0, cek: 0, gagal_cek: 0 };
+  const tell = (list) => { if (list) { S.antre = list.filter((j) => j.st === 'antre').length; S.jalan = list.filter((j) => j.st === 'jalan').length; S.cek = Date.now(); } S.aktif = active.size; onState?.({ ...S }); };
   const work = async (d, slot) => {
     turn.start(d);
     beatJobs.add(d);
@@ -634,6 +658,7 @@ export async function runPool({ drive, bg, run = processJob, par = PARALLEL, pol
       beatJobs.delete(d);
       disk.clear(slot);
       active.delete(slot);
+      tell();
       warmTill = Date.now() + warm;
       ended();
     }
@@ -652,6 +677,7 @@ export async function runPool({ drive, bg, run = processJob, par = PARALLEL, pol
         active.set(slot, { d });
         work(d, slot);
       }
+      tell(all);
       if (!active.size && !idleLogged) {
         log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`);
         if (!idle() && !closing()) log(`Server tetap menyala: antrean dicek tiap ${Math.round(poll / 1000)} detik supaya pemindahan baru langsung dikerjakan`);
@@ -667,7 +693,9 @@ export async function runPool({ drive, bg, run = processJob, par = PARALLEL, pol
       if (done) { anyEnd = new Promise((ok) => { ended = ok; }); break; }
       if (!active.size && (idle() || closing())) break;
       if (stop || active.size >= par || elapsed() > SOFT) continue;
-      const fresh = await (n % 3 ? drive.recentJobs() : drive.taggedJobs()).catch(() => []);
+      const fresh = await (n % 3 ? drive.recentJobs() : drive.taggedJobs()).catch(() => null);
+      if (!fresh) { S.gagal_cek++; tell(); continue; }
+      if (n % 3 === 0) tell(fresh);
       if (fresh.some((j) => j.st === 'antre' && ready(j))) break;
     }
   }
@@ -720,6 +748,13 @@ async function main() {
     }
   }));
   drive.useUploaders(extra);
+  // Satu sambungan lagi khusus antrean dan catatan pemindahan
+  const ctl = new TelegramClient(new StringSession(ss.save()), Number(env.TG_API_ID), env.TG_API_HASH, {
+    connectionRetries: 5, retryDelay: 3000, autoReconnect: true, useWSS: false, floodSleepThreshold: 0,
+    deviceModel: 'Awanku Drive Server', systemVersion: 'GitHub Actions', appVersion: '1.0',
+  });
+  ctl.setLogLevel('error');
+  await Promise.race([ctl.connect(), sleep(30000).then(() => { throw new Error('waktu habis'); })]).then(() => { drive.useControl(ctl); extra.push(ctl); }, (e) => { log('Sambungan antrean gagal dibuka, pakai sambungan utama:', e.message); ctl.disconnect().catch(() => {}); });
   log(`Unggah lewat ${extra.length + 1} sambungan Telegram`);
   // Cek login Google sekali di awal: kalau sudah dicabut/kedaluwarsa, ketahuan sebelum memilih antrean
   if (gauth) await gauth().catch((e) => log('Login Google belum bisa dicek:', e.message));
@@ -823,8 +858,18 @@ async function main() {
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   subbing.finally(() => { subDone = true; });
   const bg = Promise.all([tidying, subbing, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]);
+  // Angka antrean (tanpa nama; repo publik) ke branch claude-subs, supaya antrean yang macet bisa dilihat selagi run hidup
+  let akAt = 0, akKey = '';
+  const sejak = new WeakMap(); // catatan -> kapan mulai dikerjakan
+  const antreKabar = (x) => {
+    const c = [...beatJobs].map((j) => ({ ph: j.cur?.ph || '', persen: j.cur?.s ? Math.round((j.cur.b || 0) / j.cur.s * 100) : null, file: `${j.fd || 0}/${j.ft || 0}`, menit: Math.round((Date.now() - (sejak.get(j) || (sejak.set(j, Date.now()), Date.now()))) / 60000) }));
+    const key = `${x.antre}/${x.jalan}/${x.aktif}/${x.gagal_cek}`;
+    if (Date.now() - akAt < (key === akKey ? 5 * MIN : MIN)) return;
+    akAt = Date.now(); akKey = key;
+    pushBranchFile('antrean.json', JSON.stringify({ t: new Date().toISOString(), run: env.GITHUB_RUN_ID, ...x, cek: x.cek ? new Date(x.cek).toISOString() : null, kerja: c }), 'Kabar antrean').catch((e) => log('Kabar antrean gagal ditulis:', e.message));
+  };
   let chained = false;
-  if (await runPool({ drive, bg })) chained = await chain('batas waktu');
+  if (await runPool({ drive, bg, onState: antreKabar })) chained = await chain('batas waktu');
   await bg;
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
@@ -989,7 +1034,14 @@ async function readBranchFile(name) {
 }
 
 /** Tulis satu file di branch claude-subs lewat API GitHub (token run, izin contents: write). */
-async function pushBranchFile(name, text, message) {
+// Satu per satu: dua tulisan bersamaan ke branch yang sama ditolak GitHub (409)
+let pushing = Promise.resolve();
+function pushBranchFile(name, text, message) {
+  const p = pushing.then(() => putBranchFile(name, text, message)).catch((e) => (/\(409\)/.test(e.message) ? sleep(1500).then(() => putBranchFile(name, text, message)) : Promise.reject(e)));
+  pushing = p.catch(() => {});
+  return p;
+}
+async function putBranchFile(name, text, message) {
   const api = `https://api.github.com/repos/${env.GITHUB_REPOSITORY}`;
   const H = { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   let r = await fetch(`${api}/git/ref/heads/claude-subs`, { headers: H });

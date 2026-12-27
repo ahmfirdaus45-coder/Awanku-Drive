@@ -97,6 +97,31 @@ export class Drive {
     }
   }
 
+  /** Sambungan khusus antrean (login yang sama): cek pemindahan baru tidak ikut antre di belakang pembacaan video. */
+  get ctl() { return this.ctlClient || this.client; }
+  useControl(client) { this.ctlClient = client; this.spareCtl = null; } // null: sambungan utama
+
+  /**
+   * Cek antrean dengan batas waktu. Telegram yang diam (atau minta jeda) tidak boleh membuat server berhenti melihat
+   * pemindahan baru: dua kali gagal berturut-turut, sambungannya diganti ke sambungan utama lalu dicoba balik.
+   */
+  async peek(fn, ms = 20000) {
+    let timer;
+    const c = this.ctl;
+    try {
+      const p = fn(c);
+      p.catch(() => {});
+      const v = await Promise.race([p, new Promise((_, no) => { timer = setTimeout(() => no(new Error('cek antrean tidak dijawab Telegram')), ms); })]);
+      this.peekBad = 0;
+      return v;
+    } catch (e) {
+      this.peekBad = (this.peekBad || 0) + 1;
+      this.log(`Cek antrean gagal (${this.peekBad}): ${e.errorMessage || e.message}${e.seconds ? ` ${e.seconds} detik` : ''}`);
+      if (this.peekBad >= 2 && this.spareCtl !== undefined) { [this.ctlClient, this.spareCtl] = [this.spareCtl, this.ctlClient]; this.peekBad = 0; this.log('Cek antrean pindah sambungan'); }
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
+
   /** Mulai dari `start` bagian sekaligus, lalu naik pelan-pelan selama Telegram tidak minta jeda. */
   upRamp(start, now = Date.now()) {
     this.upCap = start;
@@ -605,7 +630,7 @@ export class Drive {
   /** Catatan pemindahan di pesan-pesan terbaru saja (satu permintaan ringan, untuk mengecek antrean berkala). */
   async recentJobs(limit = 20) {
     const out = [];
-    const ms = await this.client.getMessages(this.peer, { limit });
+    const ms = await this.peek((c) => c.getMessages(this.peer, { limit }));
     for (const m of ms || []) { const j = m && parseJob(m.message); if (j) out.push({ ...j, msgId: m.id }); }
     return out;
   }
@@ -613,7 +638,7 @@ export class Drive {
   /** Catatan pemindahan lama juga (dicari lewat tandanya), untuk mengenali yang ditekan "Coba lagi". */
   async taggedJobs() {
     const out = [];
-    for (const m of await this.client.getMessages(this.peer, { search: JOB_TAG, limit: 100 })) { const j = m && parseJob(m.message); if (j) out.push({ ...j, msgId: m.id }); }
+    for (const m of await this.peek((c) => c.getMessages(this.peer, { search: JOB_TAG, limit: 100 }))) { const j = m && parseJob(m.message); if (j) out.push({ ...j, msgId: m.id }); }
     return out;
   }
 
@@ -647,7 +672,7 @@ export class Drive {
   }
 
   async job(msgId, o = {}) {
-    const [m] = await retry(() => this.client.getMessages(this.peer, { ids: [msgId] }), { ...this.rt('baca catatan'), ...o });
+    const [m] = await retry(() => this.ctl.getMessages(this.peer, { ids: [msgId] }), { ...this.rt('baca catatan'), ...o });
     const j = m && parseJob(m.message);
     return j ? { ...j, msgId } : null;
   }
@@ -656,7 +681,7 @@ export class Drive {
     const { msgId, ...data } = job;
     const text = jobText(data);
     try {
-      await retry(() => this.client.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6, ...this.rt('simpan progres'), maxFlood });
+      await retry(() => this.ctl.invoke(new Api.messages.EditMessage({ peer: this.peer, id: msgId, message: text })), { tries: 6, ...this.rt('simpan progres'), maxFlood });
     } catch (e) {
       if (e.errorMessage !== 'MESSAGE_NOT_MODIFIED') throw e;
     }
