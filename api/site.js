@@ -13,6 +13,8 @@ import {
   SITE_SIG, decodeSite, parseManifest, resolve, listDir, typeOf, isHtml, cacheHeaders, SANDBOX_CSP, withBase, SITE_MAX_FILE,
 } from '../server/site.js';
 import { safeInline, fmtSize, isBusy, tgCall, fetchFile } from './share.js';
+import { textLike, previewText } from '../server/pubzip.js';
+import { PUB_CSS, PUB_JS, LIGHTBOX, jsonTag, zipList } from '../server/pubpage.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
 const KEY = () => process.env.AWK_TRANSFER_KEY || '';
@@ -96,7 +98,7 @@ async function filePath(fid) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
 
-function shell(title, body) {
+function shell(title, body, extra = '') {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(title)} · Awanku Drive</title>
 <style>
@@ -118,7 +120,8 @@ h1{font-size:22px;margin:0 0 4px;word-break:break-word}.m{color:var(--mut);margi
 .ic.img{background:rgba(77,208,160,.14);color:#4dd0a0}.ic.vid{background:rgba(255,107,129,.14);color:#ff6b81}.ic.aud{background:rgba(180,124,255,.15);color:#b47cff}.ic.doc{background:rgba(124,156,255,.14)}.ic.zip{background:rgba(255,160,77,.14);color:#ffa04d}
 .empty{padding:28px;text-align:center;color:var(--mut)}
 .f{margin-top:18px;color:var(--mut);font-size:12px;text-align:center}
-</style></head><body><main class="w"><div class="brand"><i></i>Awanku Drive</div>${body}<p class="f">Dibagikan dari Awanku Drive</p></main></body></html>`;
+${PUB_CSS}
+</style></head><body><main class="w"><div class="brand"><i></i>Awanku Drive</div>${body}<p class="f">Dibagikan dari Awanku Drive</p></main>${extra}</body></html>`;
 }
 function send(res, code, html, extra = {}) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -142,6 +145,8 @@ function fileIcon(t, path) {
 function listPage(res, man, tok, dir) {
   const { dirs, files } = listDir(man, dir);
   const base = `/w/${tok}/`;
+  // Foto di folder ini: tampil sebagai galeri di atas daftar, diketuk terbuka di lightbox
+  const imgs = files.filter((f) => /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(typeOf(f.path))).map((f) => ({ path: f.path, n: f.name, u: `${base}${encPath(f.path)}` }));
   const segs = dir ? dir.split('/') : [];
   const crumb = [`<a href="${base}">${esc(man.n)}</a>`, ...segs.map((s, i) => `<span>/</span><a href="${base}${encPath(segs.slice(0, i + 1).join('/'))}/">${esc(s)}</a>`)].join('');
   const rows = [
@@ -151,18 +156,28 @@ function listPage(res, man, tok, dir) {
       const t = typeOf(f.path);
       const inl = safeInline(t);
       const [cls, sym] = fileIcon(t, f.path);
-      const row = `<a class="row" href="${href}"${inl ? ' target="_blank" rel="noopener"' : ' download'}><span class="ic ${cls}">${sym}</span><span class="n">${esc(f.name)}</span><span class="s">${esc(fmtSize(f.size))}</span></a>`;
-      // File yang terbuka di tab (foto, video, PDF) tetap bisa diunduh langsung, seperti halaman folder Google Drive
-      return inl ? `<div class="fr">${row}<a class="dl" href="${href}?unduh=1" download aria-label="Unduh ${esc(f.name)}">Unduh</a></div>` : row;
+      const gi = imgs.findIndex((g) => g.path === f.path);
+      // Teks (txt, md, srt, kode…) dipratinjau sebagai halaman teks biasa, tidak langsung terunduh
+      const txt = !inl && textLike(f.path);
+      const row = `<a class="row" href="${txt ? `${href}?lihat=1` : href}"${gi >= 0 ? ` data-g="${gi}"` : ''}${inl || txt ? ' target="_blank" rel="noopener"' : ' download'}><span class="ic ${cls}">${sym}</span><span class="n">${esc(f.name)}</span><span class="s">${esc(fmtSize(f.size))}</span></a>`;
+      // File yang terbuka di tab (foto, video, PDF, teks) tetap bisa diunduh langsung, seperti halaman folder Google Drive
+      return inl || txt ? `<div class="fr">${row}<a class="dl" href="${href}?unduh=1" download aria-label="Unduh ${esc(f.name)}">Unduh</a></div>` : row;
     }),
   ].join('');
   // Jumlah & ukuran isi folder yang dibuka saja (termasuk subfoldernya), bukan seluruh situs
   const pre = dir ? `${dir}/` : '';
   const inDir = Object.entries(man.f).filter(([k]) => k.startsWith(pre));
   const total = inDir.reduce((a, [, v]) => a + v[1], 0);
-  return send(res, 200, shell(dir ? segs[segs.length - 1] : man.n, `<h1>${esc(dir ? segs[segs.length - 1] : man.n)}</h1>
+  const title = dir ? segs[segs.length - 1] : man.n;
+  const z = zipList(man, dir);
+  const data = { name: title, img: imgs.map(({ n, u }) => ({ n, u })), zip: z.tooBig ? [] : z.list.map((f) => ({ p: f.p, s: f.s, u: `${base}${encPath(f.path)}?unduh=1` })) };
+  const bar = z.list.length ? `<div class="bar">${z.tooBig
+    ? `<span class="zst">Isi folder ini ${esc(fmtSize(z.total))}, terlalu besar untuk diunduh sekaligus. Buka subfoldernya untuk mengunduh per bagian.</span>`
+    : `<button class="btn p" id="zip" type="button">&#11015; Unduh semua (ZIP · ${esc(fmtSize(z.total))})</button><span class="zst" id="zst" aria-live="polite"></span>`}</div>` : '';
+  const gal = imgs.length > 1 ? `<div class="gal" aria-label="Foto">${imgs.map((g, i) => `<a href="${g.u}" data-g="${i}" aria-label="${esc(g.n)}"><img src="${g.u}" alt="" loading="lazy" decoding="async"></a>`).join('')}</div>` : '';
+  return send(res, 200, shell(title, `<h1>${esc(title)}</h1>
 <p class="m">${inDir.length} file · ${esc(fmtSize(total))}</p>${segs.length ? `<nav class="crumb">${crumb}</nav>` : ''}
-<div class="list">${rows || '<div class="empty">Folder ini kosong.</div>'}</div>`), cacheHeaders('x.html'));
+${bar}${gal}<div class="list">${rows || '<div class="empty">Folder ini kosong.</div>'}</div>`, `${imgs.length ? LIGHTBOX : ''}${jsonTag('awk-pub', data)}${PUB_JS}`), cacheHeaders('x.html'));
 }
 
 async function serveFile(req, res, man, tok, path, { status = 200, index = false, base = index } = {}) {
@@ -171,6 +186,7 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   if (loc === BUSY) return busyPage(res);
   if (!loc) return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
   const site = man.md === 'site';
+  if (!site && req.query?.lihat && textLike(path)) return textPage(res, man, tok, path, loc);
   const html = site && isHtml(path);
   const range = !html && req.headers.range;
   const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: range ? { Range: range } : {} });
@@ -220,6 +236,23 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   if (req.method === 'HEAD' || !up.body) { up.body?.cancel().catch(() => {}); return res.end(); }
   // pipeline: kalau pengunjung memutus (geser video, tutup tab), unduhan dari Telegram ikut berhenti
   pipeline(Readable.fromWeb(up.body), res, () => {});
+}
+
+/** Pratinjau file teks di mode folder: isinya ditampilkan sebagai teks biasa (aman, tidak dijalankan). */
+const TEXT_MAX = 256 * 1024;
+async function textPage(res, man, tok, path, loc) {
+  const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: { Range: `bytes=0-${TEXT_MAX}` } });
+  if (!up.ok && up.status !== 206) {
+    if (up.status === 429 || up.status >= 500) return busyPage(res);
+    return notFound(res, 'File ini tidak bisa diambil dari Telegram. Coba lagi sebentar lagi.');
+  }
+  const { text, cut } = previewText(new Uint8Array(await up.arrayBuffer()), TEXT_MAX);
+  const name = path.split('/').pop();
+  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  const href = `/w/${tok}/${encPath(path)}`;
+  return send(res, 200, shell(name, `<nav class="crumb"><a href="/w/${tok}/${dir ? `${encPath(dir)}/` : ''}">&#8592; ${esc(dir ? dir.split('/').pop() : man.n)}</a></nav>
+<h1>${esc(name)}</h1><p class="m">${esc(fmtSize(man.f[path][1]))}${cut ? ' · hanya bagian awal yang ditampilkan' : ''}</p>
+<div class="bar"><a class="btn p" href="${href}?unduh=1" download>&#11015; Unduh</a></div><pre class="tx">${esc(text) || '<i>(kosong)</i>'}</pre>`), cacheHeaders('x.html', { list: true }));
 }
 
 // ---------- file_id untuk aplikasi ----------

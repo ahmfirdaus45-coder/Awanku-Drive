@@ -117,7 +117,7 @@ function fakeTg(files) {
     const m = /\/file\/bot\*?[^/]*\/p\/(.+)$/.exec(u.replace(/bot[^/]+\//, 'bot*/'));
     if (m) {
       const text = m[1] === 'FMAN' ? manDoc : files[m[1]] ?? '';
-      return { ok: true, status: 200, text: async () => text, body: new Blob([text]).stream(), headers: new Map([['content-length', String(text.length)]]) };
+      return { ok: true, status: 200, text: async () => text, arrayBuffer: async () => new TextEncoder().encode(text).buffer, body: new Blob([text]).stream(), headers: new Map([['content-length', String(text.length)]]) };
     }
     return { ok: false, status: 404, json: async () => ({ ok: false }) };
   };
@@ -239,4 +239,31 @@ test('act=ids dengan fw 0 tidak meneruskan pesan', async () => {
   await handler({ query: { act: 'ids' }, method: 'POST', headers: { 'x-awk-key': KEY }, body: { c: '-1001234567890', ids: [5, 8], fw: 0 } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(calls.filter((c) => c.endsWith('/forwardMessage')).length, 0);
+});
+
+test('halaman folder: unduh semua ZIP, galeri foto, pratinjau teks', async () => {
+  process.env.AWK_TRANSFER_KEY = KEY;
+  process.env.AWK_SHARE_BOT_TOKEN = '1:abc';
+  const listMan = JSON.stringify({ v: 1, n: 'Liburan', md: 'list', f: { 'a.jpg': ['GA', 100], 'b.png': ['GB', 50], 'catatan.txt': ['GT', 12], 'Sub/c.pdf': ['GC', 10] } });
+  fakeTg({ FW92: listMan, GT: 'baris <satu>\nbaris dua' });
+  const p = encodeSite({ c: '-1001234567890', m: 92 });
+  const tok = `${p}.${signSite(p, KEY)}`;
+  const r = fakeRes();
+  await handler({ query: { t: tok, p: '' }, headers: {}, method: 'GET' }, r);
+  assert.equal(r.statusCode, 200);
+  assert.match(r.body, /id="zip"/);
+  assert.match(r.body, /Unduh semua \(ZIP/);
+  assert.match(r.body, /class="gal"/);
+  assert.match(r.body, /id="lb"/);
+  // Data ZIP memuat isi subfolder dengan jalur relatif
+  const data = JSON.parse(/<script type="application\/json" id="awk-pub">(.*?)<\/script>/s.exec(r.body)[1]);
+  assert.deepEqual(data.zip.map((f) => f.p), ['a.jpg', 'b.png', 'catatan.txt', 'Sub/c.pdf']);
+  assert.equal(data.img.length, 2);
+  // Teks dibuka sebagai pratinjau, bukan langsung terunduh
+  assert.match(r.body, /catatan\.txt\?lihat=1/);
+  const t = fakeRes();
+  await handler({ query: { t: tok, p: 'catatan.txt', lihat: '1' }, headers: {}, method: 'GET' }, t);
+  assert.equal(t.statusCode, 200);
+  assert.match(t.headers['content-type'], /text\/html/);
+  assert.match(t.body, /<pre class="tx">baris &lt;satu&gt;\nbaris dua<\/pre>/);
 });
