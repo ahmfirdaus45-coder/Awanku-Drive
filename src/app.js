@@ -307,6 +307,8 @@ export function startDrive(root, { onLogout }) {
     if (q) {
       // Cocok di nama, atau di isi dokumen yang sudah dibaca (PDF, Word, teks)
       const ws = words(q), fq = fold(q);
+      // Chip "Di folder ini": hanya isi folder yang sedang dibuka (termasuk subfoldernya), seperti Google Drive
+      if (inFolderScope()) { const inF = new Set(desc(st.folder).map((x) => x.id)); L = L.filter((it) => inF.has(it.id)); }
       // Di tab Sampah, cari di isi sampah (seperti Drive); di tab lain, cari file yang masih hidup
       const inTrash = st.tab === 'trash';
       L = L.filter((it) => {
@@ -652,13 +654,17 @@ export function startDrive(root, { onLogout }) {
     c.hidden = !any || (st.tab === 'photos' && !st.q);
     if (c.hidden) return;
     const types = typesFor(st.tab);
-    c.innerHTML = types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
+    const fName = scopeChip() ? items.get(st.folder).n : '';
+    c.innerHTML = (fName ? `<button data-inf="1" aria-pressed="${!!st.inF}" title="Cari hanya di folder ${esc(fName)}">${st.inF ? ic('check') : ic('folder')}Di folder ini</button><span class="chsep" aria-hidden="true"></span>` : '')
+      + types.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${st.type === k}">${st.type === k ? ic('check') : ''}${t}</button>`).join('')
       + (st.type ? `<button class="clr" data-ty="" aria-label="Hapus saringan">${ic('close')}</button>` : '')
       // Saringan waktu diubah (pencarian dan Terbaru)
       + (dateChips() ? `<span class="chsep" aria-hidden="true"></span>${DATE_FILTERS.map(([k, t]) => `<button data-wh="${k}" aria-pressed="${st.when === k}">${st.when === k ? ic('check') : ''}${t}</button>`).join('')}` : '');
     chipEdges();
   }
   const dateChips = () => !!st.q || st.tab === 'recent';
+  const scopeChip = () => !!st.q && st.tab === 'home' && st.folder !== 'root' && items.has(st.folder);
+  const inFolderScope = () => scopeChip() && !!st.inF;
   /** Ringkasan isi folder di bawah daftar. Menambah file cukup lewat tombol Baru (di desktop juga bisa seret file ke sini). */
   function footHTML(nF, nFi) {
     const parts = [];
@@ -3400,6 +3406,7 @@ export function startDrive(root, { onLogout }) {
   addEventListener('resize', () => { chipEdges(); crumbEdge(); });
   $('#crumbs').addEventListener('scroll', crumbEdge, { passive: true });
   $('#chips').addEventListener('click', (e) => {
+    if (e.target.closest('[data-inf]')) { st.inF = !st.inF; sel.clear(); render(); return; }
     const w = e.target.closest('[data-wh]');
     if (w) { st.when = st.when === w.dataset.wh ? '' : w.dataset.wh; sel.clear(); render(); return; }
     const b = e.target.closest('[data-ty]');
