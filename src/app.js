@@ -1873,7 +1873,7 @@ export function startDrive(root, { onLogout }) {
         const busy = j.pausing || (j.remote && /^Menjeda|^Membatalkan/.test(j.msg || ''));
         // Semua bagian sudah terkirim, Telegram masih menyatukan file (bisa beberapa detik untuk file besar):
         // dulu tampil "100%" diam, jadi dikira macet dan dibatalkan padahal filenya tetap masuk
-        const line = j.pausing ? 'Menjeda…' : j.type === 'up' && j.st === 'go' && j.p >= 0.999 ? 'Menyelesaikan di Telegram…' : j.st === 'wait' ? (j.type === 'up' && holdWifi() ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`;
+        const line = j.pausing ? 'Menjeda…' : j.type === 'up' && j.st === 'go' && j.p >= 0.999 ? 'Menyelesaikan di Telegram…' : j.st === 'wait' ? (j.type === 'up' && (holdWifi() || gal?.hold(j)) ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`;
         const pzBtn = j.type === 'up' && !busy ? `<button class="ib" data-pz="${i}" aria-label="Jeda" title="Jeda">${ic('pause')}</button>` : '';
         return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${esc(line)}</em><span class="acts run">${pzBtn}${xBtn}</span></div>`;
       }
@@ -1956,7 +1956,7 @@ export function startDrive(root, { onLogout }) {
   }
   function started(j) { return j.p > 0 || j.m?.t != null; }
   /** Semua yang berjalan hanya upload yang ditahan sampai tersambung Wi-Fi. */
-  function wifiOnlyWait(run) { return run.every((j) => j.type === 'up' && j.st === 'wait') && holdWifi(); }
+  function wifiOnlyWait(run) { return run.every((j) => j.type === 'up' && j.st === 'wait') && (holdWifi() || run.every((j) => gal?.hold(j))); }
   /** Penerima progres untuk satu transfer: perbarui angka, panel, dan notifikasi. */
   function prog(j) {
     return (p) => {
@@ -2169,7 +2169,15 @@ export function startDrive(root, { onLogout }) {
     } catch (e) {
       console.error(e);
       if (j.cancelled) endCancel(j);
-      else if (j.pausing) {
+      else if (j.pausing && j.wifiPz) {
+        // Dijeda otomatis karena pindah ke data seluler ("hanya lewat Wi-Fi"): kembali antre, lanjut sendiri
+        // dari bagian terakhir begitu tersambung Wi-Fi lagi. Id baru supaya jeda yang telat tidak ikut menghentikannya.
+        j.st = 'wait';
+        j.pausing = false;
+        j.wifiPz = false;
+        j.jobId = newId();
+        j.msg = '';
+      } else if (j.pausing) {
         // Dijeda: posisi kiriman (j.resume) dan file sumber tetap disimpan untuk dilanjutkan
         j.st = 'pause';
         j.pausing = false;
@@ -2187,7 +2195,8 @@ export function startDrive(root, { onLogout }) {
       }
     }
     j.pausing = false;
-    if (j.st !== 'bad' && j.st !== 'pause') {
+    j.wifiPz = false;
+    if (j.st !== 'bad' && j.st !== 'pause' && j.st !== 'wait') {
       if (j.f?.shared) clearShared([j.f]);
       j.f = null;
     }
@@ -2196,8 +2205,27 @@ export function startDrive(root, { onLogout }) {
     pumpUp();
     if (j.bk && j.st !== 'cancel') gal?.ended(j); // yang dibatalkan sudah dilaporkan endCancel
   }
-  // Pindah antara Wi-Fi dan data seluler: mulai upload yang menunggu Wi-Fi
-  navigator.connection?.addEventListener?.('change', () => { pumpUp(); showSoon(); });
+  /**
+   * "Hanya lewat Wi-Fi": upload yang sedang dikirim saat HP pindah ke data seluler dijeda otomatis (posisinya
+   * disimpan) lalu kembali antre. Dulu hanya upload berikutnya yang ditahan; yang sudah jalan terus memakai kuota.
+   */
+  function wifiGuard() {
+    const all = holdWifi();
+    let n = 0;
+    for (const j of jobs) {
+      if (j.type !== 'up' || j.remote || j.st !== 'go' || j.pausing) continue;
+      if (!all && !gal?.hold(j)) continue;
+      j.wifiPz = true;
+      j.pausing = true;
+      tg.cancelUpload(j.jobId);
+      n++;
+    }
+    if (n) toast(n === 1 ? 'Pindah ke data seluler, upload dijeda sampai tersambung Wi-Fi' : `Pindah ke data seluler, ${n} upload dijeda sampai tersambung Wi-Fi`);
+    return n;
+  }
+  // Pindah antara Wi-Fi dan data seluler: jeda yang jalan kalau perlu, mulai upload yang menunggu Wi-Fi
+  const netChanged = () => { wifiGuard(); pumpUp(); showSoon(); };
+  navigator.connection?.addEventListener?.('change', netChanged);
   // Sinyal kembali: lanjutkan otomatis upload yang gagal karena koneksi
   // Unduhan yang gagal karena sinyal hilang ditandai, supaya otomatis dicoba lagi begitu internet kembali
   // (seperti upload). Gagal karena hal lain (file terhapus, ruang penuh) tetap menunggu "Coba lagi".
@@ -3510,7 +3538,7 @@ export function startDrive(root, { onLogout }) {
     usage: () => summarize(items.values(), alive),
     setView: (v) => { st.view = v; savePref(); render(); },
     setSort: (s) => { st.sort = s; st.rev = false; $('#sort').value = s; savePref(); render(); },
-    onPrefs: () => { pumpUp(); if (jobs.length) showJobs(); },
+    onPrefs: () => { wifiGuard(); pumpUp(); if (jobs.length) showJobs(); },
     openStorage: () => { closeSet(); storage(); },
     logout: askLogout,
     confirm: confirmD,
@@ -3555,7 +3583,7 @@ export function startDrive(root, { onLogout }) {
   ], '', { tiles: true, head: '<h3>Buat baru</h3>' });
   gal = initGallery({
     ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
-    invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
+    invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad, onNet: netChanged,
     // Upload cadangan yang tertinggal: buka lagi file dari galeri, coba kirim lagi, atau buang dari daftar
     reopenJob: async (j) => {
       if (j.f || (j.st !== 'lost' && j.st !== 'bad')) return false;
