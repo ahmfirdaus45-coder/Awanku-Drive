@@ -240,7 +240,8 @@ export async function tdUpload({ file, parent, mime, name, thumb, resume, jobId,
   const { meta, caption, chan } = await tg.remote('tdUpMeta', { name, parent, mime, size: file.size, itemId: resume?.itemId, cr: resume?.cr });
   if (resume?.td) {
     // Aplikasi sempat mati / pencatatan gagal: mungkin sudah terkirim (diperiksa lewat cara lama, tidak butuh TDLib)
-    const hit = await tg.remote('tdUpFind', meta.id).catch(() => null);
+    // Gagal memeriksa (sinyal belum pulih) bukan berarti belum terkirim: dulu dianggap belum, lalu diunggah ulang (dobel)
+    const hit = await tg.remote('tdUpFind', meta.id).catch((e) => { throw sentError('Belum bisa memeriksa channel, dicoba lagi nanti', e); });
     if (hit) return upDone(meta, hit.msgId, hit.size);
     if (!tdReady()) return null;
   }
