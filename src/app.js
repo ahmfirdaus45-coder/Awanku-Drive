@@ -3556,6 +3556,35 @@ export function startDrive(root, { onLogout }) {
   gal = initGallery({
     ov, showOv, close: closeDlg, toast, tg, items, alive, pid, jobs, uploadFiles, folderPicker, render,
     invalidate: () => { treeC = null; }, pump: pumpUp, ready: () => !!st.lastLoad,
+    // Upload cadangan yang tertinggal: buka lagi file dari galeri, coba kirim lagi, atau buang dari daftar
+    reopenJob: async (j) => {
+      if (j.f || (j.st !== 'lost' && j.st !== 'bad')) return false;
+      j.opening = true;
+      let ok = false;
+      try { ok = await reopenFor(j); } catch (e) { console.error(e); } finally { j.opening = false; }
+      if (!ok) return false;
+      j.st = 'wait';
+      j.msg = '';
+      j.cancelled = false;
+      saveRecs();
+      showSoon();
+      return true;
+    },
+    retryJob: (j) => {
+      if (!j.f || j.st !== 'bad') return false;
+      j.st = 'wait';
+      j.msg = '';
+      saveRecs();
+      showSoon();
+      return true;
+    },
+    dropJob: (j) => {
+      endCancel(j);
+      const i = jobs.indexOf(j);
+      if (i >= 0) jobs.splice(i, 1);
+      saveRecs();
+      showSoon();
+    },
   });
   extras.push({ key: 'share', i: 'link', t: 'Bagikan link', d: () => shareSummary(), open: () => shareSet() });
   extras.push({ key: 'lock', i: 'lock', t: 'Kunci aplikasi', d: () => lockSummary(), open: () => openLockSettings({ ov, showOv, close: closeDlg, toast }) });

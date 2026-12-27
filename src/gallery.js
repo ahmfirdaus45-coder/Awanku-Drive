@@ -6,7 +6,7 @@
 // menampilkan notifikasi "Ada foto atau video baru" untuk membuka app dan mencadangkannya.
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { reopenNative } from './share.js';
-import { planBackup, fileKey, albumName, markDone, noteOpenFails } from './backup.js';
+import { planBackup, fileKey, albumName, markDone, noteOpenFails, nextSince, mergePage, staleBackups } from './backup.js';
 import { esc, ic, fmt } from './ui.js';
 import { onAppBack } from './appback.js';
 import './gallery.css';
@@ -21,6 +21,8 @@ const DEF = { on: false, wifi: true, buckets: null, dest: null, since: 0, mark: 
 const load = () => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return { ...DEF }; } };
 const save = (c) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {} };
 const BATCH = 30;
+const PAGE = 2000; // item per halaman pemindaian galeri
+const PAGES = 10; // paling banyak 20.000 item dibaca per putaran
 const ROOT_NAME = 'Cadangan Galeri';
 
 const ago = (t) => {
@@ -101,11 +103,26 @@ export function initGallery(h) {
       if (!net.online) { note = 'Menunggu internet'; return; }
       if (waitingWifi()) { note = 'Menunggu Wi-Fi'; return; }
       if (activeBk().length) { note = activeBk().every((j) => j.st === 'pause') ? 'Cadangan dijeda' : 'Sedang mencadangkan'; return; }
+      // Upload cadangan yang terputus/gagal dari sebelumnya dihidupkan lagi dulu (atau dilewati kalau filenya
+      // sudah tidak ada), supaya tidak menahan foto itu dan penanda pemindaian selamanya
+      if (await revive()) { note = 'Sedang mencadangkan'; return; }
       const from = Math.max(cfg.since || 0, cfg.mark || 0);
-      const { items: media = [] } = await G.scan({ since: from, buckets: cfg.buckets, limit: 2000 });
       const root = await destRoot();
       const queued = new Set(jobs.filter((j) => j.bk && j.st !== 'cancel').map((j) => `${(j.album || '').toLowerCase()}\n${fileKey(j.gname || j.name, j.size)}`));
-      const { todo, dupes, upTo } = planBackup(media, { ...cfg, since: from }, haveIn(root), queued, BATCH);
+      const have = haveIn(root);
+      // Baca galeri per halaman sampai cukup foto yang perlu diunggah, jadi foto baru tetap ketemu walau
+      // ribuan foto lama di depannya sudah beres atau penandanya masih tertahan
+      const media = [];
+      const seenIds = new Set();
+      let plan = { todo: [], dupes: [], upTo: from };
+      for (let p = 0, at = from; p < PAGES && at != null; p++) {
+        const { items: page = [] } = await G.scan({ since: at, buckets: cfg.buckets, limit: PAGE });
+        mergePage(media, page, seenIds);
+        plan = planBackup(media, { ...cfg, since: from }, have, queued, BATCH);
+        if (plan.todo.length >= BATCH) break;
+        at = nextSince(at, page, PAGE);
+      }
+      const { todo, dupes, upTo } = plan;
       if (dupes.length || upTo > from) set({ done: markDone(cfg.done, dupes), mark: Math.max(cfg.mark || 0, upTo) });
       if (!todo.length) {
         note = '';
@@ -162,6 +179,41 @@ export function initGallery(h) {
       paint();
       if (pending) { pending = false; setTimeout(() => run('lagi'), 500); }
     }
+  }
+
+  // Kapan job cadangan yang tertinggal terakhir dicoba lagi (jobId -> ms)
+  const tried = new Map();
+  /**
+   * Hidupkan lagi upload cadangan yang terputus (aplikasi ditutup sistem) atau gagal: file dibuka lagi dari
+   * galeri lalu masuk antrean lagi, melanjutkan dari bagian terakhir. Yang filenya tidak bisa dibuka 3 kali
+   * (sudah dihapus dari HP) atau memang tidak bisa diunggah dibuang dari daftar dan dilewati.
+   * Hasil: true kalau ada yang masuk antrean lagi.
+   */
+  async function revive() {
+    if (!h.reopenJob || !h.dropJob) return false;
+    const { reopen, retry, drop } = staleBackups(jobs, tried);
+    const now = Date.now();
+    [...reopen, ...retry, ...drop].forEach((j) => tried.set(j.jobId, now));
+    let back = 0, skip = [];
+    for (const j of retry) if (h.retryJob?.(j)) back++;
+    if (reopen.length) {
+      const ok = [], bad = [];
+      for (const j of reopen) ((await h.reopenJob(j)) ? ok : bad).push(j);
+      back += ok.length;
+      // Semua gagal sekaligus (lebih dari satu) kemungkinan gangguan sesaat: jangan dihitung
+      const counted = bad.length && (ok.length || reopen.length === 1) ? bad : [];
+      const r = noteOpenFails(cfg.fail, counted.map((j) => j.gk || j.jobId), ok.map((j) => j.gk || j.jobId));
+      set({ fail: r.fail });
+      const out = new Set(r.skip);
+      skip = counted.filter((j) => out.has(j.gk || j.jobId));
+    }
+    skip = [...skip, ...drop];
+    if (skip.length) {
+      set({ skipped: (cfg.skipped || 0) + skip.length });
+      for (const j of skip) { tried.delete(j.jobId); h.dropJob(j); }
+    }
+    if (back) h.pump();
+    return back > 0;
   }
 
   /** Dipanggil antrean upload saat sebuah job cadangan selesai/dibatalkan. */
