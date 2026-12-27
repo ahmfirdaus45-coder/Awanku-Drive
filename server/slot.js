@@ -70,3 +70,28 @@ export function runQueue({ max = 10 } = {}) {
     end(j) { const s = seen.get(j.jid); if (s) s.done = ['gagal', 'selesai', 'batal'].includes(j.st); },
   };
 }
+
+/** Dua catatan yang berisi link yang sama tidak dikerjakan bersamaan: yang kedua nanti melihat filenya sudah ada. */
+export function sameLink(a, b) {
+  if (a.jid && a.jid === b.jid) return true;
+  const L = new Set((a.links || []).map((x) => String(x).trim()));
+  return (b.links || []).some((x) => L.has(String(x).trim()));
+}
+
+/**
+ * Catatan ruang disk saat beberapa pemindahan berjalan bersamaan: unduhan yang baru sebagian masih akan memakan disk,
+ * jadi sisanya dikurangkan dari ruang kosong yang dilihat pemindahan lain.
+ */
+export function diskBook() {
+  const m = new Map(); // kunci -> { slot, left, size }
+  return {
+    hold(k, slot, size) { m.set(k, { slot, left: size, size }); },
+    got(k, b) { const x = m.get(k); if (x) x.left = Math.max(0, x.size - b); },
+    drop(k) { m.delete(k); },
+    clear(slot) { for (const [k, x] of m) if (x.slot === slot) m.delete(k); },
+    /** Ruang kosong untuk `slot` (raw: angka atau janji angka dari disk). */
+    async free(raw, slot) { const f = await raw; let n = 0; for (const x of m.values()) if (x.slot !== slot) n += x.left; return Math.max(0, f - n); },
+    /** Ada pemindahan lain yang sedang memakai disk? */
+    busy(slot) { return [...m.values()].some((x) => x.slot !== slot); },
+  };
+}

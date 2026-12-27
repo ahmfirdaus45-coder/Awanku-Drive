@@ -163,6 +163,6 @@ test('pemindahan penuh', { skip: !lengkap }, async (t) => {
       const { drive, d } = await jalan([U('Pecah.7z.001')]);
       assert.deepEqual(drive.pohon(), ['Pecah.7z.001']); assert.equal(d.notes.length, 1);
     });
-    assert.deepEqual(fs.readdirSync(path.join(process.env.AWK_WORK)).flatMap((x) => fs.readdirSync(path.join(process.env.AWK_WORK, x))).filter((x) => !/^list$/.test(x)), [], 'disk kerja bersih');
+    assert.deepEqual(fs.readdirSync(process.env.AWK_WORK, { recursive: true, withFileTypes: true }).filter((x) => !x.isDirectory()).map((x) => x.name), [], 'disk kerja bersih');
   } finally { globalThis.fetch = fetch0; srv.close(); srv.closeAllConnections?.(); setTimeout(() => process.exit(process.exitCode || 0), 500).unref(); }
 });
