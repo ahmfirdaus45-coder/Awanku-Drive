@@ -466,7 +466,8 @@ export function startDrive(root, { onLogout }) {
   /** Pil pemakaian (terpakai · jumlah file) di kepala halaman. */
   function paintQuota() {
     let used = 0, count = 0;
-    for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; count++; }
+    // Versi lama ikut memakai ruang, tapi bukan file tersendiri (sama dengan hitungan halaman Penyimpanan)
+    for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; if (!it.vh) count++; }
     const h = `<span class="qti">${ic('cloud')}</span><span class="qtx"><span class="qtr"><b>${esc(fmt(used))}</b><span class="qtb">Tanpa batas</span></span><small>terpakai · ${count} file</small></span>`;
     const q = $('#qt');
     if (q._h !== h) { q._h = h; q.innerHTML = h; }
@@ -828,7 +829,9 @@ export function startDrive(root, { onLogout }) {
   }
   const showOv = () => {
     if (ov.hidden) ovRet = retOf(document.activeElement);
-    else ov._onClose = null; // dialog sebelumnya diganti tanpa ditutup: langkah batalnya tidak berlaku lagi
+    // Dialog sebelumnya diganti tanpa ditutup: langkah batal dan penjaga tutupnya (catatan) tidak berlaku lagi.
+    // Dulu penjaga catatan tertinggal, jadi dialog baru tidak bisa ditutup dengan Esc/ketuk di luar/kembali.
+    else { ov._onClose = null; ov._guard = null; }
     ov.hidden = false;
     const d = ov.firstElementChild;
     if (d) {
@@ -2444,7 +2447,8 @@ export function startDrive(root, { onLogout }) {
   const main = $('#main');
   const fromOutside = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
   main.addEventListener('dragover', (e) => { if (!fromOutside(e)) return; e.preventDefault(); main.classList.add('drop'); });
-  main.addEventListener('dragleave', () => main.classList.remove('drop'));
+  // dragleave juga terpicu tiap kali kursor masuk ke kartu di dalam daftar: hapus garis hanya saat benar-benar keluar
+  main.addEventListener('dragleave', (e) => { if (!main.contains(e.relatedTarget)) main.classList.remove('drop'); });
   main.addEventListener('drop', async (e) => {
     if (!fromOutside(e)) return;
     e.preventDefault();
