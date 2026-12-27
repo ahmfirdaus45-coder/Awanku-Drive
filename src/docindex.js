@@ -15,7 +15,9 @@ export function textType(it) {
   const n = (it.n || '').toLowerCase();
   if (m === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
   if (m === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || n.endsWith('.docx')) return 'docx';
-  if (m.startsWith('text/') || /json|csv|markdown|xml/.test(m) || /\.(txt|md|csv|json|srt|ass|log|xml|html?)$/.test(n)) return 'text';
+  // Hati-hati: MIME Excel/PowerPoint ("...openxmlformats...") juga mengandung "xml" padahal isinya ZIP.
+  // Dulu .xlsx/.pptx ikut dibaca sebagai teks (sampah biner) dan bikin hasil pencarian ngawur.
+  if (m.startsWith('text/') || /^application\/([\w.+-]*\+)?(json|xml)$/.test(m) || /csv|markdown/.test(m) || /\.(txt|md|csv|json|srt|ass|log|xml|html?)$/.test(n)) return 'text';
   return null;
 }
 export const canIndex = (it) => !!textType(it) && !it.broken && (it.s || 0) > 0 && it.s <= MAX_BYTES;
@@ -25,7 +27,9 @@ export function tidy(t) {
   return String(t || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CHARS);
 }
 /** Huruf kecil tanpa tanda aksen, untuk dicocokkan. */
-export const fold = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+// Disatukan lagi (NFC) setelah aksen dibuang: tanpa itu huruf Jepang/Korea terurai jadi lebih panjang dan
+// potongan hasil pencarian menunjuk ke bagian teks yang salah.
+export const fold = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
 /** Kata-kata pencarian (huruf kecil). */
 export const words = (q) => fold(q).split(/\s+/).filter(Boolean);
 
