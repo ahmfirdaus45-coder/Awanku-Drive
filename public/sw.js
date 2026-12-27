@@ -69,9 +69,13 @@ function readRange(client, id, start, end) {
 }
 
 async function serve(e, url) {
+  // Alamat ini hanya untuk <video>/<audio> di dalam aplikasi. Dibuka sebagai halaman (mis. dari link) tidak dilayani:
+  // file HTML/SVG di Drive tidak boleh jalan di alamat aplikasi yang menyimpan sesi Telegram.
+  if (e.request.mode === 'navigate') return new Response('Tidak tersedia', { status: 403 });
   const id = decodeURIComponent(url.pathname.split('/')[2] || '');
   const size = Number(url.searchParams.get('s') || 0);
-  const type = url.searchParams.get('m') || 'application/octet-stream';
+  const asked = url.searchParams.get('m') || '';
+  const type = /^(video|audio)\/[\w.+-]+$|^image\/(png|jpe?g|gif|webp|avif|bmp|heic|heif)$/i.test(asked) ? asked : 'application/octet-stream';
   let start = 0;
   let end = size - 1;
   const m = /bytes=(\d*)-(\d*)/.exec(e.request.headers.get('range') || '');
@@ -94,6 +98,8 @@ async function serve(e, url) {
         'Content-Length': String(buf.byteLength),
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': 'sandbox',
       },
     });
   } catch (err) {
