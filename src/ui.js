@@ -78,6 +78,8 @@ export function kind(it) {
   if (m.startsWith('audio/')) return 'audio';
   if (m === 'application/pdf' || n.endsWith('.pdf')) return 'pdf';
   if (m.startsWith('text/') || /json|csv|markdown/.test(m) || /\.(srt|ass|txt|md|log)$/.test(n)) return 'text';
+  // EPUB memang berupa ZIP (application/epub+zip), tapi buku: masuk Dokumen, bukan Arsip
+  if (/epub/.test(m) || n.endsWith('.epub')) return 'file';
   if (/zip|rar|7z|tar|gzip/.test(m)) return 'archive';
   return 'file';
 }
@@ -91,7 +93,7 @@ export function look(it) {
   if (k !== 'file' && k !== 'text') return k;
   const n = (it.n || '').toLowerCase();
   const m = it.m || '';
-  if (/\.(docx?|odt|rtf|pages)$/.test(n) || /wordprocessing|msword|opendocument\.text/.test(m)) return 'doc';
+  if (/\.(docx?|odt|rtf|pages|epub)$/.test(n) || /wordprocessing|msword|opendocument\.text|epub/.test(m)) return 'doc';
   if (/\.(xlsx?|xlsm|ods|csv|tsv|numbers)$/.test(n) || /spreadsheet|ms-excel|text\/csv/.test(m)) return 'sheet';
   if (/\.(pptx?|odp|key)$/.test(n) || /presentation|ms-powerpoint/.test(m)) return 'slide';
   if (/\.apk$/.test(n) || /android\.package/.test(m)) return 'apk';
