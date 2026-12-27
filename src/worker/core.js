@@ -256,7 +256,16 @@ async function loadAllInner() {
   return [...store.values()].map(summary);
 }
 
-export async function editMeta(id, patch) {
+// Dua ubahan untuk item yang sama bersamaan (mis. tanggal sampah otomatis + Pulihkan) dulu sama-sama mulai dari
+// keterangan lama, dan yang terakhir sampai menimpa yang lain (item bisa balik ke Sampah). Sekarang antre per item.
+const editQ = new Map();
+export function editMeta(id, patch) {
+  const r = (editQ.get(id) || Promise.resolve()).catch(() => {}).then(() => editMetaNow(id, patch));
+  editQ.set(id, r);
+  r.catch(() => {}).finally(() => { if (editQ.get(id) === r) editQ.delete(id); });
+  return r;
+}
+async function editMetaNow(id, patch) {
   const item = get(id);
   if (patch.n != null) patch = { ...patch, n: clipName(patch.n) };
   if (patch.ds != null) patch = { ...patch, ds: clipDesc(patch.ds) };
@@ -443,6 +452,12 @@ export async function publishManifest(key, json, oldId) {
 
 export async function deleteItems(ids) {
   const msgIds = [];
+  // Foto gambar kecil yang masih dipakai item lain (di luar yang dihapus). Dulu diperiksa per file dengan
+  // memindai seluruh daftar dan ids.includes: kosongkan sampah ribuan item bisa menahan worker bermenit-menit.
+  const del = new Set(ids);
+  const tmUsed = new Set();
+  for (const o of store.values()) if (!del.has(o.id) && o.meta?.tm) tmUsed.add(o.meta.tm);
+  const tmGone = new Set();
   for (const id of ids) {
     const it = store.get(id);
     if (!it) continue;
@@ -452,7 +467,7 @@ export async function deleteItems(ids) {
       (it.extra || []).forEach((x) => msgIds.push(x));
       // Foto gambar kecil ikut dihapus kalau tidak dipakai salinan file ini
       const tm = it.meta?.tm;
-      if (tm && ![...store.values()].some((o) => o !== it && !ids.includes(o.id) && o.meta?.tm === tm)) msgIds.push(tm);
+      if (tm && !tmUsed.has(tm) && !tmGone.has(tm)) { tmGone.add(tm); msgIds.push(tm); }
     }
   }
   for (let i = 0; i < msgIds.length; i += 100) {
