@@ -1,1 +1,1 @@
-{"t":"2026-12-27T16:38:59.181Z","run":"52137941155","antre":2,"jalan":0,"aktif":2,"cek":"2026-12-27T16:38:59.181Z","gagal_cek":0,"kerja":[{"ph":"","persen":null,"file":"0/0","menit":0},{"ph":"","persen":null,"file":"0/0","menit":0}]}
+{"t":"2026-12-27T16:40:01.149Z","run":"52137941155","antre":0,"jalan":2,"aktif":2,"cek":"2026-12-27T16:40:01.149Z","gagal_cek":1,"kerja":[{"ph":"unggah","persen":50,"file":"1/12","menit":1},{"ph":"unggah","persen":23,"file":"1/11","menit":1}]}
