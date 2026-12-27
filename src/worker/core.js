@@ -202,6 +202,9 @@ const get = (id) => {
 let addedDuringLoad = null, editedDuringLoad = null, deletedDuringLoad = null;
 const remember = (it) => { store.set(it.id, it); addedDuringLoad?.set(it.id, it); };
 let loading = null;
+// Daftar dari channel sudah pernah terbaca utuh. Sebelum itu store bisa kosong (pemuatan pertama gagal):
+// hapus dan lanjutkan upload tidak boleh menganggap "tidak ada" sebagai "sudah tidak ada".
+let storeOk = false;
 export function loadAll() {
   // Dua permintaan muat ulang bersamaan cukup dijalankan sekali
   if (!loading) {
@@ -253,6 +256,7 @@ async function loadAllInner() {
     if (it && (it.meta?.e || 0) < (meta.e || 0)) { it.meta = meta; Object.assign(it, pick(meta)); }
   }
   for (const k of deletedDuringLoad || []) store.delete(k);
+  storeOk = true;
   return [...store.values()].map(summary);
 }
 
@@ -442,6 +446,9 @@ export async function publishManifest(key, json, oldId) {
 }
 
 export async function deleteItems(ids) {
+  // Dulu: pemuatan pertama gagal -> store kosong -> tidak ada yang terhapus tapi dilaporkan berhasil, lalu app
+  // membuang salinan offline dan menghentikan link bagikan. Item kembali lagi saat sinkron berikutnya.
+  if (!storeOk && ids.some((id) => !store.has(id))) throw new Error('Daftar Drive belum termuat. Muat ulang dulu, lalu coba lagi');
   const msgIds = [];
   for (const id of ids) {
     const it = store.get(id);
@@ -710,7 +717,14 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
   const name = clipName(wanted || file.name);
   const st = resume ? { ...resume } : { itemId: rid(), cr: Date.now(), piecesDone: 0, cur: null };
   // Item setengah jadi dari percobaan sebelumnya di sesi ini (belum ada di daftar sampai selesai)
-  const ex = store.get(st.itemId) || partial.get(st.itemId);
+  let ex = store.get(st.itemId) || partial.get(st.itemId);
+  if (!ex && st.piecesDone > 0 && !storeOk) {
+    // Melanjutkan upload besar sebelum daftar terbaca: baca dulu, jangan langsung ulang dari nol
+    // (bagian 1,95 GB yang sudah terkirim dulu dikirim ulang dan jadi pesan kembar)
+    await loadAll().catch(() => {});
+    if (!storeOk) throw new Error('Daftar Drive belum termuat, upload dilanjutkan nanti');
+    ex = store.get(st.itemId) || partial.get(st.itemId);
+  }
   if (ex?.k === 'file') {
     const have = new Set(ex.parts.map((p) => p.i));
     let k = 0;
