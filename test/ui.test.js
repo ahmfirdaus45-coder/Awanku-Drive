@@ -67,3 +67,8 @@ test('nama jenis yang mudah dibaca untuk Detail', async () => {
   assert.equal(typeName({ k: 'file', n: 'tanpa-ekstensi', m: '' }), 'File');
   assert.equal(typeName({ k: 'file', n: 'app.apk', m: '' }), 'Aplikasi Android APK');
 });
+
+test('EPUB dihitung dokumen, bukan arsip', () => {
+  assert.equal(kind({ k: 'file', n: 'buku.epub', m: 'application/epub+zip' }), 'file');
+  assert.equal(kind({ k: 'file', n: 'a.zip', m: 'application/zip' }), 'archive');
+});
