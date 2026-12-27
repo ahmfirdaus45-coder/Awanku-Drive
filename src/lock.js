@@ -196,7 +196,7 @@ export function openLockSettings(h) {
     const b = await bio();
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg lset" role="dialog" aria-label="Kunci aplikasi">
-      <div class="ph"><h3>Kunci aplikasi</h3><button class="x" id="lx" aria-label="Tutup">✕</button></div>
+      <div class="ph"><h3>Kunci aplikasi</h3><button class="x" id="lx" aria-label="Tutup">${ic('close')}</button></div>
       <p class="lnote">Minta PIN${L ? ' atau sidik jari' : ''} setiap kali Awanku Drive dibuka, supaya file kamu tidak bisa dilihat orang lain yang memegang HP.</p>
       <label class="lrow sw"><span><b>Kunci Awanku Drive</b><small>${cfg.on ? `PIN ${cfg.len} angka aktif` : 'Mati'}</small></span><input type="checkbox" id="lon" ${cfg.on ? 'checked' : ''}><i></i></label>
       ${cfg.on ? `
@@ -257,7 +257,7 @@ export function openLockSettings(h) {
   }
   function pinDlg(title, hint, onOk) {
     ov.className = 'ov c';
-    ov.innerHTML = `<form class="dlg lset"><div class="ph"><h3>${esc(title)}</h3><button type="button" class="x" id="lx" aria-label="Kembali">✕</button></div>
+    ov.innerHTML = `<form class="dlg lset"><div class="ph"><h3>${esc(title)}</h3><button type="button" class="x" id="lx" aria-label="Kembali">${ic('close')}</button></div>
       <p class="lnote">${esc(hint)}</p>
       <input id="lpin" class="lpin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" required>
       <p class="lerr" id="lerr"></p>

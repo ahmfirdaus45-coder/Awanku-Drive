@@ -135,7 +135,7 @@ export function openPindah(h) {
   const close = () => h.close();
 
   ov.className = 'ov c';
-  ov.innerHTML = `<div class="dlg pindah" role="dialog" aria-label="Pindah dari link"><div class="ph"><h3>Pindah dari link</h3><button class="x" id="pdx" aria-label="Tutup">✕</button></div><div id="pdb"></div></div>`;
+  ov.innerHTML = `<div class="dlg pindah" role="dialog" aria-label="Pindah dari link"><div class="ph"><h3>Pindah dari link</h3><button class="x" id="pdx" aria-label="Tutup">${ic('close')}</button></div><div id="pdb"></div></div>`;
   showOv();
   ov.querySelector('#pdx').onclick = close;
   // Tutup lewat klik di luar / Esc / tombol kembali: hentikan juga polling

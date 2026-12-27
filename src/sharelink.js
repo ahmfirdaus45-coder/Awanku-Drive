@@ -147,7 +147,7 @@ export function openShare(it, h) {
     const show = done || null;
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg shr" role="dialog" aria-modal="true" aria-label="Bagikan link">
-      <div class="ph"><h3>Bagikan link</h3><button class="x" data-a="x" aria-label="Tutup">✕</button></div>
+      <div class="ph"><h3>Bagikan link</h3><button class="x" data-a="x" aria-label="Tutup">${ic('close')}</button></div>
       <p class="sn"><b>${esc(it.n)}</b> · ${esc(fmt(it.s || 0))}</p>
       ${busy ? `<div class="sbusy"><span class="spin"></span>${esc(busy)}</div>` : show ? `
         <div class="sdone"><p>${show.kind === 'bot' ? 'Link privat siap. Siapa pun yang punya link ini bisa membuka filenya.' : 'File sudah ada di channel publik. Siapa pun bisa melihatnya.'}</p>
@@ -255,7 +255,7 @@ export function openShareSettings(h) {
       : `<p class="sm">${chans ? 'Belum ada channel yang cocok.' : chErr ? esc(chErr) : 'Memuat channel…'}</p>`;
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg shr set" aria-label="Pengaturan bagikan link">
-      <div class="ph"><h3>Bagikan link</h3><button class="x" data-a="x" aria-label="Tutup">✕</button></div>
+      <div class="ph"><h3>Bagikan link</h3><button class="x" data-a="x" aria-label="Tutup">${ic('close')}</button></div>
       <div class="ssec">Link aktif</div>
       ${L.length ? L.map(recRow).join('') : '<p class="sm">Belum ada file yang dibagikan. Buka menu titik tiga di sebuah file lalu pilih "Bagikan link".</p>'}
 

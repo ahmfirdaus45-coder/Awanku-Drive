@@ -188,7 +188,7 @@ export function openOfflineList(h = {}) {
     const L = offlineList();
     host.className = 'ov c';
     host.innerHTML = `<div class="dlg offl" role="dialog" aria-label="File offline">
-      <div class="ph"><h3>File offline</h3><button class="x" id="ofx" aria-label="Tutup">✕</button></div>
+      <div class="ph"><h3>File offline</h3><button class="x" id="ofx" aria-label="Tutup">${ic('close')}</button></div>
       <p class="onote">${L.length ? `${L.length} file · ${esc(fmt(offlineBytes()))} di perangkat ini. Bisa dibuka tanpa internet.` : 'Belum ada file offline. Buka menu titik tiga di sebuah file lalu pilih "Tersedia offline".'}</p>
       <div class="olist">${L.map((r) => `<div class="orow"><button class="oopen" data-o="${esc(r.id)}">${ic(kind({ k: 'file', n: r.n, m: r.m }))}<span><b>${esc(r.n)}</b><small>${esc(fmt(r.s))}</small></span></button><button class="ib" data-r="${esc(r.id)}" aria-label="Hapus dari offline ${esc(r.n)}">${ic('close')}</button></div>`).join('')}</div>
       ${L.length ? '<button class="btn" id="ofall">Hapus semua dari offline</button>' : ''}
