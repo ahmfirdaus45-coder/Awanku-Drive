@@ -56,3 +56,24 @@ test('folder yang diminta bersamaan dibuat sekali', async () => {
   const [a, b] = await Promise.all([d.ensureFolder('Anime', 'root'), d.ensureFolder('anime', 'root')]);
   assert.equal(n, 1); assert.equal(a.id, b.id); assert.equal((await d.ensureFolder('Anime', 'root')).id, a.id);
 });
+
+test('dibatalkan saat unduhan diam: langsung diputus dan gilirannya lepas', async () => {
+  const http = await import('node:http');
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'Content-Length': 9e6 }); if (q.method === 'HEAD') return r.end(); r.write('x'); }).listen(0, '127.0.0.1');
+  await new Promise((k) => srv.once('listening', k));
+  const { processJob } = await import('../server/transfer.js');
+  let st = 'jalan'; setTimeout(() => { st = 'batal'; }, 500);
+  const drive = { files: new Map(), folders: new Map(), job: async () => ({ st }), saveJob: async () => {}, existing: () => null, removeItem: async () => {} };
+  const si = globalThis.setInterval; globalThis.setInterval = (f, ms, ...a) => si(f, ms === 15000 ? 100 : ms, ...a);
+  const t = Date.now();
+  try { assert.equal(await processJob(drive, { jid: 'z', msgId: 1, p: 'root', n: 'z', links: [`http://127.0.0.1:${srv.address().port}/a.mkv`] }, 4), 'batal'); } finally { globalThis.setInterval = si; srv.closeAllConnections(); srv.close(); }
+  assert.ok(Date.now() - t < 15000);
+});
+
+test('cek antrean: diam dianggap gagal, dua kali gagal pindah sambungan', async () => {
+  const macet = { getMessages: () => new Promise(() => {}) }, sehat = { getMessages: async () => [] };
+  const d = new Drive(sehat, { log: () => {} }); d.useControl(macet);
+  const q = (c) => c.getMessages();
+  await assert.rejects(d.peek(q, 20)); await assert.rejects(d.peek(q, 20));
+  assert.deepEqual(await d.peek(q, 20), []); assert.equal(d.ctl, sehat);
+});
