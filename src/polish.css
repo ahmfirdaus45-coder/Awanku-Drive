@@ -71,3 +71,16 @@
 .toast button{flex:none}
 .sheet .act{overflow-wrap:anywhere;min-width:0}
 .dlg p,.dlg h3{overflow-wrap:anywhere}
+
+/* Tombol tutup dialog seragam: ikon garis (bukan huruf ✕) di lingkaran lembut, seperti dialog Google Drive */
+.dlg .ph .x{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border-radius:50%;background:var(--card2);color:var(--ink);transition:background .15s,transform .1s}
+.dlg .ph .x svg.i{width:20px;height:20px}
+.dlg .ph .x:hover{background:var(--acct)}
+.dlg .ph .x:active{transform:scale(.94)}
+
+/* Angka (ukuran, tanggal, jumlah) sejajar rapi, tidak bergoyang saat berubah */
+.card .meta small,.qtx,.sg b,.quota b,.upl em,.pjob{font-variant-numeric:tabular-nums}
+
+/* Foto terpilih menyusut sedikit dengan sudut membulat, seperti Google Foto */
+.ptile .thumb img{transition:transform .16s ease,border-radius .16s ease}
+.ptile.sel .thumb img{transform:scale(.88);border-radius:10px}

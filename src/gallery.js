@@ -214,7 +214,7 @@ export function initGallery(h) {
     const alb = Array.isArray(cfg.buckets) ? `${cfg.buckets.length} album dipilih` : 'Semua album';
     h.ov.className = 'ov c';
     h.ov.innerHTML = `<div class="dlg gal" role="dialog" aria-label="Cadangan galeri">
-      <div class="ph"><h3>Cadangan galeri</h3><button class="x" id="gx" aria-label="Tutup">✕</button></div>
+      <div class="ph"><h3>Cadangan galeri</h3><button class="x" id="gx" aria-label="Tutup">${ic('close')}</button></div>
       <p class="gintro">Foto dan video baru di HP otomatis diunggah ke Awanku Drive, dipisah per album.</p>
       <label class="grow sw"><span><b>Cadangkan otomatis</b><small>Foto dan video baru langsung diunggah</small></span><input type="checkbox" id="gon" ${cfg.on ? 'checked' : ''}><i></i></label>
       <div class="gbox" ${cfg.on ? '' : 'hidden'}>
@@ -260,7 +260,7 @@ export function initGallery(h) {
     if (access === 'none' && !(await askAccess())) return open();
     // Pertama kali: tanya mulai dari mana
     h.ov.className = 'ov c';
-    h.ov.innerHTML = `<div class="dlg gal"><div class="ph"><h3>Mulai cadangan</h3><button class="x" id="gx" aria-label="Tutup">✕</button></div>
+    h.ov.innerHTML = `<div class="dlg gal"><div class="ph"><h3>Mulai cadangan</h3><button class="x" id="gx" aria-label="Tutup">${ic('close')}</button></div>
       <p class="gintro">Foto dan video lama yang sudah ada di HP mau ikut dicadangkan?</p>
       <button class="grow" id="gnew"><span><b>Cuma yang baru</b><small>Mulai dari foto yang diambil setelah ini</small></span>${ic('clock')}</button>
       <button class="grow" id="gall"><span><b>Semua, termasuk yang lama</b><small>Bisa makan waktu dan kuota kalau galerinya besar</small></span>${ic('cloud')}</button></div>`;
@@ -281,7 +281,7 @@ export function initGallery(h) {
     try { list = (await G.albums()).albums || []; } catch (e) { console.error(e); }
     const on = new Set(Array.isArray(cfg.buckets) ? cfg.buckets.map(String) : list.map((a) => String(a.id)));
     h.ov.className = 'ov c';
-    h.ov.innerHTML = `<div class="dlg gal"><div class="ph"><h3>Album yang dicadangkan</h3><button class="x" id="gx" aria-label="Kembali">✕</button></div>
+    h.ov.innerHTML = `<div class="dlg gal"><div class="ph"><h3>Album yang dicadangkan</h3><button class="x" id="gx" aria-label="Kembali">${ic('close')}</button></div>
       ${list.length ? `<div class="galb">${list.map((a) => `<label class="grow ck"><input type="checkbox" value="${esc(a.id)}" ${on.has(String(a.id)) ? 'checked' : ''}><span><b>${esc(a.name || 'Lainnya')}</b><small>${a.count} file</small></span></label>`).join('')}</div>` : '<p class="pnote empty">Belum ada album, atau izin galeri belum diberikan.</p>'}
       <div class="row"><button class="btn" id="gsall">Pilih semua</button><button class="btn p" id="gok">Simpan</button></div></div>`;
     h.showOv();

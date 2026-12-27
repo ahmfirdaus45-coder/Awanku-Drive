@@ -138,7 +138,7 @@ export function openSite(folder, all, h) {
     const bytes = ok.reduce((a, f) => a + (f.s || 0), 0);
     ov.className = 'ov c';
     ov.innerHTML = `<div class="dlg shr site" role="dialog" aria-modal="true" aria-label="Publikasikan folder">
-      <div class="ph"><h3>Publikasikan folder</h3><button class="x" data-a="x" aria-label="Tutup">✕</button></div>
+      <div class="ph"><h3>Publikasikan folder</h3><button class="x" data-a="x" aria-label="Tutup">${ic('close')}</button></div>
       <p class="sn"><b>${esc(folder.n)}</b> · ${ok.length} file · ${esc(fmt(bytes))}</p>
       ${busy ? `<div class="sbusy"><span class="spin"></span>${esc(busy)}</div>` : rec ? `
         <div class="sdone">
