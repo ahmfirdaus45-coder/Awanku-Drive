@@ -547,7 +547,8 @@ export function startDrive(root, { onLogout }) {
     const cr = $('#crumbs');
     if (st.q) cr.innerHTML = `<button>${st.tab === 'trash' ? 'Hasil pencarian di Sampah' : 'Hasil pencarian'}</button>`;
     else if (st.tab === 'home') {
-      cr.innerHTML = ['<button data-f="root">Drive Saya</button>', ...path(st.folder).map((x) => `<span class="sep" aria-hidden="true">${ic('chevr')}</span><button data-f="${esc(x.id)}">${esc(x.n)}</button>`)].join('');
+      // Nama folder yang sedang dibuka bisa diketuk untuk membuka menunya (ganti nama, bagikan, warna, dll.), seperti Google Drive
+      cr.innerHTML = ['<button data-f="root">Drive Saya</button>', ...path(st.folder).map((x) => `<span class="sep" aria-hidden="true">${ic('chevr')}</span><button data-f="${esc(x.id)}"${x.id === st.folder ? ` class="cur" aria-haspopup="menu" aria-label="${esc(x.n)}, buka menu folder"` : ''}>${esc(x.n)}${x.id === st.folder ? ic('chevd', 'crm') : ''}</button>`)].join('');
       cr.scrollLeft = cr.scrollWidth;
       crumbEdge();
     } else cr.innerHTML = `<button>${{ star: 'Berbintang', recent: 'Terbaru', trash: 'Sampah', photos: 'Foto' }[st.tab]}</button>`;
@@ -595,8 +596,9 @@ export function startDrive(root, { onLogout }) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
         ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`
-        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock', photos: 'image' }[st.tab] || 'cloud')}</span><h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? 'Coba kata kunci lain.' : EMPTY[st.tab][1]}</div>${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
+        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock', photos: 'image' }[st.tab] || 'cloud')}</span><h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? (inFolderScope() ? 'Tidak ada di folder ini.' : 'Coba kata kunci lain.') : EMPTY[st.tab][1]}</div>${inFolderScope() ? `<button class="btn" id="allF">${ic('search')}Cari di seluruh Drive</button>` : ''}${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
       $('#emNew')?.addEventListener('click', () => $('#fab').click());
+      $('#allF')?.addEventListener('click', () => { st.inF = false; render(); });
       $('#clrT')?.addEventListener('click', () => { st.type = ''; render(); });
       $('#rdx')?.addEventListener('click', () => (reading ? (reading.stop = true) : readDocs()));
       return;
@@ -3395,7 +3397,8 @@ export function startDrive(root, { onLogout }) {
   });
   $('#crumbs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-f]');
-    if (!b || b.dataset.f === st.folder) return; // judul folder yang sedang dibuka
+    if (!b) return;
+    if (b.dataset.f === st.folder) { const f = items.get(st.folder); if (f && st.folder !== 'root') menu(f); return; }
     sel.clear();
     // Posisi folder yang lebih dalam dari tujuan tidak dipakai lagi; posisi tujuan dipulihkan seperti tombol kembali
     const ids = ['root', ...path(st.folder).map((x) => x.id)];
