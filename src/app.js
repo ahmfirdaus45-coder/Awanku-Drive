@@ -875,6 +875,7 @@ export function startDrive(root, { onLogout }) {
     else if (!ov.hidden) trap(ov, e);
     else if (!$('#set').hidden) trap($('#set'), e);
     else if (!$('#pv').hidden) trap($('#pv'), e);
+    else if (music?.isOpen()) trap(document.getElementById('mus'), e);
   });
   // ov._guard: dialog yang punya isi belum tersimpan (catatan teks) menangani penutupan sendiri
   ov.addEventListener('click', (e) => { if (e.target === ov && !ov._guard?.()) close(); });
@@ -3364,7 +3365,7 @@ export function startDrive(root, { onLogout }) {
   $('#qx').onclick = () => { st.q = ''; st.when = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
   // Tarik ke bawah dari puncak daftar untuk menyinkronkan ulang (seperti Drive/Dropbox di HP)
-  initPull(() => load(), (t) => isLocked() || !$('#ov').hidden || !$('#pv').hidden || sel.size > 0
+  initPull(() => load(), (t) => isLocked() || !$('#ov').hidden || !$('#pv').hidden || sel.size > 0 || !!music?.isOpen()
     || !!document.querySelector('.setp:not([hidden]),.upd-ov,#lk') || !!t.closest?.('input,textarea,select,.quick,#crumbs,.chips,.up,.sheet,.dlg'));
   $('#qt').onclick = storage;
   // Kembali ke aplikasi setelah lama ditinggal: muat ulang supaya perubahan dari perangkat lain ikut tampil
