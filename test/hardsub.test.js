@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { segmenter, textMask, similar, mergeLines, hardsubName, isHardsubName, linePng, readHardsub } from '../server/hardsub.js';
-import { planHardsub, translateAll } from '../server/subs.js';
-import { findSubs, HARDSUB_LABEL } from '../src/subs.js';
+import { plan, planHardsub, translateAll } from '../server/subs.js';
+import { findSubs } from '../src/subs.js';
 
 // Gambar abu-abu tiruan: latar abu-abu bergerak, "huruf" putih bergaris tepi hitam di posisi menurut pola teks
 const W = 200, H = 40;
@@ -55,10 +55,11 @@ test('hardsub: baris berurutan yang sama digabung, yang kosong dibuang', () => {
     [{ a: 0, b: 2000, t: 'Halo' }, { a: 3000, b: 4000, t: 'Dah' }]);
 });
 
-test('hardsub: findSubs menandai .hardsub.srt sebagai Indonesia (hardsub), urutan terakhir', () => {
+test('hardsub: sisa .hardsub.srt diabaikan, video pengganti tetap dicarikan subtitel', () => {
   const v = { id: 'v', n: 'Ep 01.mkv', k: 'file' };
   const L = findSubs(v, [v, { id: 'h', n: 'Ep 01.hardsub.srt', k: 'file', s: 10 }, { id: 'e', n: 'Ep 01.en.srt', k: 'file', s: 10 }]);
-  assert.deepEqual(L.map((x) => [x.item.id, x.lang, x.label, !!x.hard]), [['e', 'en', 'English', false], ['h', 'id', HARDSUB_LABEL, true]]);
+  assert.deepEqual(L.map((x) => x.item.id), ['e']);
+  assert.equal(plan([{ id: 'v', n: 'Ep 01.mkv', p: 'A', s: 9 }, { id: 'h', n: 'Ep 01.hardsub.srt', p: 'A', s: 9 }]).length, 1);
 });
 
 test('hardsub: rencana hanya video tanpa subtitel teks/gambar di wilayahnya', () => {
@@ -72,7 +73,7 @@ test('hardsub: rencana hanya video tanpa subtitel teks/gambar di wilayahnya', ()
     f('6', 'g.mkv', { sb: 1, si: 1 }), { id: '7', n: 'g.hardsub.srt', p: 'A', s: 10 },
     f('8', 'h.mkv', { sb: 1, si: 1 }, 'B'),
   ];
-  assert.deepEqual(planHardsub(files, (x) => x.p === 'A').map((x) => x.id), ['1', '3']);
+  assert.deepEqual(planHardsub(files, (x) => x.p === 'A').map((x) => x.id), ['1', '3', '6']); // 6: sisa file lama, ditangani lewat exists()
 });
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffmpeg', ['-hide_banner', '-filters']).stdout?.toString().includes('drawtext');

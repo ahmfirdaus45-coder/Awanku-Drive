@@ -22,8 +22,9 @@ import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
 import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
 import { makeOffline } from './offline.js';
+import { hardsubTitles } from '../src/hardlist.js';
 import { telegramReader, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
-import { categoryOf, exchangeKey, collect, wrapFor, store, unseal } from './claude.js';
+import { categoryOf, exchangeKey, collect, wrapFor, store, unseal, listItems } from './claude.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -697,8 +698,8 @@ async function main() {
       onStatus: (s) => { subLast = s; note.push(s); subKabar(s); },
       claudeOnly: inClaude,
       scope: inScope,
-      // Hardsub Indonesia di Anime/Movie dibaca Gemini jadi subtitle terpisah (tampil saat zoom)
-      hardsub: inClaude,
+      // Baca hardsub dimatikan (Iyos 27 Des: videonya diganti saja). Variabel AWK_HARDSUB=1 menyalakannya lagi.
+      hardsub: env.AWK_HARDSUB === '1' ? inClaude : () => false,
       // Hentai: yang gagal di Gemini diterjemahkan model terbuka di server ini (permintaan Iyos 27 Des)
       offline: makeOffline({ dir: path.join(WORK, 'terjemah'), signal: hard.signal, log }),
       offlineFor: (f) => inScope(f) && inHentai(f),
@@ -889,6 +890,13 @@ async function claudeWork(drive, inCat, scope, kabar) {
     if (!want.id || want.id === sent) return;
     ({ mode: cmd, pub, max } = want);
     req = want.id;
+  }
+  // "judul": daftar judul hardsub untuk sesi Claude, terenkripsi seperti kiriman lain (nama tidak pernah tampak di GitHub)
+  if (cmd === 'judul' && pub) {
+    const L = hardsubTitles(listItems(drive));
+    await pushBranchFile('kiriman.json', JSON.stringify({ ...wrapFor(pub, exchangeKey(env.AWK_TG_SESSION), { judul: L }), req }), 'Daftar judul untuk Claude');
+    log(`Claude: daftar ${L.length} judul dikirim (terenkripsi)`);
+    return;
   }
   if (!cmd || !['ambil', 'simpan'].includes(cmd) || !pub) return;
   await kabar('mulai', { cmd, req });
