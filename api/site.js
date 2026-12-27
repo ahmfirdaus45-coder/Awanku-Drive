@@ -12,7 +12,7 @@ import { sigEncode, expired } from '../server/sharelink.js';
 import {
   SITE_SIG, decodeSite, parseManifest, resolve, listDir, typeOf, isHtml, cacheHeaders, SANDBOX_CSP, withBase, SITE_MAX_FILE,
 } from '../server/site.js';
-import { safeInline, fmtSize, isBusy } from './share.js';
+import { safeInline, fmtSize, isBusy, tgCall, fetchFile } from './share.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
 const KEY = () => process.env.AWK_TRANSFER_KEY || '';
@@ -29,14 +29,7 @@ export function checkSite(tok, key) {
   return decodeSite(m[1]);
 }
 
-async function tg(method, body) {
-  const r = await fetch(`https://api.telegram.org/bot${BOT()}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-  return r.json().catch(() => ({ ok: false, description: `HTTP ${r.status}` }));
-}
+const tg = (method, body) => tgCall(method, body);
 const docOf = (msg) => msg && (msg.document || msg.video || msg.audio || msg.animation || msg.voice || (msg.photo || []).slice(-1)[0]);
 
 // ---------- simpanan sementara di instance ----------
@@ -77,9 +70,10 @@ async function readManifest(info, key, hit) {
   const doc = docOf(f.result);
   if (!doc?.file_id) return null;
   const g = await tg('getFile', { file_id: doc.file_id });
-  if (!g.ok) return hit?.man || null;
-  const r = await fetch(`https://api.telegram.org/file/bot${BOT()}/${g.result.file_path}`);
-  if (!r.ok) return hit?.man || null;
+  // Telegram sibuk di langkah ini dulu membuat situs dibilang "sudah tidak dipublikasikan"
+  if (!g.ok) return hit?.man || (isBusy(g) ? BUSY : null);
+  const r = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${g.result.file_path}`);
+  if (!r.ok) return hit?.man || (r.status === 429 || r.status >= 500 ? BUSY : null);
   const man = parseManifest(await r.text());
   if (!man) return null;
   trim(mans, 100);
@@ -179,7 +173,7 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   const site = man.md === 'site';
   const html = site && isHtml(path);
   const range = !html && req.headers.range;
-  const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: range ? { Range: range } : {} });
+  const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: range ? { Range: range } : {} });
   // Rentang di luar ukuran file (pengelola unduhan melanjutkan file yang sudah selesai): 416 apa adanya, bukan halaman galat
   if (up.status === 416) {
     res.setHeader('Content-Range', up.headers.get('content-range') || `bytes */${man.f[path][1] || 0}`);

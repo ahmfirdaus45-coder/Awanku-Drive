@@ -30,13 +30,37 @@ export function checkToken(tok, key) {
   return decodePayload(t.payload);
 }
 
-async function tg(method, body) {
-  const r = await fetch(`https://api.telegram.org/bot${BOT()}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-  return r.json().catch(() => ({ ok: false, description: `HTTP ${r.status}` }));
+// Telegram yang menggantung dulu membuat halaman menunggu sampai batas waktu fungsi habis. Sekarang:
+// panggilan Bot API paling lama 9 detik, lalu dianggap sibuk (tanpa error_code -> isBusy).
+export async function tgCall(method, body, ms = 9000) {
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${BOT()}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(ms),
+    });
+    return await r.json().catch(() => ({ ok: false, description: `HTTP ${r.status}` }));
+  } catch (e) {
+    return { ok: false, description: `Telegram tidak menjawab (${e?.name || 'galat'})` };
+  }
+}
+const tg = (method, body) => tgCall(method, body);
+
+/**
+ * Ambil file dari Telegram dengan batas waktu sampai kepala jawaban datang (isi file tetap boleh lama mengalir).
+ * Gagal tersambung atau kelamaan: jawaban palsu 503 supaya pemanggil menampilkan "sedang sibuk".
+ */
+export async function fetchFile(url, opts = {}, ms = 15000) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: c.signal });
+  } catch {
+    return { ok: false, status: 503, headers: new Headers(), body: null };
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -150,7 +174,7 @@ async function stream(req, res, info, tok, inline) {
   if (loc.busy) return busy(res);
   if (loc.gone != null) return gone(res, loc.gone);
   const range = req.headers.range;
-  const up = await fetch(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: range ? { Range: range } : {} });
+  const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: range ? { Range: range } : {} });
   // Rentang di luar ukuran file (pengelola unduhan/pemutar melanjutkan file yang sudah selesai): 416 apa adanya,
   // bukan halaman "sedang sibuk", dan lokasi file tetap disimpan
   if (up.status === 416) {
