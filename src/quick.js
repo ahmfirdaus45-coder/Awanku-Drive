@@ -5,9 +5,9 @@
  * @param {(it: object) => boolean} alive true kalau item (dan foldernya) tidak di sampah
  * @param {number} n jumlah maksimal
  */
-export function quickPicks(items, alive, n = 8, opened = {}) {
+export function quickPicks(items, alive, n = 8, opened = {}, hide = () => false) {
   const L = [];
-  for (const it of items) if (it.k === 'file' && !it.vh && !it.broken && !it.t && alive(it)) L.push(it);
+  for (const it of items) if (it.k === 'file' && !it.vh && !it.broken && !it.t && alive(it) && !hide(it)) L.push(it);
   // File yang baru kamu buka ikut naik, seperti saran di Google Drive dan "Terbaru" di OneDrive
   const at = (it) => Math.max(it.e || 0, opened[it.id] || 0);
   return L.sort((a, b) => at(b) - at(a)).slice(0, n);
@@ -38,3 +38,24 @@ export function noteOpened(log, id, now = Date.now(), max = 60) {
 }
 /** Baris akses cepat hanya berguna kalau file cukup banyak untuk dicari-cari. */
 export const quickWorth = (fileCount, picks) => fileCount >= 6 && picks.length >= 3;
+
+/** Folder data aplikasi AniDrive (isi riwayat/progres tontonan): tidak perlu muncul di Akses cepat. */
+export const HIDDEN_QUICK = /^anidrive( data)?$/i;
+/**
+ * true kalau file ada di dalam folder AniDrive / AniDrive Data (di tingkat mana pun), atau file data AniDrive
+ * (anidrive-state…json). Hanya disembunyikan dari Akses cepat; file & foldernya tetap ada di tempatnya.
+ * parentOf(it) -> item folder induk (atau null di Drive Saya).
+ */
+export function quickHidden(it, parentOf, memo = new Map()) {
+  if (/^anidrive-/i.test(String(it?.n || ''))) return true;
+  const seen = [];
+  let hit = false;
+  for (let f = parentOf(it); f; f = parentOf(f)) {
+    if (memo.has(f.id)) { hit = memo.get(f.id); break; }
+    seen.push(f.id);
+    if (HIDDEN_QUICK.test(String(f.n || '').trim())) { hit = true; break; }
+    if (seen.length > 64) break; // pohon melingkar
+  }
+  for (const id of seen) memo.set(id, hit);
+  return hit;
+}

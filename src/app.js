@@ -1,4 +1,4 @@
-import { quickPicks, quickWorth, quickWhen, noteOpened } from './quick.js';
+import { quickPicks, quickWorth, quickWhen, noteOpened, quickHidden } from './quick.js';
 import { initPull } from './pull.js';
 import * as tg from './tg.js';
 import { initStream, streamUrl } from './stream.js';
@@ -621,7 +621,10 @@ export function startDrive(root, { onLogout }) {
     // Akses cepat: file terbaru di atas Drive Saya (hanya di akar, tanpa filter, di luar mode pilih)
     quickL = [];
     if (st.tab === 'home' && !st.q && st.folder === 'root' && !st.type && !sel.size) {
-      const picks = quickPicks(items.values(), alive, 8, opened);
+      // Isi folder AniDrive (data riwayat/progres aplikasi AniDrive) tidak ditampilkan di Akses cepat (permintaan Iyos)
+      const qmemo = new Map();
+      const up = (x) => { const p = pid(x); return p && p !== 'root' ? items.get(p) || null : null; };
+      const picks = quickPicks(items.values(), alive, 8, opened, (it) => quickHidden(it, up, qmemo));
       if (quickWorth(count, picks)) {
         quickL = picks;
         out.insertAdjacentHTML('afterbegin', `<section class="quickw" aria-label="Akses cepat"><div class="sec">Akses cepat</div><div class="qwrap"><div class="quick">${picks.map(qcard).join('')}</div><button class="qnav l" data-qn="-1" aria-label="Geser akses cepat ke kiri" tabindex="-1" hidden>${ic('back')}</button><button class="qnav r" data-qn="1" aria-label="Geser akses cepat ke kanan" tabindex="-1" hidden>${ic('fwd')}</button></div></section>`);
