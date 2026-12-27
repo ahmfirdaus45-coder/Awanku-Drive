@@ -176,6 +176,17 @@ export function startDrive(root, { onLogout }) {
     return Object.assign(o, v);
   }
   function load() { return (loadP ||= loadInner().finally(() => { loadP = null; st.lastLoad = Date.now(); })); }
+  // Pemuatan gagal (sinyal jelek saat app dibuka): dulu Drive baru sinkron kalau ditarik manual. Sekarang dicoba
+  // lagi sendiri sesudah 5 dtk, 15 dtk, 1 mnt, 3 mnt, dan begitu internet kembali. Sesi login yang berakhir tidak diulang.
+  let loadFails = 0, loadRT = 0;
+  function retryLoad(e) {
+    if (/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(e?.errorMessage || e?.message || '')) return;
+    loadFails++;
+    clearTimeout(loadRT);
+    if (loadFails > 4) return;
+    loadRT = setTimeout(() => { if (navigator.onLine !== false) load(); }, [5, 15, 60, 180][loadFails - 1] * 1000);
+  }
+  window.addEventListener('online', () => { if (loadFails) { clearTimeout(loadRT); load(); } });
   async function loadInner() {
     let fresh = false;
     st.loading = true;
@@ -193,7 +204,9 @@ export function startDrive(root, { onLogout }) {
       fresh = true;
     } catch (e) {
       msg('Gagal memuat isi Drive: ' + tg.errText(e), true);
+      retryLoad(e);
     }
+    if (fresh) { loadFails = 0; clearTimeout(loadRT); }
     st.loading = false;
     treeC = null;
     // Folder yang sedang dibuka dihapus atau dibuang ke sampah dari perangkat lain: render() pindah ke folder induk
