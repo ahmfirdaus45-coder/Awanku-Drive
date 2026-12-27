@@ -63,7 +63,7 @@ export function mountSettings(el, h) {
     const bg = live.bg;
     let up = rowWide('layers', 'Upload bersamaan', 'File di atas 50 MB tetap diunggah satu per satu supaya koneksi stabil.',
       seg('upMax', 'Upload bersamaan', UP_CHOICES.map((n) => [n, `${n} file`]), P.upMax));
-    if (knowsNetType(conn)) up += sw('wifiOnly', 'wifi', 'Upload hanya lewat Wi-Fi', P.wifiOnly ? 'Saat pakai data seluler, upload berikutnya menunggu sampai tersambung Wi-Fi.' : 'Upload juga jalan saat pakai data seluler.', P.wifiOnly);
+    if (knowsNetType(conn)) up += sw('wifiOnly', 'wifi', 'Upload hanya lewat Wi-Fi', P.wifiOnly ? 'Saat pindah ke data seluler, upload dijeda dan lanjut sendiri begitu tersambung Wi-Fi.' : 'Upload juga jalan saat pakai data seluler.', P.wifiOnly);
     if (bgSupported) {
       up += bg?.battery
         ? row('battery', 'Jalan di latar', 'Baterai tidak dibatasi. Upload tetap jalan saat aplikasi ditutup.', `<span class="ok">${ic('check')}Aktif</span>`)

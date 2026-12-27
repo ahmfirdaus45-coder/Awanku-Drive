@@ -232,6 +232,8 @@ export function initGallery(h) {
     const was = waitingWifi();
     net = { online: !!s.online, wifi: !!s.wifi };
     if (was && !waitingWifi()) { h.pump(); run('wifi'); }
+    // Data seluler: upload cadangan yang sedang jalan dijeda (dan "Upload hanya lewat Wi-Fi" di Pengaturan)
+    h.onNet?.();
     paint();
   });
   onAppBack(() => run('buka'));
@@ -292,7 +294,7 @@ export function initGallery(h) {
     };
     const perm = $('#gperm');
     if (perm) perm.onclick = async () => { await askAccess(); open(); run('izin'); };
-    $('#gwifi').onchange = (e) => { set({ wifi: e.target.checked }); if (!e.target.checked) h.pump(); run('atur'); paint(); };
+    $('#gwifi').onchange = (e) => { set({ wifi: e.target.checked }); if (!e.target.checked) h.pump(); else h.onNet?.(); run('atur'); paint(); };
     $('#gnow').onclick = () => run('manual');
     $('#gdest').onclick = () => {
       shown = false;
