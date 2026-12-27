@@ -147,7 +147,7 @@ export function openSite(folder, all, h) {
           <div class="srowb"><button class="btn p" data-a="send">${ic('link')}Kirim link</button><button class="btn" data-a="open">Buka</button></div>
           <div class="sstat"><span><b>${Object.keys(rec.files || {}).length}</b>file</span><span><b>${esc(ago(rec.up))}</b>diperbarui</span><span><b>${rec.md === 'site' ? 'Situs' : 'Folder'}</b>mode</span></div>
           ${rec.miss ? `<p class="swarn">${ic('warn')}<span>${rec.miss} file belum bisa dibaca server dan tidak ikut. Ketuk Perbarui untuk mencoba lagi.</span></p>` : ''}
-          <p class="sm">Ubah atau tambah file di folder ini, lalu ketuk Perbarui. Hanya file yang berubah yang disalin, alamatnya tetap sama. Halaman bisa telat sampai 1 menit karena disimpan sebentar di jaringan server (CDN).</p>
+          <p class="sm">Ubah atau tambah file di folder ini, lalu ketuk Perbarui. Hanya file yang berubah yang disalin, alamatnya tetap sama. Halaman bisa telat sampai 2 menit karena disimpan sebentar di jaringan server (CDN).</p>
           <div class="srowb"><button class="btn" data-a="up" ${ready ? '' : 'disabled'}>${ic('restore')}Perbarui isi</button><button class="btn bad" data-a="stop">Berhenti publikasikan</button></div>
         </div>` : `
         <div class="ssec">Pilih jenis</div>
@@ -182,8 +182,8 @@ export function openSite(folder, all, h) {
         busy = '';
         if (live()) paint();
       };
-      // Aset situs (gambar, skrip) disimpan CDN sampai 10 menit; isi halaman folder hanya ~1 menit
-      h.confirm('Berhenti publikasikan?', `Alamat ini berhenti bisa dibuka paling lama ${rec.md === 'site' ? '10 menit (gambar dan skrip situs masih tersimpan sebentar di jaringan server)' : '1 menit'}. File di Drive tetap aman.`, 'Hentikan', go);
+      // Aset situs (gambar, skrip) disimpan CDN sampai ~11 menit (+5 menit di browser); isi halaman folder ~2 menit (s-maxage + stale)
+      h.confirm('Berhenti publikasikan?', `Alamat ini berhenti bisa dibuka paling lama ${rec.md === 'site' ? '15 menit (gambar dan skrip situs masih tersimpan sebentar di jaringan server)' : '2 menit'}. File di Drive tetap aman.`, 'Hentikan', go);
     };
   };
   const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr.site');

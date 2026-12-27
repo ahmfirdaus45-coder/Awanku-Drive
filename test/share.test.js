@@ -57,6 +57,15 @@ test('nama file di header unduhan aman', () => {
 test('ukuran file', () => {
   assert.equal(fmtSize(1234567), '1,2 MB');
   assert.equal(fmtSize(500), '500 B');
+  assert.equal(fmtSize(1048500), '1,0 MB');
+  assert.equal(fmtSize(10485000), '10 MB');
+  assert.equal(fmtSize(1024 * 1024 * 1024 - 5), '1,0 GB');
+});
+
+test('nama dengan tanda kutip tetap utuh di versi UTF-8', () => {
+  const d = dispo('Lagu "Baru" (1).mp3');
+  assert.match(d, /filename="Lagu _Baru_ \(1\)\.mp3"/);
+  assert.match(d, /filename\*=UTF-8''Lagu%20%22Baru%22%20%281%29\.mp3$/);
 });
 
 test('link bot: hanya jenis tanpa skrip yang ditampilkan langsung', async () => {
