@@ -9,6 +9,7 @@ import * as tg from './tg.js';
 import { transferKey, serverBase } from './pindah.js';
 import { encodePayload, sigText, sigEncode, botChatId, BOT_MAX, EXPIRY, expiryAt, expired, longExpired } from '../server/sharelink.js';
 import { esc, ic, fmt } from './ui.js';
+import { normPw, pwText, PW_LEN, PW_MIN } from '../server/pwlink.js';
 import './sharelink.css';
 
 const native = Capacitor.isNativePlatform();
@@ -32,6 +33,21 @@ export async function signLink(payload, key) {
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(sigText(payload))));
   return sigEncode(mac);
+}
+
+/** Tag sandi untuk isi link (HMAC dengan kunci pemindahan, sama seperti di server). Sandi tidak disimpan. */
+export async function pwTag(pw) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(transferKey()), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(pwText(pw))));
+  return sigEncode(mac).slice(0, PW_LEN);
+}
+/** Kotak isian sandi opsional (dipakai juga dialog publikasikan folder). */
+export const pwField = (val = '') => `<label class="sexp spw">${ic('lock')}<span>Sandi <small>(opsional)</small></span><input type="password" data-a="pw" value="${esc(val)}" autocomplete="new-password" placeholder="Tanpa sandi" aria-label="Sandi link (opsional)" maxlength="128"></label>`;
+/** Sandi dari kotak isian: '' (tanpa sandi), atau null kalau terlalu pendek (sudah diberi tahu). */
+export function readPw(val, toast) {
+  const pw = normPw(val);
+  if (pw && pw.length < PW_MIN) { toast(`Sandi minimal ${PW_MIN} karakter`); return null; }
+  return pw;
 }
 
 export function shareSummary() {
@@ -123,7 +139,7 @@ async function botStatus() {
 
 const untilText = (x) => new Date(x).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const recRow = (r) => `<div class="srow${expired(r) ? ' exp' : ''}"><span class="sk ${r.kind}">${ic(r.kind === 'bot' ? 'lock' : 'link')}</span>
-  <span class="st"><b>${esc(r.n)}</b><small>${r.kind === 'bot' ? 'Link privat' : 'Channel publik'} · ${esc(fmt(r.s || 0))}${r.x ? (expired(r) ? ' · sudah kedaluwarsa' : ` · berlaku sampai ${esc(untilText(r.x))}`) : ''}</small></span>
+  <span class="st"><b>${esc(r.n)}</b><small>${r.kind === 'bot' ? 'Link privat' : 'Channel publik'}${r.pw ? ' · bersandi' : ''} · ${esc(fmt(r.s || 0))}${r.x ? (expired(r) ? ' · sudah kedaluwarsa' : ` · berlaku sampai ${esc(untilText(r.x))}`) : ''}</small></span>
   ${expired(r) ? '<span class="sxp">Kedaluwarsa</span>' : `<button class="ib" data-cp="${esc(r.at)}" aria-label="Salin link ${esc(r.n)}">${ic('copy')}</button>`}
   <button class="ib" data-stop="${esc(r.at)}" aria-label="Berhenti bagikan ${esc(r.n)}">${ic('close')}</button></div>`;
 
@@ -136,6 +152,7 @@ export function openShare(it, h) {
   let busy = '';
   let done = null; // rekaman yang baru dibuat
   let exp = ''; // masa berlaku link privat (kosong = selamanya)
+  let pwv = ''; // sandi link privat (tidak disimpan; hanya tag-nya yang masuk ke link)
   // Penanda dialog ini: hasil yang selesai belakangan tidak boleh menimpa dialog lain (pengaturan, publikasi, file lain)
   const tok = `shr${Date.now()}${Math.random()}`;
   const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr');
@@ -150,7 +167,7 @@ export function openShare(it, h) {
       <div class="ph"><h3>Bagikan link</h3><button class="x" data-a="x" aria-label="Tutup">${ic('close')}</button></div>
       <p class="sn"><b>${esc(it.n)}</b> · ${esc(fmt(it.s || 0))}</p>
       ${busy ? `<div class="sbusy"><span class="spin"></span>${esc(busy)}</div>` : show ? `
-        <div class="sdone"><p>${show.kind === 'bot' ? 'Link privat siap. Siapa pun yang punya link ini bisa membuka filenya.' : 'File sudah ada di channel publik. Siapa pun bisa melihatnya.'}</p>
+        <div class="sdone"><p>${show.kind === 'bot' ? (show.pw ? 'Link privat bersandi siap. Yang membuka link perlu sandi yang barusan kamu buat. Sandinya tidak disimpan, jadi ingat atau catat sendiri.' : 'Link privat siap. Siapa pun yang punya link ini bisa membuka filenya.') : 'File sudah ada di channel publik. Siapa pun bisa melihatnya.'}</p>
           ${show.x ? `<p class="sm">Link ini berhenti bekerja ${esc(untilText(show.x))}.</p>` : ''}
           ${show.url.map((u, i) => `<div class="slink"><input readonly value="${esc(u)}" aria-label="Link ${i + 1}"><button class="btn" data-cpu="${i}">Salin</button></div>`).join('')}
           <div class="srowb"><button class="btn p" data-a="send">${ic('link')}Kirim link</button><button class="btn" data-a="openl">Buka</button></div>
@@ -158,6 +175,7 @@ export function openShare(it, h) {
         ${cur.length ? `<div class="ssec">Sudah dibagikan</div>${cur.map(recRow).join('')}` : ''}
         <div class="ssec">Pilih cara membagikan</div>
         <label class="sexp">${ic('clock')}<span>Link privat berlaku</span><select data-a="exp" aria-label="Masa berlaku link privat">${EXPIRY.map(([k, t]) => `<option value="${k}"${k === exp ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+        ${pwField(pwv)}
         <button class="sopt" data-a="bot" ${tooBig || !cfg.bot ? 'aria-disabled="true"' : ''}>
           <span class="sk bot">${ic('lock')}</span>
           <span class="st"><b>Link privat lewat bot</b><small>${tooBig ? 'File ini lebih dari 20 MB. Link bot cuma bisa sampai 20 MB, pakai channel publik.' : cfg.bot ? `Cuma yang punya link yang bisa buka. Maks 20 MB. Channel: ${esc(cfg.botTitle || '')}` : 'Belum diatur. Ketuk untuk mengatur bot.'}</small></span>
@@ -183,6 +201,8 @@ export function openShare(it, h) {
     }));
     const ex = q('[data-a="exp"]');
     if (ex) ex.onchange = () => { exp = ex.value; };
+    const pwi = q('[data-a="pw"]');
+    if (pwi) pwi.oninput = () => { pwv = pwi.value; };
     const bot = q('[data-a="bot"]');
     if (bot) bot.onclick = () => {
       if (tooBig) return toast('Link bot cuma bisa sampai 20 MB. Pakai channel publik untuk file ini.');
@@ -194,6 +214,9 @@ export function openShare(it, h) {
   };
   async function make(kind) {
     const cfg = shareCfg();
+    const pw = kind === 'bot' ? readPw(pwv, toast) : '';
+    if (pw == null) return;
+    if (kind === 'pub' && normPw(pwv)) toast('Channel publik tidak bisa diberi sandi. Pakai link privat lewat bot kalau perlu sandi.');
     const key = kind === 'bot' ? cfg.bot : cfg.pub;
     busy = kind === 'bot' ? 'Membuat link privat…' : 'Mengirim ke channel publik…';
     paint();
@@ -206,12 +229,13 @@ export function openShare(it, h) {
       let x = 0;
       if (kind === 'bot') {
         x = expiryAt(exp);
-        const payload = encodePayload({ c: botChatId(key.split(':')[0]), m: sent[0].msgId, n: it.n, s: it.s || 0, t: it.m || '', x });
+        const payload = encodePayload({ c: botChatId(key.split(':')[0]), m: sent[0].msgId, n: it.n, s: it.s || 0, t: it.m || '', x, p: pw ? await pwTag(pw) : '' });
         url = [`${serverBase}/s/${payload}.${await signLink(payload, transferKey())}`];
       } else {
         url = sent.map((x) => `https://t.me/${cfg.pubUser}/${x.msgId}`);
       }
-      done = { id: it.id, n: it.n, s: it.s || 0, kind, key, ids: sent.map((y) => y.msgId), url, at: Date.now(), ...(x ? { x } : {}) };
+      done = { id: it.id, n: it.n, s: it.s || 0, kind, key, ids: sent.map((y) => y.msgId), url, at: Date.now(), ...(x ? { x } : {}), ...(pw ? { pw: true } : {}) };
+      pwv = '';
       keep([...shareList(), done]);
     } catch (e) {
       // Salinan sudah terkirim tapi linknya gagal dibuat: hapus lagi, supaya tidak ada salinan tanpa catatan

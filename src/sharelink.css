@@ -61,3 +61,6 @@
 .sexp select{min-width:120px}
 .dlg .srow.exp{opacity:.6}
 .dlg .srow .sxp{font-size:12px;color:var(--mut);padding:0 6px;white-space:nowrap}
+
+.spw input{flex:0 1 170px;min-width:0;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;font:inherit}
+.spw small{color:var(--mut);font-weight:400}

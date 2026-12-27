@@ -20,11 +20,13 @@ const unb64u = (t) => {
 export const sigEncode = (bytes) => b64u(bytes).slice(0, SIG_LEN);
 
 /** Isi link -> teks payload. */
-export function encodePayload({ c, m, n, s, t, x }) {
+export function encodePayload({ c, m, n, s, t, x, p }) {
   const o = { c: String(c), m: Number(m), n: String(n || 'file').slice(0, 200), s: Number(s) || 0 };
   if (t) o.t = String(t).slice(0, 100);
   // Batas waktu link (ms sejak 1970), ikut ditandatangani jadi tidak bisa diubah
   if (x) o.x = Math.floor(Number(x));
+  // Tag sandi (lihat pwlink.js): link hanya terbuka setelah sandi benar
+  if (p) o.p = String(p);
   return b64u(new TextEncoder().encode(JSON.stringify(o)));
 }
 
@@ -36,6 +38,7 @@ export function decodePayload(p) {
     if (!/^-100\d{5,20}$/.test(String(o.c)) || !Number.isInteger(o.m) || o.m <= 0) return null;
     const r = { c: String(o.c), m: o.m, n: String(o.n || 'file').slice(0, 200), s: Math.max(0, Number(o.s) || 0), t: String(o.t || '') };
     if (Number.isFinite(o.x) && o.x > 0) r.x = o.x;
+    if (typeof o.p === 'string' && /^[\w-]{16}$/.test(o.p)) r.p = o.p;
     return r;
   } catch {
     return null;
