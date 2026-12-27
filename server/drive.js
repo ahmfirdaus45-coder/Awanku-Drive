@@ -385,7 +385,13 @@ export class Drive {
 
   /** Folder `name` di `parent`: pakai yang sudah ada, kalau belum ada dibuat. */
   async ensureFolder(name, parent) {
-    return this.childFolder(parent, name) || this.createFolder(name, parent);
+    const have = this.childFolder(parent, name);
+    if (have) return have;
+    // Dua pemindahan yang berjalan bersamaan bisa minta folder yang sama: dibuat sekali saja
+    const k = `${parent}/${String(name).toLowerCase()}`;
+    const making = (this.making ||= new Map());
+    if (!making.has(k)) making.set(k, this.createFolder(name, parent).finally(() => making.delete(k)));
+    return making.get(k);
   }
 
   /** Hapus sisa upload setengah jadi (file rusak) supaya tidak dobel. */

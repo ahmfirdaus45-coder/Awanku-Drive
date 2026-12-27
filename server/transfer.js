@@ -16,7 +16,7 @@ import { toolsReady } from './tools.js';
 import { shortLink, classify, brokenDriveName } from './links.js';
 import { googleAuth } from './gauth.js';
 import { clipName, freeName } from './meta.js';
-import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker, runQueue } from './slot.js';
+import { slotAfter, retryShown, stillWaiting, EARLY, quotaBreaker, runQueue, sameLink, diskBook } from './slot.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js';
 import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
@@ -31,6 +31,7 @@ const env = process.env;
 const T0 = Date.now();
 const MIN = 60 * 1000;
 const IDLE_POLL = Number(env.AWK_IDLE_POLL || 10 * 1000);
+const PARALLEL = Math.max(1, Math.min(5, Number(env.AWK_PARALLEL || 3))); // pemindahan yang berjalan bersamaan
 const WARM = Number(env.AWK_WARM_MIN ?? 15) * MIN; // setelah ada pemindahan, server tetap menyala selama ini supaya link berikutnya langsung jalan
 const SOFT = Number(env.AWK_SOFT_MIN || 320) * MIN; // jangan mulai file baru lewat dari ini
 const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang sedang jalan (job dibatasi 355 menit)
@@ -158,7 +159,7 @@ class Job {
   async save(force = false) {
     if (!force && Date.now() < this.next) return;
     if (this.saving) { await this.saving.catch(() => {}); if (!force) return; }
-    this.next = Date.now() + SAVE_MS;
+    this.next = Date.now() + SAVE_MS * Math.max(1, beatJobs.size); // berjalan bersamaan: catatan bergantian disimpan, supaya Telegram tidak minta jeda
     const maxFlood = force ? Infinity : 20;
     this.saving = (async () => {
       const now = await this.drive.job(this.d.msgId, { maxFlood, tries: 3 }).catch((e) => { if (e.seconds) throw e; return undefined; }); // undefined = gagal baca, null = catatan dihapus
@@ -178,18 +179,19 @@ class Job {
 }
 
 // Detak tiap menit di log: kelihatan apakah server masih bergerak dan sedang di tahap apa
-let beatJob = null;
+const beatJobs = new Set(); // catatan yang sedang dikerjakan (bisa beberapa sekaligus)
 // Login Google pemilik (izin baca Drive saja), dari secret AWK_GOOGLE_AUTH. Tanpa itu: kunci API / unduhan anonim.
 const gauth = googleAuth(env.AWK_GOOGLE_AUTH || '', { log: (...a) => log(...a) });
 
 setInterval(() => {
-  const c = beatJob?.cur;
-  if (c) log(`… ${c.ph === 'unduh' ? 'mengambil' : c.ph === 'unggah' ? 'mengunggah' : 'menunggu'}${c.ph === 'unduh' || c.ph === 'unggah' ? ` ${samar(c.n)}` : ''}${c.s ? ` ${fmtB(c.b || 0)}/${fmtB(c.s)}` : ''} · total ${beatJob.fd || 0}/${beatJob.ft || 0} file`);
+  for (const d of beatJobs) { const c = d.cur; if (c) log(`… ${c.ph === 'unduh' ? 'mengambil' : c.ph === 'unggah' ? 'mengunggah' : 'menunggu'}${c.ph === 'unduh' || c.ph === 'unggah' ? ` ${samar(c.n)}` : ''}${c.s ? ` ${fmtB(c.b || 0)}/${fmtB(c.s)}` : ''} · total ${d.fd || 0}/${d.ft || 0} file`); }
 }, 60000).unref();
 
-async function processJob(drive, d) {
+async function processJob(drive, d, slot = 0) {
   const job = new Job(drive, d);
-  beatJob = d;
+  const W = path.join(WORK, `p${slot}`); // ruang kerja sendiri: pemindahan lain bisa berjalan bersamaan
+  await fs.mkdir(W, { recursive: true });
+  const dk = (k) => `${slot}/${k}`;
   const gkey = env.GDRIVE_API_KEY || '';
   d.st = 'jalan';
   d.rn = (d.rn || 0) + 1;
@@ -203,7 +205,7 @@ async function processJob(drive, d) {
   if (d.it && drive.files.get(d.it)?.broken) { log('Membersihkan upload yang terputus'); await drive.removeItem(d.it); }
   d.it = null;
   // Sisa arsip dari pemindahan sebelumnya di run yang sama
-  for (const x of ['vol', 'isi']) await fs.rm(path.join(WORK, x), { recursive: true, force: true });
+  for (const x of ['vol', 'isi']) await fs.rm(path.join(W, x), { recursive: true, force: true });
 
   // Folder tujuan dibaca ulang: run bisa sudah berjam-jam hidup, sedangkan foldernya baru dibuat atau diubah di HP.
   // Dulu folder yang tidak dikenal diam-diam diganti Drive Saya, jadi file "nyasar" ke akar.
@@ -294,10 +296,10 @@ async function processJob(drive, d) {
       log(`Mengeluarkan isi ${samar(name)}${vols.length > 1 ? ` (${vols.length} bagian)` : ''}`);
       await job.save();
       const tick = setInterval(() => { job.save(); }, 15000);
-      const out = path.join(WORK, 'isi', mark(k + name));
+      const out = path.join(W, 'isi', mark(k + name));
       let fid = null, n = 0, bad = false, cnt = 0;
       try {
-        for await (const { info, files } of unpack(vols[0].abs, out, { signal: hard.signal, free: () => freeBytes(WORK), volumes: vols.map((v) => v.abs) })) {
+        for await (const { info, files } of unpack(vols[0].abs, out, { signal: hard.signal, free: () => disk.free(freeBytes(WORK), slot), volumes: vols.map((v) => v.abs) })) {
           if (fid == null) {
             cnt = info.n;
             total += cnt - vols.length;
@@ -371,7 +373,7 @@ async function processJob(drive, d) {
       if (elapsed() > SOFT) return 'waktu';
       let src;
       try {
-        src = await resolveLink(link, { gkey, gauth, tmp: path.join(WORK, 'meta'), signal: hard.signal, log });
+        src = await resolveLink(link, { gkey, gauth, tmp: path.join(W, 'meta'), signal: hard.signal, log });
       } catch (e) {
         if (hard.signal.aborted) return 'waktu';
         failures.push({ n: shortLink(link), e: e.message });
@@ -393,17 +395,18 @@ async function processJob(drive, d) {
       d.bt = Math.max(d.bt || 0, totalB);
 
       // Unduhan satu file di depan sementara file sekarang diunggah
-      const dlDir = (k) => path.join(WORK, 'dl', String(k));
+      const dlDir = (k) => path.join(W, 'dl', String(k));
       const start = (e, k) => {
         const dir = dlDir(k);
+        disk.hold(dk(k), slot, e.size || 0);
         const p = (async () => {
           await fs.rm(dir, { recursive: true, force: true });
           return e.fetch(dir, {
             signal: hard.signal,
-            onProg: (b) => { if (d.cur?.k === k) { d.cur.b = b; d.cur.ph = 'unduh'; d.cur.v = Math.round(b / Math.max(1, (Date.now() - (d.cur.t0 ||= Date.now())) / 1000)); job.save(); } },
+            onProg: (b) => { disk.got(dk(k), b); if (d.cur?.k === k) { d.cur.b = b; d.cur.ph = 'unduh'; d.cur.v = Math.round(b / Math.max(1, (Date.now() - (d.cur.t0 ||= Date.now())) / 1000)); job.save(); } },
           });
         })();
-        p.catch(() => {});
+        p.then(() => disk.got(dk(k), Infinity), () => disk.drop(dk(k)));
         return p;
       };
       const knownDone = async (e) => {
@@ -424,7 +427,7 @@ async function processJob(drive, d) {
         if (await knownDone(e)) { done++; doneB += e.size || 0; d.fd = done; d.bd = doneB; await job.save(); continue; }
         // Sumber masih membatasi unduhan: tahan tanpa meminta (hemat menit GitHub Actions)
         if (e.key && breaker.skip(e.key)) {
-          if (ahead?.idx === ei) { await ahead.p.catch(() => {}); await fs.rm(dlDir(k), { recursive: true, force: true }); ahead = null; }
+          if (ahead?.idx === ei) { await ahead.p.catch(() => {}); await fs.rm(dlDir(k), { recursive: true, force: true }); disk.drop(dk(k)); ahead = null; }
           quota.push(e); tally(); continue;
         }
 
@@ -434,14 +437,23 @@ async function processJob(drive, d) {
         let files;
         const dir = dlDir(k);
         try {
-          let free = await freeBytes(WORK);
+          let free = await disk.free(freeBytes(WORK), slot);
           // Ruang disk masih dibersihkan di latar belakang saat run baru mulai: tunggu sebentar untuk file besar
           const was = d.cur;
           for (let w = 0; e.size && e.size > free - 512 * 1024 * 1024 && fsSync.existsSync(CLEANING) && w < 96; w++) {
             if (w === 0) { d.cur = { k, n: `Menyiapkan ruang disk untuk ${e.name || 'file besar'}…`, ph: 'baca' }; await job.save(); }
             await sleep(5000);
-            free = await freeBytes(WORK);
+            free = await disk.free(freeBytes(WORK), slot);
           }
+          // Disk sedang dipakai pemindahan lain: tunggu sampai lega, jangan digagalkan
+          for (let w = 0; e.size && ahead?.idx !== ei && e.size > free - 512 * 1024 * 1024 && disk.busy(slot) && !job.cancelled && elapsed() <= SOFT; w++) {
+            if (w === 0) { d.cur = { k, n: 'Menunggu ruang disk dari pemindahan lain…', ph: 'tunggu' }; await job.save(true); }
+            await sleep(5000);
+            if (w % 6 === 5) await job.save();
+            free = await disk.free(freeBytes(WORK), slot);
+          }
+          if (job.cancelled) return 'batal';
+          if (elapsed() > SOFT) return 'waktu';
           d.cur = was;
           if (e.size && e.size > free - 512 * 1024 * 1024) throw new Error(`File ${fmtB(e.size)} lebih besar dari ruang disk server (${fmtB(free)})`);
           const p = ahead?.idx === ei ? ahead.p : start(e, k);
@@ -493,7 +505,7 @@ async function processJob(drive, d) {
           if (v || isArchive(name)) {
             // Alat arsip mengenali jenis dan urutan bagian dari nama file: samakan nama di disk
             const id = v ? `${fid}/${v.id}` : '';
-            const at = v ? path.join(WORK, 'vol', mark(id)) : path.dirname(f.abs);
+            const at = v ? path.join(W, 'vol', mark(id)) : path.dirname(f.abs);
             await fs.mkdir(at, { recursive: true });
             const abs = path.join(at, safeName(name));
             if (abs !== f.abs) await fs.rename(f.abs, abs);
@@ -515,6 +527,7 @@ async function processJob(drive, d) {
           for (const [id, g] of [...stash]) if (!rest.has(g.id) && !job.cancelled && await openStash(id) === 'waktu') return 'waktu';
         }
         await fs.rm(dir, { recursive: true, force: true });
+        disk.drop(dk(k));
       }
       if (ahead) { await ahead.p.catch(() => {}); ahead = null; }
     }
@@ -581,6 +594,85 @@ function inTrash(drive, f) {
     if (drive.folders.get(p)?.t) return true;
   }
   return false;
+}
+
+/**
+ * Kerjakan antrean pemindahan selama run hidup. bg: pekerjaan latar (subtitle, perapian); server tetap mengambil pemindahan
+ * baru selama itu berjalan. Hasil true kalau masih ada yang harus disambung ke run berikutnya.
+ */
+export async function runPool({ drive, bg, run = processJob, par = PARALLEL, poll = IDLE_POLL, warm = WARM }) {
+  const turn = runQueue();
+  let bgDone = false, idleLogged = false, warmTill = 0;
+  bg = Promise.resolve(bg).then(() => { bgDone = true; });
+  // Beberapa pemindahan berjalan bersamaan (bawaan 3): satu pemindahan besar tidak lagi menahan link yang baru ditempel.
+  const active = new Map(); // slot -> { d }
+  let stop = false, crash = null, ended = () => {};
+  let anyEnd = new Promise((ok) => { ended = ok; });
+  const idle = () => !active.size && bgDone && Date.now() >= warmTill;
+  const closing = () => stop || hard.signal.aborted || elapsed() > SOFT - 2 * MIN;
+  const ready = (j) => turn.can(j) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()) && ![...active.values()].some((x) => sameLink(x.d, j));
+  const work = async (d, slot) => {
+    turn.start(d);
+    beatJobs.add(d);
+    try {
+      if (gauth && !gauth.dead() && !d.qg && (d.rr || d.qr)) {
+        // Ditahan waktu masih tanpa login Google: mulai lagi sekarang dengan jatah coba ulang yang baru
+        d.qr = 0; d.rr = null; d.ra = null;
+        log(`File yang tertahan di ${samar(d.n, 'pemindahan')} dicoba lagi sekarang pakai login Google`);
+      }
+      log(`Mulai ${samar(d.n, 'pemindahan')} (${(d.links || []).length} link${active.size > 1 ? `, ${active.size} pemindahan berjalan` : ''})`);
+      const r = await run(drive, d, slot);
+      turn.end(d);
+      log(`Hasil ${samar(d.n, 'pemindahan')}: ${r}`);
+      if (r === 'waktu') {
+        stop = true;
+        d.cur = { n: 'Melanjutkan di sesi server berikutnya…', ph: 'tunggu' };
+        d.st = 'jalan';
+        await drive.saveJob(d).catch(() => {});
+      }
+    } catch (e) { crash ||= e; stop = true; } finally {
+      beatJobs.delete(d);
+      disk.clear(slot);
+      active.delete(slot);
+      warmTill = Date.now() + warm;
+      ended();
+    }
+  };
+  for (;;) {
+    if (!stop && active.size < par && elapsed() <= SOFT) {
+      const want = Number(env.AWK_NOTE || 0);
+      const all = await drive.jobs(want);
+      const queue = all.filter(ready).sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
+      for (const d of queue) {
+        if (active.size >= par) break;
+        if (!ready(d)) continue; // link yang sama baru saja dimulai lewat catatan lain
+        let slot = 0;
+        while (active.has(slot)) slot++;
+        if (idleLogged) { log('Ada pemindahan baru di antrean'); idleLogged = false; }
+        active.set(slot, { d });
+        work(d, slot);
+      }
+      if (!active.size && !idleLogged) {
+        log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`);
+        if (!idle() && !closing()) log(`Server tetap menyala: antrean dicek tiap ${Math.round(poll / 1000)} detik supaya pemindahan baru langsung dikerjakan`);
+        idleLogged = true;
+      }
+    }
+    if (!active.size && (idle() || closing())) break;
+    // Tunggu sampai ada yang selesai, atau (kalau masih ada tempat) ada pemindahan baru. Cek ringan (pesan terbaru saja)
+    // tiap 10 detik; tiap 30 detik juga catatan lama: yang ditekan "Coba lagi" tidak pindah ke pesan terbaru.
+    for (let n = 1; ; n++) {
+      let done = false;
+      await Promise.race([anyEnd.then(() => { done = true; }), sleep(poll), ...(bgDone || active.size ? [] : [bg])]);
+      if (done) { anyEnd = new Promise((ok) => { ended = ok; }); break; }
+      if (!active.size && (idle() || closing())) break;
+      if (stop || active.size >= par || elapsed() > SOFT) continue;
+      const fresh = await (n % 3 ? drive.recentJobs() : drive.taggedJobs()).catch(() => []);
+      if (fresh.some((j) => j.st === 'antre' && ready(j))) break;
+    }
+  }
+  if (crash) throw crash;
+  return stop || elapsed() > SOFT;
 }
 
 // ---------- utama ----------
@@ -729,57 +821,10 @@ async function main() {
 
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
-  let bgDone = false;
   subbing.finally(() => { subDone = true; });
-  const bg = Promise.all([tidying, subbing, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]).then(() => { bgDone = true; });
-  const turn = runQueue();
+  const bg = Promise.all([tidying, subbing, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]);
   let chained = false;
-  let idleLogged = false;
-  let warmTill = 0;
-  const idle = () => bgDone && Date.now() >= warmTill;
-  for (;;) {
-    const want = Number(env.AWK_NOTE || 0);
-    const all = await drive.jobs(want);
-    const queue = all
-      .filter((j) => turn.can(j) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()))
-      .sort((a, b) => (a.msgId === want ? -1 : b.msgId === want ? 1 : (a.t || 0) - (b.t || 0)));
-    const d = queue[0];
-    if (!d) {
-      if (!idleLogged) log(`Antrean kosong (${all.length} catatan terbaca${want ? `, catatan ${want} ${all.some((j) => j.msgId === want) ? 'sudah selesai/dibatalkan' : 'tidak ditemukan'}` : ''})`);
-      if (idle() || hard.signal.aborted || elapsed() > SOFT - 2 * MIN) break;
-      if (!idleLogged) log(`Server tetap menyala: antrean dicek tiap ${Math.round(IDLE_POLL / 1000)} detik supaya pemindahan baru langsung dikerjakan`);
-      idleLogged = true;
-      // Cek ringan (pesan terbaru saja) tiap 10 detik. Tiap 30 detik juga catatan lama: yang ditekan "Coba lagi" tidak
-      // pindah ke pesan terbaru, dulu baru ketahuan setelah subtitle selesai (bisa berjam-jam)
-      for (let n = 1; !idle() && !hard.signal.aborted && elapsed() <= SOFT - 2 * MIN; n++) {
-        await (bgDone ? sleep(IDLE_POLL) : Promise.race([bg, sleep(IDLE_POLL)]));
-        if (idle()) break;
-        const fresh = await (n % 3 ? drive.recentJobs() : drive.taggedJobs()).catch(() => []);
-        if (fresh.some((j) => j.st === 'antre' && turn.can(j) && !stillWaiting(j, Date.now(), !!gauth && !gauth.dead()))) break;
-      }
-      continue;
-    }
-    if (idleLogged) { log('Ada pemindahan baru di antrean'); idleLogged = false; }
-    turn.start(d);
-    if (gauth && !gauth.dead() && !d.qg && (d.rr || d.qr)) {
-      // Ditahan waktu masih tanpa login Google: mulai lagi sekarang dengan jatah coba ulang yang baru
-      d.qr = 0; d.rr = null; d.ra = null;
-      log(`File yang tertahan di ${samar(d.n, 'pemindahan')} dicoba lagi sekarang pakai login Google`);
-    }
-    log(`Mulai ${samar(d.n, 'pemindahan')} (${(d.links || []).length} link)`);
-    const r = await processJob(drive, d);
-    turn.end(d);
-    log(`Hasil ${samar(d.n, 'pemindahan')}: ${r}`);
-    warmTill = Date.now() + WARM;
-    if (r === 'waktu') {
-      d.cur = { n: 'Melanjutkan di sesi server berikutnya…', ph: 'tunggu' };
-      d.st = 'jalan';
-      await drive.saveJob(d).catch(() => {});
-      chained = await chain('batas waktu');
-      break;
-    }
-    if (elapsed() > SOFT) { chained = await chain('batas waktu'); break; }
-  }
+  if (await runPool({ drive, bg })) chained = await chain('batas waktu');
   await bg;
   // Pekerjaan yang belum selesai (mis. menunggu batas unduhan) dilanjutkan jadwal berkala tanpa perlu buka aplikasi
   if (!chained) {
@@ -798,6 +843,7 @@ async function main() {
   await client.disconnect().catch(() => {});
 }
 
+const disk = diskBook();
 let helper = null; // { drive, clients } akun pengunggah kedua
 
 function tgClient(sess) {
@@ -846,19 +892,20 @@ async function openHelper(channelId) {
  * sebagai sudah ada. Kalau akun kedua ditolak Telegram (dicabut, bukan admin lagi), server kembali ke akun utama.
  */
 async function uploadVia(drive, file, opts) {
-  if (helper) {
+  const h = helper;
+  if (h) {
     try {
-      const item = await helper.drive.uploadFile(file, { ...opts, workers: HELPER_WORKERS });
+      const item = await h.drive.uploadFile(file, { ...opts, workers: Math.max(8, Math.ceil(HELPER_WORKERS / Math.max(1, beatJobs.size))) });
       drive.files.set(item.id, item);
       return item;
     } catch (e) {
       // Bagian yang sempat terkirim dicatat di Drive akun utama supaya bisa dibersihkan (pemilik channel boleh menghapusnya)
-      const part = helper.drive.files.get(opts.itemId);
+      const part = h.drive.files.get(opts.itemId);
       if (part) drive.files.set(opts.itemId, part);
       if (opts.signal?.aborted || !/^(AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED|CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE|CHANNEL_INVALID|USER_BANNED)/.test(e.errorMessage || '')) throw e;
       log(`Akun pengunggah kedua ditolak Telegram (${e.errorMessage}), lanjut pakai akun utama`);
-      await Promise.all(helper.clients.map((c) => c.disconnect().catch(() => {})));
-      helper = null;
+      await Promise.all(h.clients.map((c) => c.disconnect().catch(() => {})));
+      if (helper === h) helper = null;
       await drive.removeItem(opts.itemId).catch(() => {});
     }
   }
