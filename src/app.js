@@ -1782,7 +1782,9 @@ export function startDrive(root, { onLogout }) {
       const xBtn = `<button class="ib" data-c="${i}" aria-label="Batalkan" title="Batalkan">${ic('close')}</button>`;
       if (active(j)) {
         const busy = j.pausing || (j.remote && /^Menjeda|^Membatalkan/.test(j.msg || ''));
-        const line = j.pausing ? 'Menjeda…' : j.st === 'wait' ? (j.type === 'up' && holdWifi() ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`;
+        // Semua bagian sudah terkirim, Telegram masih menyatukan file (bisa beberapa detik untuk file besar):
+        // dulu tampil "100%" diam, jadi dikira macet dan dibatalkan padahal filenya tetap masuk
+        const line = j.pausing ? 'Menjeda…' : j.type === 'up' && j.st === 'go' && j.p >= 0.999 ? 'Menyelesaikan di Telegram…' : j.st === 'wait' ? (j.type === 'up' && holdWifi() ? 'Menunggu Wi-Fi' : 'Menunggu giliran') : !started(j) ? (j.type === 'up' && st.loading ? 'Menunggu daftar Drive selesai dimuat…' : 'Menyiapkan…') : `${Math.floor(j.p * 100)}% · ${fmt(j.p * j.size)} / ${fmt(j.size)}${!netWait && rateText(j.m, j.size, fmt) ? ` · ${rateText(j.m, j.size, fmt)}` : ''}`;
         const pzBtn = j.type === 'up' && !busy ? `<button class="ib" data-pz="${i}" aria-label="Jeda" title="Jeda">${ic('pause')}</button>` : '';
         return `<div>${head}<div class="pb"><i style="width:${(j.p * 100).toFixed(1)}%"></i></div><em>${esc(line)}</em><span class="acts run">${pzBtn}${xBtn}</span></div>`;
       }
