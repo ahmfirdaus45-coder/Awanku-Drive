@@ -35,3 +35,19 @@ test('teks biasa dibaca dari blob', async () => {
   const t = await extractText(new Blob(['Halo\n\n  dunia  ']), 'text');
   assert.equal(t, 'Halo dunia');
 });
+
+test('Excel dan PowerPoint tidak dibaca sebagai teks', () => {
+  assert.equal(textType({ n: 'a.xlsx', m: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), null);
+  assert.equal(textType({ n: 'a.pptx', m: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }), null);
+  assert.equal(textType({ n: 'a.svg', m: 'image/svg+xml' }), null);
+  assert.equal(textType({ n: 'data', m: 'application/json' }), 'text');
+  assert.equal(textType({ n: 'feed', m: 'application/atom+xml' }), 'text');
+});
+
+test('fold menjaga panjang teks Jepang/Korea supaya potongan tepat', () => {
+  const orig = 'がぎぐげご 한국어 텍스트 target more text after';
+  assert.equal(fold(orig).length, orig.length);
+  const s = snippet(orig, fold(orig), ['target']);
+  assert.ok(s.includes('target'), s);
+  assert.equal(fold('Café'), 'cafe');
+});
