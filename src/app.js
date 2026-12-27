@@ -1025,6 +1025,7 @@ export function startDrive(root, { onLogout }) {
       { i: 'move', t: 'Pindahkan', f: () => moveDlg(it) },
       ...(it.k === 'folder' ? [{ i: 'folder', t: 'Warna folder', f: () => colorDlg(it) }] : []),
       ...(it.k === 'file' && !it.broken ? [{ i: 'copy', t: 'Buat salinan', f: () => copyItems([it]) }] : []),
+      { i: 'copy', t: 'Salin ke…', f: () => copyToDlg([it]) },
       ...(it.k === 'file' && versionsOf(items, it).length ? [{ i: 'clock', t: `Versi lama (${versionsOf(items, it).length})`, f: () => versionsDlg(it) }] : []),
       { i: 'info', t: 'Detail', f: () => details(it) },
       { i: 'trash', t: 'Pindahkan ke sampah', bad: 1, sep: 1, f: () => trash(it) },
@@ -1129,8 +1130,75 @@ export function startDrive(root, { onLogout }) {
       });
     });
   }
-  /** Salin file ke folder yang sama (tanpa unggah ulang: Telegram memakai dokumen yang sama). */
-  async function copyItems(list) {
+  /** Pilih folder tujuan lalu salin ke sana (seperti "Salin ke" di OneDrive/Dropbox). Folder ikut disalin beserta isinya. */
+  function copyToDlg(list) {
+    list = list.filter((x) => !x.t && (x.k === 'folder' || !x.broken));
+    if (!list.length) return;
+    // Folder tidak boleh disalin ke dalam dirinya sendiri atau subfoldernya
+    const exclude = new Set();
+    for (const x of list) if (x.k === 'folder') { exclude.add(x.id); desc(x.id).forEach((d) => d.k === 'folder' && exclude.add(d.id)); }
+    folderPicker({
+      title: list.length > 1 ? `Salin ${list.length} item ke` : `Salin "${list[0].n}" ke`,
+      exclude, initial: pid(list[0]), ok: 'Salin di sini',
+      onOk: (dest) => copyItems(list, dest),
+    });
+  }
+  /** Salin isi folder secara berurutan: folder dibuat ulang, file disalin tanpa unggah ulang. Mengembalikan jumlah file. */
+  async function copyTree(folder, dest, used) {
+    const nf = await tg.createFolder(uniqueName(used, folder.n, true), dest);
+    items.set(nf.id, nf);
+    treeC = null;
+    let n = 0;
+    const kids = [...items.values()].filter((x) => pid(x) === folder.id && !x.t && !x.vh);
+    const inner = new Set();
+    for (const ch of kids) {
+      if (ch.k === 'folder') n += await copyTree(ch, nf.id, inner);
+      else if (!ch.broken) {
+        const r = await tg.copyFile(ch.id, uniqueName(inner, ch.n), nf.id);
+        items.set(r.id, r);
+        n++;
+      }
+    }
+    treeC = null;
+    return n;
+  }
+  /**
+   * Salin file (tanpa unggah ulang: Telegram memakai dokumen yang sama). Tanpa tujuan: di folder yang sama dengan
+   * nama "Salinan ...". Dengan tujuan lain: nama tetap kalau belum dipakai di sana, folder ikut disalin isinya.
+   */
+  async function copyItems(list, to = null) {
+    if (to != null) {
+      list = list.filter((x) => !x.t && (x.k === 'folder' || !x.broken));
+      const used = namesIn(to);
+      let ok = 0, files = 0, fail = null;
+      toast(list.length > 1 ? `Menyalin ${list.length} item…` : `Menyalin "${list[0]?.n}"…`);
+      for (const it of list) {
+        try {
+          if (it.k === 'folder') files += await copyTree(it, to, used);
+          else {
+            const same = pid(it) === to;
+            const r = await tg.copyFile(it.id, same ? copyName(used, it.n) : uniqueName(used, it.n), to);
+            if (same) used.add(r.n.toLowerCase());
+            items.set(r.id, r);
+            treeC = null;
+            files++;
+          }
+          ok++;
+        } catch (e) { console.error(e); fail = e; }
+      }
+      treeC = null;
+      render();
+      const where = to === 'root' ? 'Drive Saya' : items.get(to)?.n || 'folder';
+      if (fail) toast(`${ok} disalin, ${list.length - ok} gagal: ${tg.errText(fail)}`);
+      else toast(`${list.length > 1 || files > 1 ? `${ok} item` : `"${list[0].n}"`} disalin ke ${where}`, 'Buka', () => {
+        const f = items.get(to);
+        if (f) return openItem(f);
+        Object.assign(st, { tab: 'home', folder: 'root', q: '' });
+        $('#q').value = ''; $('#qx').hidden = true;
+        render(); scrollTo(0, 0);
+      });
+      return;
+    }
     list = list.filter((x) => x.k === 'file' && !x.broken && !x.t);
     if (!list.length) return toast('Hanya file yang bisa disalin');
     toast(list.length > 1 ? `Menyalin ${list.length} file…` : `Menyalin "${list[0].n}"…`);
