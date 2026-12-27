@@ -8,7 +8,7 @@
 import crypto from 'node:crypto';
 import { Readable, pipeline } from 'node:stream';
 import { sameKey } from './transfer.js';
-import { sigEncode, expired } from '../server/sharelink.js';
+import { sigEncode, expired, dispo } from '../server/sharelink.js';
 import {
   SITE_SIG, decodeSite, parseManifest, resolve, listDir, typeOf, isHtml, cacheHeaders, SANDBOX_CSP, withBase, SITE_MAX_FILE,
 } from '../server/site.js';
@@ -188,10 +188,10 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   let type = typeOf(path);
   if (!site && safeInline(type) && req.query?.unduh) {
     // Tombol Unduh di halaman folder: foto/video/PDF juga bisa disimpan, bukan cuma dibuka di tab
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`);
+    res.setHeader('Content-Disposition', dispo(path.split('/').pop(), false));
   } else if (!site && !safeInline(type)) {
     // Mode folder: hanya jenis aman yang ditampilkan, sisanya diunduh
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.split('/').pop())}`);
+    res.setHeader('Content-Disposition', dispo(path.split('/').pop(), false));
     type = 'application/octet-stream';
   }
   res.statusCode = up.status === 206 ? 206 : status;

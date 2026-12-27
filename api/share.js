@@ -70,7 +70,10 @@ export function fmtSize(b) {
   const u = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
   while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
-  return `${b >= 10 || i === 0 ? Math.round(b) : b.toFixed(1).replace('.', ',')} ${u[i]}`;
+  // Bulatkan dulu baru tentukan satuannya: dulu 1.048.500 byte tampil "1024 KB" dan 10.485.000 byte "10,0 MB"
+  let r = b >= 10 || i === 0 ? Math.round(b) : Math.round(b * 10) / 10;
+  if (r >= 1024 && i < u.length - 1) { r = 1; i++; }
+  return `${r >= 10 || i === 0 ? Math.round(r) : r.toFixed(1).replace('.', ',')} ${u[i]}`;
 }
 
 function page(title, body, head = '') {

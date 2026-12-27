@@ -53,9 +53,12 @@ export const botChatId = (id) => `-100${String(id).replace(/^-100/, '')}`;
 
 /** Nama file untuk header Content-Disposition (ASCII + versi UTF-8). */
 export function dispo(name, inline) {
-  const n = String(name || 'file').replace(/[\r\n"\\]/g, '_');
-  const ascii = n.replace(/[^\x20-\x7e]/g, '_');
-  return `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(n)}`;
+  // Tanda kutip dan garis miring terbalik hanya perlu diganti di versi ASCII yang berkutip. Dulu versi UTF-8 ikut
+  // diganti, jadi 'Lagu "Baru".mp3' tersimpan sebagai 'Lagu _Baru_.mp3'.
+  const n = String(name || 'file').replace(/[\r\n]/g, '_');
+  const ascii = n.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const enc = encodeURIComponent(n).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${enc}`;
 }
 
 /** Link sudah lewat batas waktunya? */

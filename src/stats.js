@@ -63,7 +63,7 @@ export function findDupes(list, alive) {
   const out = [];
   for (const items of m.values()) {
     if (items.length < 2) continue;
-    const score = (x) => (x.st ? 0 : 1) * 4 + (dupeName(x.n) === x.n.toLowerCase() ? 0 : 1) * 2;
+    const score = (x) => (x.st ? 0 : 1) * 4 + (dupeName(x.n) === String(x.n || '').toLowerCase() ? 0 : 1) * 2;
     items.sort((a, b) => score(a) - score(b) || (a.c || a.e || 0) - (b.c || b.e || 0));
     out.push({ size: items[0].s, items, keep: items[0], extra: items.slice(1) });
   }
