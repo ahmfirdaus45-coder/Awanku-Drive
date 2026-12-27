@@ -61,7 +61,8 @@ export function openNote({ ov, showOv, close, title, name = null, text = '', onS
   ov.querySelector('#dc').onclick = cancel;
   const save = () => {
     const v = t.value;
-    if (!v.trim() && !text) return t.focus();
+    // Isi kosong tidak bisa disimpan (Telegram menolak file 0 byte); dulu jadi upload gagal yang terus diulang
+    if (!v.trim()) return t.focus();
     const n = nn ? noteName(nn.value.trim() || nameFromText(v)) : null;
     close();
     onSave(n, v);
