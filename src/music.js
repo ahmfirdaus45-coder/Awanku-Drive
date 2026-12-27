@@ -159,12 +159,15 @@ export function initMusic(d) {
   }
 
   function show(on) {
+    // Pemutar layar penuh ditutup: fokus pindah ke pemutar mini, bukan hilang ke balik daftar
+    const back = !on && open && sheet.contains(document.activeElement);
     open = on;
     sheet.hidden = !on;
     mini.hidden = on || !it;
     root.classList.toggle('has-mini', !mini.hidden);
     root.classList.toggle('mus-open', on);
     if (on) sheet.focus({ preventScroll: true });
+    else if (back) (mini.hidden ? null : mini.querySelector('.mini-open'))?.focus({ preventScroll: true });
     d.onChange?.();
   }
 

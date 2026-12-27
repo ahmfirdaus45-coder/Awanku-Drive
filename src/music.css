@@ -122,7 +122,7 @@
 /* tempat untuk pemutar mini: tombol Baru, panel transfer, notifikasi, dan isi halaman naik sedikit */
 @media (max-width:899px){
   html.has-mini .fab{bottom:calc(156px + var(--sb))!important}
-  html.has-mini.has-up .fab{bottom:calc(160px + var(--sb) + var(--upH,0px))!important}
+  html.has-mini .has-up .fab{bottom:calc(160px + var(--sb) + var(--upH,0px))!important}
   html.has-mini .up{bottom:calc(140px + var(--sb))!important}
   html.has-mini .toast{bottom:calc(220px + var(--sb) + var(--upH,0px))!important}
   html.has-mini main.wrap{padding-bottom:calc(236px + var(--sb) + var(--upH,0px))!important}
