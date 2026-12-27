@@ -368,6 +368,8 @@ export function startDrive(root, { onLogout }) {
       : it.k === 'folder' ? `${kidText(it.id)} · ${day(it.e)}` : it.broken ? 'Upload belum selesai' : `${fmt(it.s)} · ${day(it.e)}`;
     // Berbintang & hasil pencarian: tunjukkan foldernya, karena isinya datang dari mana saja (seperti Google Drive)
     if ((st.tab === 'star' || st.q) && !(st.tab === 'trash' && it.t)) sub += ` · ${where(it)}`;
+    // Sampah: tunjukkan asal item (seperti "Lokasi asal" di Google Drive/OneDrive)
+    else if (st.tab === 'trash' && it.t) sub += ` · dari ${where(it)}`;
     const offB = it.k === 'file' && !it.t && offlineSupported && isOffline(it.id) ? `<span class="offi" title="Tersedia offline" aria-label="Tersedia offline">${ic('offline')}</span>` : '';
     const stI = it.st ? ic('star', 'stari') : '';
     const star = stI + offB;
@@ -1299,17 +1301,25 @@ export function startDrive(root, { onLogout }) {
   }
   /** Item beserta seluruh isi foldernya (tanpa dobel). */
   function withDesc(list) { return purgeSet(items, list, desc); }
+  let purging = false;
   async function purge(list) {
+    // Hapus ribuan item bisa lama: ketukan kedua selama berjalan dulu mengirim hapus ulang lalu "Gagal menghapus"
+    if (purging) return toast('Masih menghapus, tunggu sebentar');
     const all = withDesc(list);
-    await act(async () => {
-      await tg.deleteItems(all);
-      all.forEach((it) => items.delete(it.id));
-      dropIndex(all.map((it) => it.id));
-      forgetOffline(all.map((it) => it.id));
-      // Link yang pernah dibagikan untuk file ini ikut mati
-      const links = await stopSharesOf(all.map((it) => it.id));
-      toast(`${all.length} item dihapus permanen${links ? `, ${links} link bagikan ikut dihentikan` : ''}`);
-    }, 'Gagal menghapus');
+    purging = true;
+    if (all.length > 20) toast(`Menghapus ${all.length} item…`);
+    try {
+      await act(async () => {
+        await tg.deleteItems(all);
+        all.forEach((it) => items.delete(it.id));
+        dropIndex(all.map((it) => it.id));
+        forgetOffline(all.map((it) => it.id));
+        // Link yang pernah dibagikan untuk file ini ikut mati. Kalau gagal, hapusnya tetap berhasil (bukan "Gagal menghapus")
+        let links = 0;
+        try { links = await stopSharesOf(all.map((it) => it.id)); } catch (e) { console.error(e); }
+        toast(`${all.length} item dihapus permanen${links ? `, ${links} link bagikan ikut dihentikan` : ''}`);
+      }, 'Gagal menghapus');
+    } finally { purging = false; }
   }
   function emptyTrash() {
     const L = [...items.values()].filter((it) => it.t && !par(it)?.t);
@@ -1370,7 +1380,8 @@ export function startDrive(root, { onLogout }) {
     toast(text, 'Urungkan', async () => {
       const r = await bulk(okL.filter((it) => items.has(it.id)), (it) => {
         const b = back.get(it.id);
-        const to = b.p === 'root' || (items.get(b.p) && !items.get(b.p).t) ? b.p : 'root';
+        // Folder asal (atau folder di atasnya) sudah dibuang ke sampah: kembalikan ke Drive Saya, bukan ke folder tak terlihat
+        const to = b.p === 'root' || (items.has(b.p) && alive(items.get(b.p))) ? b.p : 'root';
         const n = uniqueName(namesIn(to, it.id), b.n, it.k === 'folder');
         return tg.editMeta(it, n === it.n ? { p: to } : { p: to, n }).then(() => moveVersions(it, to));
       }, { keep: true });
