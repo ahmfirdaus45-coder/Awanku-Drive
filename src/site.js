@@ -5,7 +5,7 @@
 // "Perbarui" hanya menyalin file yang berubah, alamatnya tetap sama. Lihat server/site.js dan api/site.js.
 import * as tg from './tg.js';
 import { transferKey, serverBase } from './pindah.js';
-import { shareCfg, copy, sendOut, ext } from './sharelink.js';
+import { shareCfg, copy, sendOut, ext, pwTag, pwField, readPw } from './sharelink.js';
 import { botChatId } from '../server/sharelink.js';
 import { encodeSite, SITE_SIG, SITE_MAX_FILE, SITE_MAX_FILES, planPublish, pickFiles } from '../server/site.js';
 import { esc, ic, fmt } from './ui.js';
@@ -48,7 +48,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
  * Terbitkan atau perbarui. files: [{ id, path, s, e }] (sudah disaring yang bisa).
  * onStep(teks) untuk progres. Hasil: rekaman situs.
  */
-export async function publish(folder, files, md, prev, onStep = () => {}) {
+export async function publish(folder, files, md, prev, onStep = () => {}, pw = '') {
   const key = prev?.key || shareCfg().bot;
   if (!key) throw new Error('Channel bot bagikan belum dipilih.');
   if (!transferKey()) throw new Error('Kunci pemindahan belum ada. Atur dulu di Tambah dari link > Pengaturan server.');
@@ -86,9 +86,11 @@ export async function publish(folder, files, md, prev, onStep = () => {}) {
     const m = await tg.publishManifest(key, JSON.stringify(man), prev?.m || 0);
     if (prev?.m && m !== prev.m) plan.drop.push(prev.m);
     if (plan.drop.length) tg.unshare(key, plan.drop).catch(() => {});
-    const payload = encodeSite({ c, m });
+    // Sandi: tag-nya ikut isi alamat (sandi sendiri tidak disimpan). Saat diperbarui, sandi lama tetap dipakai.
+    const p = prev ? prev.p || '' : pw ? await pwTag(pw) : '';
+    const payload = encodeSite({ c, m, p });
     const url = `${serverBase}/w/${payload}.${await sign(payload, transferKey())}/`;
-    const rec = { fid: folder.id, n: folder.n, md, key, c, m, files: map, url, at: prev?.at || Date.now(), up: Date.now(), miss: miss.length };
+    const rec = { fid: folder.id, n: folder.n, md, key, c, m, files: map, url, at: prev?.at || Date.now(), up: Date.now(), miss: miss.length, ...(p ? { p } : {}) };
     save(rec);
     return rec;
   } catch (e) {
@@ -125,6 +127,7 @@ export function openSite(folder, all, h) {
   const { ov, showOv, toast } = h;
   let md = siteOf(folder.id)?.md || (all.some((f) => /^index\.html?$/i.test(f.path)) ? 'site' : 'list');
   let busy = '';
+  let pwv = ''; // sandi halaman (opsional, tidak disimpan)
   const tok = `site${Date.now()}${Math.random()}`; // dialog folder lain tidak ikut tertimpa
   const paint = () => {
     ov.dataset.dlg = tok;
@@ -142,12 +145,12 @@ export function openSite(folder, all, h) {
       <p class="sn"><b>${esc(folder.n)}</b> · ${ok.length} file · ${esc(fmt(bytes))}</p>
       ${busy ? `<div class="sbusy"><span class="spin"></span>${esc(busy)}</div>` : rec ? `
         <div class="sdone">
-          <p>${rec.md === 'site' ? 'Situs aktif. Siapa pun yang punya alamat ini bisa membukanya.' : 'Halaman folder aktif. Siapa pun yang punya link bisa melihat dan mengunduh isinya.'}</p>
+          <p>${rec.p ? `${rec.md === 'site' ? 'Situs' : 'Halaman folder'} aktif dan bersandi. Yang membuka alamat ini perlu sandinya.` : rec.md === 'site' ? 'Situs aktif. Siapa pun yang punya alamat ini bisa membukanya.' : 'Halaman folder aktif. Siapa pun yang punya link bisa melihat dan mengunduh isinya.'}</p>
           <div class="slink"><input readonly value="${esc(rec.url)}" aria-label="Alamat"><button class="btn" data-a="cp">Salin</button></div>
           <div class="srowb"><button class="btn p" data-a="send">${ic('link')}Kirim link</button><button class="btn" data-a="open">Buka</button></div>
-          <div class="sstat"><span><b>${Object.keys(rec.files || {}).length}</b>file</span><span><b>${esc(ago(rec.up))}</b>diperbarui</span><span><b>${rec.md === 'site' ? 'Situs' : 'Folder'}</b>mode</span></div>
+          <div class="sstat"><span><b>${Object.keys(rec.files || {}).length}</b>file</span><span><b>${esc(ago(rec.up))}</b>diperbarui</span><span><b>${rec.md === 'site' ? 'Situs' : 'Folder'}</b>${rec.p ? 'bersandi' : 'mode'}</span></div>
           ${rec.miss ? `<p class="swarn">${ic('warn')}<span>${rec.miss} file belum bisa dibaca server dan tidak ikut. Ketuk Perbarui untuk mencoba lagi.</span></p>` : ''}
-          <p class="sm">Ubah atau tambah file di folder ini, lalu ketuk Perbarui. Hanya file yang berubah yang disalin, alamatnya tetap sama. Halaman bisa telat sampai 2 menit karena disimpan sebentar di jaringan server (CDN).</p>
+          <p class="sm">Ubah atau tambah file di folder ini, lalu ketuk Perbarui. Hanya file yang berubah yang disalin, alamat${rec.p ? ' dan sandinya' : 'nya'} tetap sama.${rec.p ? ' Untuk mengganti sandi, berhenti publikasikan lalu terbitkan lagi dengan sandi baru.' : ''} Halaman bisa telat sampai 2 menit karena disimpan sebentar di jaringan server (CDN).</p>
           <div class="srowb"><button class="btn" data-a="up" ${ready ? '' : 'disabled'}>${ic('restore')}Perbarui isi</button><button class="btn bad" data-a="stop">Berhenti publikasikan</button></div>
         </div>` : `
         <div class="ssec">Pilih jenis</div>
@@ -161,6 +164,8 @@ export function openSite(folder, all, h) {
         </button>
         ${skip ? `<p class="swarn">${ic('warn')}<span>${skip} file tidak ikut${big ? ` (${big} lebih dari 20 MB, batas file lewat bot Telegram)` : ''}.</span></p>` : ''}
         ${ready ? '' : `<p class="swarn">${ic('warn')}<span>Butuh link privat lewat bot dulu (bot + channel privat + kunci pemindahan).</span></p><button class="lnk" data-a="set">Atur bot bagikan</button>`}
+        ${pwField(pwv)}
+        <p class="sm">Isi sandi kalau halaman ini cuma untuk orang tertentu. Sandinya tidak disimpan di mana pun, jadi catat sendiri.</p>
         <p class="sm">Isi folder disalin ke channel bot bagikan (tidak diunggah ulang). File di Drive tidak berubah. Halaman situs berjalan terpisah dari aplikasi, jadi tidak bisa membaca data Drive-mu.</p>
         <div class="srowb"><button class="btn p" data-a="go" ${ready && ok.length && (md === 'list' || hasIndex) ? '' : 'disabled'}>${ic('globe')}Terbitkan</button></div>`}
     </div>`;
@@ -172,6 +177,8 @@ export function openSite(folder, all, h) {
     if (q('[data-a="cp"]')) q('[data-a="cp"]').onclick = () => copy(rec.url, toast);
     if (q('[data-a="send"]')) q('[data-a="send"]').onclick = () => sendOut(rec.url, folder.n, toast);
     if (q('[data-a="open"]')) q('[data-a="open"]').onclick = () => ext(rec.url);
+    const pwi = q('[data-a="pw"]');
+    if (pwi) pwi.oninput = () => { pwv = pwi.value; };
     if (q('[data-a="go"]')) q('[data-a="go"]').onclick = () => run(null);
     if (q('[data-a="up"]')) q('[data-a="up"]').onclick = () => run(rec);
     if (q('[data-a="stop"]')) q('[data-a="stop"]').onclick = () => {
@@ -188,10 +195,13 @@ export function openSite(folder, all, h) {
   };
   const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr.site');
   async function run(prev) {
+    const pw = prev ? '' : readPw(pwv, toast);
+    if (pw == null) return;
     busy = prev ? 'Memeriksa perubahan…' : 'Menyiapkan…';
     paint();
     try {
-      const rec = await publish(folder, all.filter((f) => f.ok), prev?.md || md, prev, (t) => { busy = t; if (live()) paint(); });
+      const rec = await publish(folder, all.filter((f) => f.ok), prev?.md || md, prev, (t) => { busy = t; if (live()) paint(); }, pw);
+      pwv = '';
       toast(prev ? 'Isi diperbarui' : rec.md === 'site' ? 'Situs sudah terbit' : 'Halaman folder sudah terbit');
     } catch (e) {
       console.error(e);

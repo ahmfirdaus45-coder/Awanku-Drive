@@ -25,9 +25,10 @@ const unb64u = (t) => {
 };
 
 /** { c: '-100…', m: id pesan manifest } -> payload */
-export function encodeSite({ c, m, x }) {
+export function encodeSite({ c, m, x, p }) {
   const o = { c: String(c), m: Number(m) };
   if (x) o.x = Math.floor(Number(x));
+  if (p) o.p = String(p); // tag sandi (pwlink.js)
   return b64u(new TextEncoder().encode(JSON.stringify(o)));
 }
 export function decodeSite(p) {
@@ -37,6 +38,7 @@ export function decodeSite(p) {
     if (!/^-100\d{5,20}$/.test(String(o.c)) || !Number.isInteger(o.m) || o.m <= 0) return null;
     const r = { c: String(o.c), m: o.m };
     if (Number.isFinite(o.x) && o.x > 0) r.x = o.x;
+    if (typeof o.p === 'string' && /^[\w-]{16}$/.test(o.p)) r.p = o.p;
     return r;
   } catch {
     return null;

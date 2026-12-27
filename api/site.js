@@ -15,6 +15,7 @@ import {
 import { safeInline, fmtSize, isBusy, tgCall, fetchFile } from './share.js';
 import { textLike, previewText } from '../server/pubzip.js';
 import { PUB_CSS, PUB_JS, LIGHTBOX, jsonTag, zipList } from '../server/pubpage.js';
+import { pwGate } from '../server/pwgate.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
 const KEY = () => process.env.AWK_TRANSFER_KEY || '';
@@ -329,6 +330,13 @@ export default async function handler(req, res) {
   if (!info || !BOT()) return notFound(res);
   if (expired(info)) return notFound(res, 'Masa berlaku alamat ini sudah habis.');
   const raw = String(q.p || '');
+  if (info.p) {
+    // Link bersandi: tanya sandi dulu, dan semua jawaban (halaman, file) tidak disimpan CDN
+    const back = `/w/${tok}/${raw ? encPath(raw.replace(/^\/+/, '')) : ''}`;
+    if (!(await pwGate(req, res, { payload: tok.split('.')[0], tag: info.p, key: KEY(), back, path: `/w/${tok}`, page: (c, t, b) => send(res, c, shell(t, b)) }))) return;
+    const set = res.setHeader.bind(res);
+    res.setHeader = (k, v) => (/^(cdn-)?cache-control$/i.test(k) ? set(k, /^cdn/i.test(k) ? 'no-store' : 'private, no-store') : set(k, v));
+  }
   try {
     const man = await manifest(info);
     if (man === BUSY) return busyPage(res);

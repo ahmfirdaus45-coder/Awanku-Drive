@@ -14,6 +14,7 @@ import { Readable, pipeline } from 'node:stream';
 import { decodePayload, splitToken, sigText, sigEncode, BOT_MAX, dispo, expired } from '../server/sharelink.js';
 import { sameKey } from './transfer.js';
 import { textLike, previewText } from '../server/pubzip.js';
+import { pwGate } from '../server/pwgate.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
 const KEY = () => process.env.AWK_TRANSFER_KEY || '';
@@ -227,6 +228,11 @@ export default async function handler(req, res) {
   if (!info) return gone(res);
   if (expired(info)) return gone(res, 'Masa berlaku link ini sudah habis. Minta link baru ke pemiliknya.');
   if (!BOT()) return gone(res, 'Link bot belum aktif di server.');
+  if (info.p) {
+    const back = `/s/${encodeURIComponent(tok)}${q.dl === 'unduh' || q.dl === 'lihat' ? `/${q.dl}` : ''}`;
+    const ok = await pwGate(req, res, { payload: splitToken(tok).payload, tag: info.p, key: KEY(), back, path: `/s/${encodeURIComponent(tok)}`, page: (c, t, b) => sendPage(res, c, t, b) });
+    if (!ok) return;
+  }
   try {
     if (q.dl) return await stream(req, res, info, tok, q.dl === 'lihat');
   } catch (e) {
@@ -260,7 +266,7 @@ export default async function handler(req, res) {
   // PDF dan video yang tidak bisa dipratinjau di sini tetap bisa dibuka di tab browser (seperti Google Drive)
   const view = !pv && !txt && safeInline(t) ? `<a class="b s" href="${base}/lihat" target="_blank" rel="noopener">Lihat di browser</a>` : '';
   const k = ext(info.n);
-  const meta = [fmtSize(info.s), info.x ? `berlaku sampai ${until(info.x)} WIB` : ''].filter(Boolean).join(' · ');
+  const meta = [fmtSize(info.s), info.x ? `berlaku sampai ${until(info.x)} WIB` : '', info.p ? 'bersandi' : ''].filter(Boolean).join(' · ');
   // Pratinjau link saat dikirim lewat WhatsApp/Telegram: nama, ukuran, dan gambarnya (kalau foto)
   const o = origin(req);
   const og = `<meta property="og:title" content="${esc(info.n)}"><meta property="og:description" content="${esc([k, fmtSize(info.s), 'Awanku Drive'].filter(Boolean).join(' · '))}"><meta property="og:type" content="website">`
