@@ -5,3 +5,5 @@
   minta dirilis sekarang.
 - Jangan ubah `git.deploymentEnabled` di `vercel.json` dengan tangan; nilainya diatur workflow itu.
 - Branch dan Pull Request sengaja tidak punya pratinjau Vercel.
+- Gemini memeriksa tiap Pull Request (check `gemini`, aturannya di `GEMINI.md`). Sebelum merge, tunggu check itu selesai lalu
+  baca komentarnya. Temuan yang benar diperbaiki, yang keliru diabaikan. Kalau jatahnya habis, merge tetap boleh.
