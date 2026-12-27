@@ -84,3 +84,6 @@
 /* Foto terpilih menyusut sedikit dengan sudut membulat, seperti Google Foto */
 .ptile .thumb img{transition:transform .16s ease,border-radius .16s ease}
 .ptile.sel .thumb img{transform:scale(.88);border-radius:10px}
+/* Nama folder yang dibuka di jalur lokasi: bisa diketuk untuk menu folder */
+.crumbs button.cur{display:inline-flex;align-items:center;gap:2px}
+.crumbs button.cur svg.crm{width:16px;height:16px;opacity:.7}
