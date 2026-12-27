@@ -87,3 +87,28 @@
 /* Nama folder yang dibuka di jalur lokasi: bisa diketuk untuk menu folder */
 .crumbs button.cur{display:inline-flex;align-items:center;gap:2px}
 .crumbs button.cur svg.crm{width:16px;height:16px;opacity:.7}
+
+/* Pilih folder tujuan: satu tingkat per layar (Pindahkan, Salin ke, Simpan ke) */
+.fpk{display:flex;flex-direction:column;max-height:min(86vh,720px)}
+.fpk .fph{display:flex;align-items:center;gap:6px;margin:0 0 8px;min-width:0}
+.fpk .fph .ib[aria-disabled="true"]{opacity:.35;pointer-events:none}
+.fpk .fpc{display:flex;align-items:center;gap:2px;flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font-size:14px;scrollbar-width:none}
+.fpk .fpc::-webkit-scrollbar{display:none}
+.fpk .fpc button{border:0;background:none;color:var(--mut);padding:6px 6px;border-radius:8px;font:inherit;cursor:pointer;flex:none}
+.fpk .fpc button:hover{background:var(--zone);color:var(--ink)}
+.fpk .fpc b{padding:6px 6px;flex:none;color:var(--ink)}
+.fpk .fpc svg{width:14px;height:14px;color:var(--mut);flex:none}
+.fpk .fps{margin:0 0 8px}
+.fpk .fpl{flex:1;min-height:120px;max-height:none}
+.fpk .fprow{min-height:52px}
+.fpk .fpn{display:flex;flex-direction:column;flex:1;min-width:0}
+.fpk .fpn b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fpk .fpn small{color:var(--mut);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fpk .fpgo{width:18px;height:18px;color:var(--mut);flex:none}
+.fpk .fpsec{font-size:12px;font-weight:600;color:var(--mut);padding:10px 12px 4px;text-transform:uppercase;letter-spacing:.04em}
+.fpk .fpe{color:var(--mut);font-size:14px;padding:18px 12px;margin:0}
+.fpk .fpnew{display:flex;gap:8px;margin:8px 0 0}
+.fpk .fpnew input{flex:1;min-width:0}
+.fpk .fpb{align-items:center;flex-wrap:wrap}
+.fpk .fpb .fsp{flex:1}
+.fpk .fpb #fpn svg{width:16px;height:16px}
