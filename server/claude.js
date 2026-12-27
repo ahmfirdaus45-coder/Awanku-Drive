@@ -17,13 +17,13 @@ import { plan, claudeWaiting } from './subs.js';
 const VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov|ts|m2ts|wmv|flv)$/i;
 
 /** Pemeriksa kategori: video yang salah satu folder di atasnya bernama seperti `pola` (bawaan: anime atau movie). */
-export function categoryOf(drive, pattern = /anime|movie/i) {
+export function categoryOf(drive, pattern = /anime|movie/i, skip = /hentai/i) {
   const cache = new Map();
   const up = (id, depth = 0) => {
     if (!id || id === 'root' || depth > 30) return false;
     if (cache.has(id)) return cache.get(id);
     const d = drive.folders.get(id);
-    const r = !!d && ((pattern.test(d.n || '') && !/hentai/i.test(d.n || '')) || up(d.p, depth + 1));
+    const r = !!d && ((pattern.test(d.n || '') && !skip?.test(d.n || '')) || up(d.p, depth + 1));
     cache.set(id, r);
     return r;
   };

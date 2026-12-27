@@ -21,6 +21,7 @@ import { readImageSub } from './imgsub.js';
 import { readHardsub, hardsubName } from './hardsub.js';
 import { toolsReady } from './tools.js';
 import { mkvTracks, hasIndoText } from '../src/mkvsub.js';
+import { cueTexts, guessLang } from '../src/subtr.js';
 export { makeGemini } from '../api/_gemini.js';
 
 const { Api } = tg;
@@ -34,9 +35,10 @@ const asItem = (f) => ({ id: f.id, n: f.n, k: 'file', s: f.s, t: f.t, broken: f.
 
 /**
  * Daftar pekerjaan: video yang belum punya subtitel Indonesia, urut per folder & nama.
+ * offline(f): video yang boleh memakai penerjemah cadangan, jadi yang berkali-kali gagal di Gemini tetap ikut.
  * Hasil [{ f, subs }]: subs = subtitel terpisah yang ditemukan (bisa kosong -> coba subtitel bawaan MKV/MP4).
  */
-export function plan(files) {
+export function plan(files, offline = () => false) {
   const live = files.filter((f) => !f.broken && !f.t && f.n);
   const byParent = new Map();
   for (const f of live) { const l = byParent.get(f.p) || []; l.push(asItem(f)); byParent.set(f.p, l); }
@@ -46,7 +48,7 @@ export function plan(files) {
     const subs = findSubs(asItem(f), byParent.get(f.p) || []);
     if (subs.some((s) => s.lang === 'id')) continue;
     if (!subs.length && (!EMBED.test(f.n) || (f.meta?.sb && !rescan(f)))) continue;
-    if ((f.meta?.tf || 0) >= TEXT_TRIES) continue;
+    if ((f.meta?.tf || 0) >= TEXT_TRIES && !(offline(f) && (f.meta?.of || 0) < TEXT_TRIES)) continue;
     if (claudeWaiting(f)) continue; // menunggu diterjemahkan Claude (server/claude.js)
     if (subs.length && f.meta?.sb === 2) continue; // subtitel terpisahnya sudah dicek: bukan bahasa asing / kosong
     out.push({ f, subs });
@@ -252,13 +254,31 @@ export async function readText(drive, f) {
  * kalau translate.ocr ada (Gemini), subtitel gambar juga dibaca. Hasil { done, none, failed, left, stopped, img }.
  * Berhenti lebih awal kalau penerjemah menolak (mis. jatah habis).
  */
-export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, hsShare = HS_SHARE, onStatus, claudeOnly = () => false, scope = () => true, hardsub = () => false, dlLanes = null }) {
+export async function translateAll(drive, { budget, translate, log = console.log, signal, gap = 2500, work = '/tmp/awk/subtitle', batch, imgShare = IMG_SHARE, hsShare = HS_SHARE, onStatus, claudeOnly = () => false, scope = () => true, hardsub = () => false, dlLanes = null, offline = null, offlineFor = () => false }) {
   const t0 = Date.now();
   const left = () => budget - (Date.now() - t0);
   const ocrOn = typeof translate.ocr === 'function';
   // Hanya video di dalam wilayah yang dipilih (folder AniDrive); subtitel di sebelahnya ada di folder yang sama
   const pool = () => [...drive.files.values()].filter(scope);
-  const jobs = plan(pool());
+  const canOff = (f) => !!offline && offlineFor(f);
+  // Gemini tetap dicoba lebih dulu. Yang ditolaknya (jawaban kosong/tidak cocok) atau sudah berkali-kali gagal diterjemahkan
+  // penerjemah cadangan di server sendiri, kalau kategorinya dipilih dan sumbernya bahasa Inggris.
+  const toIndo = async (f, src) => {
+    const title = f.n.replace(/\.[^.]+$/, '');
+    const o = { title, onProg: prog(f.n, 'terjemah') };
+    const spare = canOff(f) && guessLang(cueTexts(src.text, src.ext)) === 'en';
+    if (!spare || (f.meta?.tf || 0) < TEXT_TRIES) {
+      try { return await translateCues(src, translate, { ...o, ...(batch ? { size: batch } : {}) }); } catch (e) {
+        if (!spare || !/tidak cocok/.test(e.message)) throw e;
+      }
+    }
+    // Satu kiriman untuk seluruh isi: modelnya cukup dimuat sekali
+    const text = await translateCues(src, offline, { ...o, size: 1e6 });
+    spareN++;
+    return text;
+  };
+  let spareN = 0;
+  const jobs = plan(pool(), canOff);
   const imgCount = ocrOn ? planImages(pool()).filter((f) => !claudeOnly(f)).length : 0;
   const hsCount = ocrOn ? planHardsub(pool(), hardsub).length : 0;
   // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir
@@ -289,7 +309,8 @@ export async function translateAll(drive, { budget, translate, log = console.log
     if (Date.now() - t0 > textBudget || signal?.aborted) break;
     const { f, subs } = jobs[k];
     // Penerjemah sudah menolak (jatah habis): sisanya hanya MKV/MP4 yang subtitelnya sudah Indonesia, itu tidak perlu penerjemah
-    if (stopped && (subs.length || !EMBED.test(f.n))) { wait++; continue; }
+    const direct = canOff(f) && (f.meta?.tf || 0) >= TEXT_TRIES; // langsung ke penerjemah cadangan, tidak perlu Gemini
+    if (stopped && !direct && (subs.length || !EMBED.test(f.n))) { wait++; continue; }
     tell({ cur: { n: f.n, ph: 'cek' } });
     try {
       // Hasilnya sudah ada di folder itu walau tidak dikenali dari namanya: tandai, jangan baca videonya lagi. Dulu video
@@ -307,7 +328,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       } else {
         // Cek ulang MKV lama: cukup lihat daftar treknya; kalau tidak ada trek Indonesia, tidak perlu dibaca lagi
         if (rescan(f) && !hasIndoText(await mkvTracks(telegramReader(drive, f), f.s, { signal }))) { await drive.setMeta(f, { sv: 2 }); step('none', f.n); continue; }
-        src = await embeddedText(f.n, telegramReader(drive, f), f.s, { signal, indoOnly: !!stopped });
+        src = await embeddedText(f.n, telegramReader(drive, f), f.s, { signal, indoOnly: !!stopped && !direct });
         if (src === undefined) { wait++; await sleep(gap); continue; }
         if (!src) { await drive.setMeta(f, { sb: 1, sv: 2 }); none++; step('none', f.n); log(`Subtitle: tidak ada subtitle teks di ${samar(f.n)}`); await sleep(gap); continue; }
       }
@@ -316,7 +337,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       // Kategori yang dikerjakan Claude (Anime): yang sudah Indonesia tetap dikeluarkan di sini (tanpa penerjemah),
       // yang perlu diterjemahkan ditandai antre untuk Claude (server/claude.js)
       if (!src.indo && claudeOnly(f) && !f.meta?.cq) { await drive.setMeta(f, { cq: Date.now() }); step('none', f.n); log(`Subtitle: ${samar(f.n)} diantrekan untuk Claude`); await sleep(gap); continue; }
-      const text = src.indo ? keepFile(src) : await translateCues(src, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
+      const text = src.indo ? keepFile(src) : await toIndo(f, src);
       await upload(f, name, src.ext, text);
       done++;
       step('done', f.n);
@@ -327,6 +348,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
       failed++;
       if (!e.stop) step('failed', f.n);
       if (/tidak cocok/.test(e.message)) await drive.setMeta(f, { tf: (f.meta?.tf || 0) + 1 }).catch(() => {});
+      else if (direct && !e.stop && !e.setup) await drive.setMeta(f, { of: (f.meta?.of || 0) + 1 }).catch(() => {});
       log(`Subtitle gagal untuk ${samar(f.n)}: ${e.errorMessage || e.message}`);
       if (e.stop) { stopped = e.message; wait++; } // penerjemah menolak: lanjut hanya untuk yang tidak perlu diterjemahkan
     }
@@ -355,7 +377,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
         }
         const text = r.lang === 'id'
           ? buildFile(r.text, 'srt', []) // sudah bahasa Indonesia: cukup dikeluarkan, tidak diterjemahkan ulang
-          : await translateCues({ text: r.text, ext: 'srt' }, translate, { title: f.n.replace(/\.[^.]+$/, ''), onProg: prog(f.n, 'terjemah'), ...(batch ? { size: batch } : {}) });
+          : await toIndo(f, { text: r.text, ext: 'srt' });
         await upload(f, name, 'srt', text);
         await drive.setMeta(f, { si: 2 }).catch(() => {});
         img.done++;
@@ -422,7 +444,7 @@ export async function translateAll(drive, { budget, translate, log = console.log
   await fs.rm(work, { recursive: true, force: true });
   const rest = jobs.length - k + wait + img.left + hs.left;
   tell({ ...countSubs(pool()), st: rest > 0 ? 'tunggu' : 'selesai', cur: null, why: stopped, i: Math.max(0, S.tot - rest) });
-  return { done, none, failed, left: jobs.length - k + wait, stopped, img, hs, status: S };
+  return { done, none, failed, left: jobs.length - k + wait, stopped, img, hs, spare: spareN, status: S };
 }
 
 /**

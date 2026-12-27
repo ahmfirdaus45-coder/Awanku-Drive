@@ -21,6 +21,7 @@ import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from '../src/mime.js
 import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
 import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
+import { makeOffline } from './offline.js';
 import { telegramReader, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
 import { categoryOf, exchangeKey, collect, wrapFor, store, unseal } from './claude.js';
 
@@ -651,6 +652,7 @@ async function main() {
   // Subtitle hanya untuk video di dalam folder AniDrive (permintaan Iyos 25 Des); cadangan di luar itu tidak disentuh
   const inScope = env.AWK_SUB_FOLDER === '' ? () => true : categoryOf(drive, new RegExp(`^\\s*(${env.AWK_SUB_FOLDER || 'anidrive'})\\s*$`, 'i'));
   const inClaudeKat = env.AWK_CLAUDE_KAT === '' ? () => false : categoryOf(drive, new RegExp(env.AWK_CLAUDE_KAT || 'anime|movie', 'i'));
+  const inHentai = categoryOf(drive, /hentai/i, null);
   const inClaude = (f) => inScope(f) && inClaudeKat(f);
   // Kabar angka subtitle (tanpa nama file; repo publik) ke branch claude-subs, paling sering tiap 3 menit, supaya kemajuan
   // baca hardsub bisa dipantau dari luar runner selama run masih jalan
@@ -697,6 +699,9 @@ async function main() {
       scope: inScope,
       // Hardsub Indonesia di Anime/Movie dibaca Gemini jadi subtitle terpisah (tampil saat zoom)
       hardsub: inClaude,
+      // Hentai: yang gagal di Gemini diterjemahkan model terbuka di server ini (permintaan Iyos 27 Des)
+      offline: makeOffline({ dir: path.join(WORK, 'terjemah'), signal: hard.signal, log }),
+      offlineFor: (f) => inScope(f) && inHentai(f),
       // Video hardsub diunduh utuh: pakai semua sambungan akun utama dan akun kedua (batas kecepatan per akun)
       dlLanes: () => [
         ...[drive.client, ...drive.ups.map((u) => u.c)].map((client) => ({ client, peer: drive.peer, acct: 'utama' })),
@@ -708,7 +713,7 @@ async function main() {
       delete r.status;
       if (subLast) await note.flush(subLast);
       console.log(`AWK_SUBS ${bersih(JSON.stringify(r))}`);
-      log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
+      log(`Subtitle selesai di run ini: ${r.done} dibuat, ${r.none} tanpa subtitle teks${r.spare ? ` (${r.spare} lewat penerjemah cadangan)` : ''}${r.failed ? `, ${r.failed} gagal` : ''}, ${r.left} tersisa${r.stopped ? ` (berhenti: ${r.stopped})` : ''}`);
       const im = r.img || {};
       if (im.done || im.none || im.failed || im.left) log(`Subtitle gambar: ${im.done} dibaca jadi subtitle Indonesia, ${im.none} tanpa subtitle gambar${im.failed ? `, ${im.failed} gagal` : ''}, ${im.left} tersisa (${im.ocr} permintaan baca gambar)`);
       // Sisa (juga yang berhenti karena jatah/kartu) dicoba lagi otomatis oleh jadwal berkala tiap 6 jam
