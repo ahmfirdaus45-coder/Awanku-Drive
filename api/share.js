@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { Readable, pipeline } from 'node:stream';
 import { decodePayload, splitToken, sigText, sigEncode, BOT_MAX, dispo, expired } from '../server/sharelink.js';
 import { sameKey } from './transfer.js';
+import { textLike, previewText } from '../server/pubzip.js';
 
 const BOT = () => process.env.AWK_SHARE_BOT_TOKEN || '';
 const KEY = () => process.env.AWK_TRANSFER_KEY || '';
@@ -91,6 +92,8 @@ a.b{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;b
 a.b.s{margin-top:10px;background:transparent;border:1px solid var(--line);color:var(--ink);font-weight:600}
 .k{display:inline-block;padding:1px 7px;margin-right:6px;border-radius:6px;background:#1d2640;color:var(--ink);font-size:11px;font-weight:700;letter-spacing:.04em}
 .f{margin-top:18px;color:var(--mut);font-size:12px;text-align:center}
+.tx{margin:0 0 20px;padding:14px;background:#0a0f1d;border:1px solid var(--line);border-radius:14px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;max-height:50vh;overflow:auto}
+.tm{color:var(--mut);font-size:12px;margin:-12px 0 18px}
 </style></head><body><main class="c"><div class="brand"><i></i>Awanku Drive</div>${body}</main></body></html>`;
 }
 const sendPage = (res, code, title, body, head = '') => {
@@ -125,6 +128,7 @@ export const safeInline = (t) => /^(image\/(png|jpe?g|gif|webp|avif|bmp)|video\/
 // Telegram dan bikin pemutaran tersendat. Lokasi file disimpan sebentar di instance yang sama. Dibuat pendek
 // (3 menit) supaya "Berhenti membagikan" tetap cepat berlaku.
 export const FILE_TTL = 3 * 60 * 1000;
+const TEXT_MAX = 64 * 1024; // pratinjau teks di halaman /s/
 const files = new Map();
 export function cachedFile(key, now = Date.now()) {
   const v = files.get(key);
@@ -232,22 +236,34 @@ export default async function handler(req, res) {
   // "Berhenti membagikan" menghapus salinan di channel bot: halaman langsung bilang link tidak berlaku (seperti
   // Google Drive/Dropbox), bukan menampilkan nama dan tombol Unduh yang ternyata gagal. Lokasi yang ditemukan
   // disimpan 3 menit, jadi pratinjau dan Unduh sesudahnya tidak meneruskan pesan lagi. Telegram sibuk: tetap tampil.
+  let loc = null;
   try {
-    const loc = await locate(info);
+    loc = await locate(info);
     if (loc.gone != null) return gone(res, loc.gone);
   } catch {}
+  // File teks (txt, md, srt, kode…): bagian awal ditampilkan sebagai teks biasa, tidak perlu diunduh dulu
+  let txt = '';
+  if (loc?.path && textLike(info.n)) {
+    try {
+      const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: { Range: `bytes=0-${TEXT_MAX}` } }, 8000);
+      if (up.ok || up.status === 206) {
+        const { text, cut } = previewText(new Uint8Array(await up.arrayBuffer()), TEXT_MAX);
+        txt = `<pre class="tx">${esc(text) || '<i>(kosong)</i>'}</pre>${cut ? '<p class="tm">Hanya bagian awal yang ditampilkan. Unduh untuk melihat semuanya.</p>' : ''}`;
+      }
+    } catch {}
+  }
   const base = `/s/${encodeURIComponent(tok)}`;
   const t = info.t || '';
   const pv = /^image\//.test(t) && safeInline(t) ? `<div class="pv"><img src="${base}/lihat" alt=""></div>`
     : /^video\/(mp4|webm)/.test(t) ? `<div class="pv"><video src="${base}/lihat" controls playsinline preload="metadata"></video></div>`
       : /^audio\//.test(t) ? `<audio src="${base}/lihat" controls style="width:100%;margin:0 0 20px"></audio>` : '';
   // PDF dan video yang tidak bisa dipratinjau di sini tetap bisa dibuka di tab browser (seperti Google Drive)
-  const view = !pv && safeInline(t) ? `<a class="b s" href="${base}/lihat" target="_blank" rel="noopener">Lihat di browser</a>` : '';
+  const view = !pv && !txt && safeInline(t) ? `<a class="b s" href="${base}/lihat" target="_blank" rel="noopener">Lihat di browser</a>` : '';
   const k = ext(info.n);
   const meta = [fmtSize(info.s), info.x ? `berlaku sampai ${until(info.x)} WIB` : ''].filter(Boolean).join(' · ');
   // Pratinjau link saat dikirim lewat WhatsApp/Telegram: nama, ukuran, dan gambarnya (kalau foto)
   const o = origin(req);
   const og = `<meta property="og:title" content="${esc(info.n)}"><meta property="og:description" content="${esc([k, fmtSize(info.s), 'Awanku Drive'].filter(Boolean).join(' · '))}"><meta property="og:type" content="website">`
     + (o && /^image\//.test(t) && safeInline(t) ? `<meta property="og:image" content="${esc(o + base)}/lihat">` : '');
-  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(meta)}</p>${pv}<a class="b" href="${base}/unduh">Unduh</a>${view}<p class="f">Dibagikan dari Awanku Drive</p>`, og);
+  return sendPage(res, 200, info.n, `<h1>${esc(info.n)}</h1><p class="m">${k ? `<span class="k">${esc(k)}</span>` : ''}${esc(meta)}</p>${pv}${txt}<a class="b" href="${base}/unduh">Unduh</a>${view}<p class="f">Dibagikan dari Awanku Drive</p>`, og);
 }
