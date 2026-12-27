@@ -31,3 +31,27 @@ test('akses cepat: file yang baru dibuka ikut naik', async () => {
   assert.equal(Object.keys(log).length, 60);
   assert.ok(!('x0' in log) && 'x69' in log);
 });
+
+import { quickHidden } from '../src/quick.js';
+
+test('isi folder AniDrive tidak muncul di Akses cepat', () => {
+  const F = {
+    app: { id: 'app', k: 'folder', n: 'Aplikasi', p: 'root' },
+    ani: { id: 'ani', k: 'folder', n: 'AniDrive', p: 'app' },
+    data: { id: 'data', k: 'folder', n: 'AniDrive Data', p: 'ani' },
+    anime: { id: 'anime', k: 'folder', n: 'Anime', p: 'ani' },
+    foto: { id: 'foto', k: 'folder', n: 'Foto', p: 'root' },
+  };
+  const up = (x) => (x.p && x.p !== 'root' ? F[x.p] : null);
+  const now = Date.now();
+  const files = [
+    { id: 'a', k: 'file', n: 'anidrive-state.json', p: 'data', e: now },
+    { id: 'b', k: 'file', n: 'ep1.mkv', p: 'anime', e: now - 1 },
+    { id: 'c', k: 'file', n: 'Screenshot.jpg', p: 'foto', e: now - 2 },
+    { id: 'd', k: 'file', n: 'anidrive-state-2.json', p: 'root', e: now - 3 },
+    { id: 'e', k: 'file', n: 'catatan.txt', p: 'app', e: now - 4 },
+  ];
+  const memo = new Map();
+  const picks = quickPicks(files, () => true, 8, {}, (it) => quickHidden(it, up, memo));
+  assert.deepEqual(picks.map((x) => x.id), ['c', 'e']);
+});
