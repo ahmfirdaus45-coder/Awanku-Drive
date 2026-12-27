@@ -1160,7 +1160,7 @@ export function startDrive(root, { onLogout }) {
     for (const x of list) if (x.k === 'folder') { exclude.add(x.id); desc(x.id).forEach((d) => d.k === 'folder' && exclude.add(d.id)); }
     folderPicker({
       title: list.length > 1 ? `Salin ${list.length} item ke` : `Salin "${list[0].n}" ke`,
-      exclude, initial: pid(list[0]), ok: 'Salin di sini',
+      exclude, initial: pid(list[0]), ok: 'Salin',
       onOk: (dest) => copyItems(list, dest),
     });
   }
@@ -1418,25 +1418,105 @@ export function startDrive(root, { onLogout }) {
     const L = [...items.values()].filter((it) => it.t && !par(it)?.t);
     confirmD('Kosongkan sampah?', `${L.length} item akan dihapus selamanya dari Telegram.`, 'Kosongkan', () => purge(L));
   }
+  /**
+   * Pilih folder tujuan (Pindahkan, Salin ke, Simpan ke, folder cadangan). Dijelajah satu tingkat per layar seperti
+   * Google Drive: ketuk folder untuk masuk, jalur & tombol naik di atas, tombol "… ke sini" untuk folder yang dibuka.
+   * Dulu seluruh pohon folder terbuka sekaligus, jadi daftarnya kepanjangan dan susah dipilih.
+   * Ada juga cari folder, folder yang terakhir dipakai, dan buat folder baru langsung di sini.
+   */
+  const RECENT_DEST = 'awk_dest_recent';
   function folderPicker({ title, exclude = new Set(), initial = 'root', ok, extra = '', onOk, onCancel }) {
-    const F = [...items.values()].filter((x) => x.k === 'folder' && alive(x) && !exclude.has(x.id));
-    const tree = [];
-    const kidsOf = new Map();
-    for (const x of F) { const k = pid(x); if (!kidsOf.has(k)) kidsOf.set(k, []); kidsOf.get(k).push(x); }
-    const seenW = new Set();
-    const walk = (to, d) => (kidsOf.get(to) || []).sort((a, b) => cmpName(a.n, b.n)).forEach((x) => { if (seenW.has(x.id)) return; seenW.add(x.id); tree.push([x, d]); walk(x.id, d + 1); });
-    walk('root', 1);
-    // Pilihan awal harus folder yang memang tampil: folder yang dikecualikan (item itu sendiri atau isinya) tidak boleh terpilih diam-diam
-    let sel = initial !== 'root' && F.some((x) => x.id === initial) ? initial : 'root';
-    ov.className = 'ov c';
-    ov.innerHTML = `<div class="dlg"><h3>${esc(title)}</h3>${extra}<div class="tree">${[`<button data-f="root" style="padding-left:12px">${ic('folder')}Drive Saya</button>`, ...tree.map(([x, d]) => `<button data-f="${esc(x.id)}" style="padding-left:${12 + d * 18}px;${folderHex(x.fc) ? `--fc:${folderHex(x.fc)}` : ''}">${ic('folder')}${esc(x.n)}</button>`)].join('')}</div><div class="row"><button class="btn" id="dc">Batal</button><button class="btn p" id="dk">${esc(ok)}</button></div></div>`;
-    showOv();
-    ov._onClose = onCancel || null;
-    const mark = () => ov.querySelectorAll('.tree button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.f === sel));
-    mark();
-    ov.querySelectorAll('.tree button').forEach((b) => (b.onclick = () => { sel = b.dataset.f; mark(); }));
-    $('#dc').onclick = () => close();
-    $('#dk').onclick = () => { ov._onClose = null; close(); onOk(sel); };
+    const okText = ok === 'Pilih' ? 'Pilih folder ini' : /sini$/.test(ok) ? ok : `${ok} ke sini`;
+    const usable = (x) => x && x.k === 'folder' && alive(x) && !exclude.has(x.id);
+    const kids = (id) => [...items.values()].filter((x) => usable(x) && pid(x) === id).sort((a, b) => cmpName(a.n, b.n));
+    const name = (id) => (id === 'root' ? 'Drive Saya' : items.get(id)?.n || 'Folder');
+    const chain = (id) => { const out = []; const seen = new Set(); for (let c = id; c && c !== 'root' && !seen.has(c); c = pid(items.get(c))) { seen.add(c); if (!items.get(c)) break; out.unshift(c); } return out; };
+    // Mulai di folder awal (atau folder terdekat di atasnya yang boleh dipilih)
+    let cur = 'root';
+    for (const id of chain(initial)) { if (!usable(items.get(id))) break; cur = id; }
+    let q = '';
+    let making = false;
+    const recent = () => (LS.get(RECENT_DEST) || []).filter((id) => usable(items.get(id))).slice(0, 5);
+    let parents = new Set(); // folder yang punya subfolder (dihitung sekali per tampilan, bukan per baris)
+    const row = (x, sub = '') => {
+      const hasKids = parents.has(x.id);
+      return `<button class="fprow" data-f="${esc(x.id)}" style="${folderHex(x.fc) ? `--fc:${folderHex(x.fc)}` : ''}">${ic('folder')}<span class="fpn"><b>${esc(x.n)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${hasKids || sub ? ic('chevr', 'fpgo') : ''}</button>`;
+    };
+    function paint() {
+      parents = new Set();
+      for (const x of items.values()) if (usable(x)) parents.add(pid(x));
+      const path = chain(cur);
+      const crumb = [['root', 'Drive Saya'], ...path.map((id) => [id, name(id)])]
+        .map(([id, n], i, a) => (i === a.length - 1 ? `<b aria-current="location">${esc(n)}</b>` : `<button data-c="${esc(id)}">${esc(n)}</button><span aria-hidden="true">${ic('chevr')}</span>`)).join('');
+      let body;
+      if (q) {
+        const fq = fold(q);
+        const hits = [...items.values()].filter((x) => usable(x) && fold(x.n).includes(fq)).sort((a, b) => cmpName(a.n, b.n)).slice(0, 60);
+        body = hits.length ? hits.map((x) => row(x, ['Drive Saya', ...chain(pid(x)).map(name)].join(' › '))).join('') : '<p class="fpe">Tidak ada folder dengan nama itu.</p>';
+      } else {
+        const list = kids(cur);
+        const rc = cur === 'root' ? recent() : [];
+        body = (rc.length ? `<div class="fpsec">Terakhir dipakai</div>${rc.map((id) => row(items.get(id), ['Drive Saya', ...chain(pid(items.get(id))).map(name)].join(' › '))).join('')}<div class="fpsec">Semua folder</div>` : '')
+          + (list.length ? list.map((x) => row(x)).join('') : `<p class="fpe">${cur === 'root' ? 'Belum ada folder.' : 'Folder ini tidak punya subfolder.'}</p>`);
+      }
+      ov.className = 'ov c';
+      ov.innerHTML = `<div class="dlg fpk" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${extra}
+        <div class="fph"><button class="ib" id="fpup" aria-label="Ke folder di atasnya" ${cur === 'root' || q ? 'aria-disabled="true"' : ''}>${ic('back')}</button><nav class="fpc" aria-label="Lokasi">${q ? '<b>Hasil cari</b>' : crumb}</nav></div>
+        <input class="fps" id="fps" type="search" placeholder="Cari folder" aria-label="Cari folder" value="${esc(q)}" autocomplete="off">
+        <div class="tree fpl" id="fpl">${body}</div>
+        ${making ? `<form class="fpnew" id="fpnf"><input id="fpni" value="${esc(uniqueName(namesIn(cur), 'Folder tanpa judul', true))}" aria-label="Nama folder baru" maxlength="200" required><button class="btn" type="button" id="fpnc">Batal</button><button class="btn p">Buat</button></form>` : ''}
+        <div class="row fpb"><button class="btn" id="fpn" ${making || q ? 'hidden' : ''}>${ic('plus')}Folder baru</button><span class="fsp"></span><button class="btn" id="dc">Batal</button><button class="btn p" id="dk" ${q ? 'disabled' : ''}>${esc(okText)}</button></div></div>`;
+      showOv();
+      ov._onClose = onCancel || null;
+      const go = (id) => { cur = id; q = ''; making = false; paint(); ov.querySelector('#fpl')?.scrollTo(0, 0); };
+      ov.querySelectorAll('.fprow').forEach((b) => (b.onclick = () => go(b.dataset.f)));
+      ov.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => go(b.dataset.c)));
+      // aria-disabled, bukan disabled: kalau tombol ini tidak bisa difokus, kolom cari jadi yang pertama difokus
+      // dan papan ketik HP muncul tiap pindah folder
+      $('#fpup').onclick = () => { if (cur !== 'root' && !q) go(path.length > 1 ? path[path.length - 2] : 'root'); };
+      const si = $('#fps');
+      si.oninput = () => {
+        const pos = si.selectionStart;
+        q = si.value.trim() ? si.value : '';
+        paint();
+        const ni = $('#fps');
+        ni.focus();
+        try { ni.setSelectionRange(pos, pos); } catch {}
+      };
+      $('#dc').onclick = () => close();
+      $('#dk').onclick = () => {
+        if (q) return;
+        if (cur !== 'root') LS.set(RECENT_DEST, [cur, ...(LS.get(RECENT_DEST) || []).filter((x) => x !== cur)].slice(0, 8));
+        ov._onClose = null;
+        close();
+        onOk(cur);
+      };
+      const nb = $('#fpn');
+      if (nb) nb.onclick = () => { making = true; paint(); const i = $('#fpni'); i?.focus(); i?.select(); };
+      const nf = $('#fpnf');
+      if (nf) {
+        $('#fpnc').onclick = () => { making = false; paint(); };
+        nf.onsubmit = async (e) => {
+          e.preventDefault();
+          const v = $('#fpni').value.trim();
+          if (!v) return;
+          const n = uniqueName(namesIn(cur), v, true);
+          nf.querySelectorAll('button,input').forEach((x) => (x.disabled = true));
+          try {
+            const f = await tg.createFolder(n, cur);
+            items.set(f.id, f);
+            treeC = null;
+            if (n !== v) toast(`Sudah ada "${v}", folder dibuat sebagai "${n}"`);
+            renderSoon();
+            go(f.id);
+          } catch (err) {
+            toast(`Gagal membuat folder: ${tg.errText(err)}`);
+            nf.querySelectorAll('button,input').forEach((x) => (x.disabled = false));
+          }
+        };
+      }
+    }
+    paint();
   }
   function moveDlg(it) {
     const exclude = new Set([it.id, ...(it.k === 'folder' ? desc(it.id).map((x) => x.id) : [])]);
