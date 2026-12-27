@@ -1,10 +1,12 @@
 export function guessMime(name) {
-  const ext = (name.split('.').pop() || '').toLowerCase();
+  // Nama tanpa titik ("mp4", "ts") bukan ekstensi
+  const i = String(name || '').lastIndexOf('.');
+  const ext = i > 0 ? String(name).slice(i + 1).toLowerCase() : '';
   return ({
     mp4: 'video/mp4', m4v: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', ts: 'video/mp2t', m2ts: 'video/mp2t', flv: 'video/x-flv', wmv: 'video/x-ms-wmv', '3gp': 'video/3gpp', mpg: 'video/mpeg', mpeg: 'video/mpeg',
-    mp3: 'audio/mpeg', m4a: 'audio/mp4', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg',
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', avif: 'image/avif', bmp: 'image/bmp',
-    pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', srt: 'text/plain', ass: 'text/plain',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', flac: 'audio/flac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', aac: 'audio/aac',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', svg: 'image/svg+xml',
+    pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', srt: 'text/plain', ass: 'text/plain', vtt: 'text/vtt',
     zip: 'application/zip', epub: 'application/epub+zip', gz: 'application/gzip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', apk: 'application/vnd.android.package-archive',
   })[ext] || 'application/octet-stream';
 }
@@ -87,9 +89,12 @@ export function sniffExt(bytes) {
     const head = String.fromCharCode(...b.subarray(0, Math.min(b.length, 4096)));
     if (head.includes('AndroidManifest.xml') || head.includes('classes.dex')) return 'apk';
     if (head.includes('mimetypeapplication/epub+zip')) return 'epub';
-    if (head.includes('word/')) return 'docx';
-    if (head.includes('xl/')) return 'xlsx';
-    if (head.includes('ppt/')) return 'pptx';
+    // Dulu cukup ada "word/" sehingga ZIP berisi folder "password/" atau "keyword/" dikira dokumen Word
+    // Sekarang perlu berkas inti dokumennya, atau [Content_Types].xml milik Office.
+    const ct = head.includes('[Content_Types].xml');
+    if (head.includes('word/document.xml') || (ct && head.includes('word/'))) return 'docx';
+    if (head.includes('xl/workbook.xml') || (ct && head.includes('xl/'))) return 'xlsx';
+    if (head.includes('ppt/presentation.xml') || (ct && head.includes('ppt/'))) return 'pptx';
     return 'zip';
   }
   return '';

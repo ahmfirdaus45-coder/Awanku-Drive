@@ -70,3 +70,16 @@ test('rincian pemindahan: masuk, ditahan batas Google, gagal, sisa', () => {
   assert.deepEqual(v.parts, { ok: 4, okB: 485e6, held: 33, heldAt: now + 3600e3, fail: 1, skip: 0, left: 381 });
   assert.equal(v.files, '38/419 file diproses');
 });
+
+test('ZIP biasa berisi folder password/ atau keyword/ tidak dikira dokumen Office', () => {
+  assert.equal(sniffExt(B([0x50, 0x4b, 3, 4], S('....password/rahasia.txt'))), 'zip');
+  assert.equal(sniffExt(B([0x50, 0x4b, 3, 4], S('....keyword/xl/ppt/a.txt'))), 'zip');
+  assert.equal(sniffExt(B([0x50, 0x4b, 3, 4], S('....[Content_Types].xml....xl/styles.xml'))), 'xlsx');
+});
+
+test('nama tanpa titik bukan ekstensi, jenis tambahan dikenali', () => {
+  assert.equal(guessMime('mp4'), 'application/octet-stream');
+  assert.equal(guessMime('lagu.AAC'), 'audio/aac');
+  assert.equal(guessMime('ikon.svg'), 'image/svg+xml');
+  assert.equal(guessMime('a.vtt'), 'text/vtt');
+});
