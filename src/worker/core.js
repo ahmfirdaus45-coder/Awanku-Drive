@@ -825,10 +825,14 @@ export async function uploadFile({ file, parent, mime, thumb, resume, name: want
 async function findSent(id, i) {
   const hit = (m) => { const meta = parseMeta(m.message); return meta?.id === id && (meta.i || 0) === i && m.media?.document; };
   // Lanjutan upload bisa terjadi lama sesudahnya (pesan lain sudah menumpuk): cari menurut id dulu, lalu pesan terbaru
+  let searchErr = null;
   try {
     for await (const m of client.iterMessages(peer, { search: id, limit: 50 })) if (hit(m)) return m;
-  } catch {}
+  } catch (e) { searchErr = e; }
   for await (const m of client.iterMessages(peer, { limit: 200 })) if (hit(m)) return m;
+  // Pencarian gagal dan tidak ketemu di 200 pesan terbaru: belum tentu belum terkirim. Jangan bilang "tidak ada"
+  // (pemanggil lalu mengunggah ulang dan file jadi dobel); biar dicoba lagi nanti.
+  if (searchErr) throw searchErr;
   return null;
 }
 

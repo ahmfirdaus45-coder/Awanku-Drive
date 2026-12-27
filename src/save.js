@@ -9,7 +9,22 @@ import { tdSave, tdTrack } from './tdnative.js';
 export const native = Capacitor.isNativePlatform();
 const Opener = native ? registerPlugin('Opener') : null;
 
-const safeName = (n) => n.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_') || 'file';
+// Nama file Android maks 255 byte (bukan karakter): 200 huruf Jepang/emoji bisa 600+ byte dan unduhan gagal.
+// Nama dipotong sampai ~180 byte (ekstensi tetap), sisa ruang untuk " (12)".
+const enc = new TextEncoder();
+function fitBytes(s, max) {
+  if (enc.encode(s).length <= max) return s;
+  const cps = [...s];
+  while (cps.length && enc.encode(cps.join('')).length > max) cps.pop();
+  return cps.join('').trimEnd();
+}
+const safeName = (n) => {
+  const s = n.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_') || 'file';
+  const dot = s.lastIndexOf('.');
+  const ext = dot > 0 && s.length - dot <= 12 ? s.slice(dot) : '';
+  const base = ext ? s.slice(0, dot) : s;
+  return `${fitBytes(base, Math.max(16, 180 - enc.encode(ext).length)) || 'file'}${ext}`;
+};
 
 // Nama yang sedang dipakai unduhan lain yang belum selesai menulis (belum ada di disk saat dicek)
 const busy = new Set();
