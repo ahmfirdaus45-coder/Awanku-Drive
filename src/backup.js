@@ -74,3 +74,50 @@ export function noteOpenFails(fail, failed, ok = [], max = 3, limit = 2000) {
   if (keys.length > limit) for (const k of keys.slice(0, keys.length - limit)) delete out[k];
   return { fail: out, skip };
 }
+
+/**
+ * Pemindaian galeri berhalaman. Galeri dibaca urut dari yang paling lama, paling banyak `limit` item per
+ * halaman. Dulu hanya satu halaman (2000): kalau penanda tertahan di foto lama (misalnya satu upload terputus),
+ * pemindaian selalu mulai dari situ dan foto yang lebih baru dari 2000 item berikutnya tidak pernah terlihat.
+ * page: hasil satu halaman; from: `since` halaman itu (galeri mengembalikan added > since).
+ * Hasil: `since` untuk halaman berikutnya, atau null kalau halaman ini sudah yang terakhir.
+ */
+export function nextSince(from, page, limit) {
+  if (!page || page.length < limit) return null;
+  const last = Number(page[page.length - 1]?.added) || 0;
+  // Mulai lagi dari detik terakhir (item pada detik yang sama bisa terpotong batas); yang dobel disaring id.
+  // Kalau satu halaman penuh berisi satu detik saja, lompati detik itu supaya tidak berputar di tempat.
+  const nx = last - 1 > from ? last - 1 : last;
+  return nx > from ? nx : null;
+}
+
+/** Gabung halaman pemindaian tanpa item dobel (halaman bertumpuk satu detik), urutan tetap. */
+export function mergePage(all, page, seen = new Set()) {
+  for (const m of page || []) {
+    if (!m || !m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    all.push(m);
+  }
+  return all;
+}
+
+/**
+ * Upload cadangan yang tertinggal (terputus/gagal) dari putaran sebelumnya. Dulu tetap dianggap "antre"
+ * selamanya: foto itu tidak pernah diunggah lagi dan penanda pemindaian ikut tertahan.
+ * Hasil: {reopen: perlu dibuka lagi dari galeri, retry: file masih terbuka, coba kirim lagi,
+ *         drop: tidak akan pernah berhasil (file kosong/ukuran tak diketahui), buang dan lewati}
+ * tried: Map jobId -> waktu terakhir dicoba lagi (ms), supaya yang gagal terus tidak diulang tiap detik.
+ */
+export function staleBackups(jobs, tried = new Map(), now = Date.now(), gap = 10 * 60 * 1000) {
+  const reopen = [], retry = [], drop = [];
+  for (const j of jobs || []) {
+    if (!j || !j.bk || j.remote || j.type !== 'up') continue;
+    if (j.st !== 'lost' && j.st !== 'bad') continue;
+    if (j.opening) continue;
+    if (tried.has(j.jobId) && now - tried.get(j.jobId) < gap) continue;
+    if (j.st === 'bad' && !j.f && /file kosong|ukuran file tidak diketahui/i.test(j.msg || '')) drop.push(j);
+    else if (j.f) retry.push(j);
+    else reopen.push(j);
+  }
+  return { reopen, retry, drop };
+}

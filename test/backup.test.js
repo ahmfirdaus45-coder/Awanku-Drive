@@ -62,3 +62,62 @@ test('file yang dilewati tidak menahan batas pemindaian lagi', () => {
   assert.equal(after.upTo, 9); // maju melewati file rusak, berhenti di foto yang belum diunggah
   assert.deepEqual(after.todo.map((x) => x.id), ['2']);
 });
+
+import { nextSince, mergePage, staleBackups } from '../src/backup.js';
+
+test('pemindaian berhalaman: halaman penuh lanjut dari detik terakhir, halaman pendek berhenti', () => {
+  const page = [M('1', 'a', 1, 10), M('2', 'b', 1, 20), M('3', 'c', 1, 30)];
+  assert.equal(nextSince(0, page, 3), 29);
+  assert.equal(nextSince(0, page, 5), null);
+  // Satu halaman penuh berisi satu detik: lompati detik itu, jangan berputar di tempat
+  const same = [M('1', 'a', 1, 30), M('2', 'b', 1, 30)];
+  assert.equal(nextSince(29, same, 2), 30);
+  assert.equal(nextSince(30, same, 2), null);
+});
+
+test('halaman bertumpuk tidak membuat foto dobel', () => {
+  const all = [];
+  const seen = new Set();
+  mergePage(all, [M('1', 'a', 1, 10), M('2', 'b', 1, 20)], seen);
+  mergePage(all, [M('2', 'b', 1, 20), M('3', 'c', 1, 30)], seen);
+  assert.deepEqual(all.map((x) => x.id), ['1', '2', '3']);
+});
+
+test('foto baru tetap ketemu walau ribuan foto lama sudah beres di depan', () => {
+  const lib = Array.from({ length: 4500 }, (_, i) => M(String(i), `f${i}.jpg`, 1, i + 1));
+  const done = Object.fromEntries(lib.slice(0, 4400).map((m) => [m.id, 1]));
+  delete done['5']; // satu foto lama masih antre (upload terputus): penanda tertahan di sini
+  const queued = new Set([`camera\n${fileKey('f5.jpg', 1)}`]);
+  const scan = (since, limit) => lib.filter((m) => m.added > since).slice(0, limit);
+  const media = [], seen = new Set();
+  let plan;
+  for (let p = 0, at = 0; p < 10 && at != null; p++) {
+    const page = scan(at, 2000);
+    mergePage(media, page, seen);
+    plan = planBackup(media, { since: 0, done }, () => new Set(), queued, 30);
+    if (plan.todo.length >= 30) break;
+    at = nextSince(at, page, 2000);
+  }
+  assert.equal(plan.todo[0].id, '4400');
+  assert.equal(plan.todo.length, 30);
+  assert.ok(plan.upTo < 6); // penanda tetap tidak melewati foto yang belum beres
+});
+
+test('upload cadangan yang tertinggal dipilah: buka ulang, coba lagi, atau dibuang', () => {
+  const jobs = [
+    { type: 'up', bk: true, jobId: 'a', st: 'lost', f: null },
+    { type: 'up', bk: true, jobId: 'b', st: 'bad', f: {}, msg: 'Koneksi putus. Bisa dilanjutkan.' },
+    { type: 'up', bk: true, jobId: 'c', st: 'bad', f: null, msg: 'File kosong (0 byte)' },
+    { type: 'up', bk: true, jobId: 'd', st: 'go', f: {} },
+    { type: 'up', bk: true, jobId: 'e', st: 'lost', remote: true },
+    { type: 'up', jobId: 'f', st: 'lost' },
+    { type: 'up', bk: true, jobId: 'g', st: 'lost', f: null },
+  ];
+  const tried = new Map([['g', 1000]]);
+  const r = staleBackups(jobs, tried, 2000);
+  assert.deepEqual(r.reopen.map((j) => j.jobId), ['a']);
+  assert.deepEqual(r.retry.map((j) => j.jobId), ['b']);
+  assert.deepEqual(r.drop.map((j) => j.jobId), ['c']);
+  // Setelah jeda cukup lama, yang tadi dicoba boleh dicoba lagi
+  assert.deepEqual(staleBackups(jobs, tried, 1000 + 11 * 60 * 1000).reopen.map((j) => j.jobId), ['a', 'g']);
+});
