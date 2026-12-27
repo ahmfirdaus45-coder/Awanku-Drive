@@ -1966,6 +1966,15 @@ export function startDrive(root, { onLogout }) {
     });
   }
   function enqueueUp(files, dest, same, mark = null) {
+    // File 0 byte (atau ukurannya tidak terbaca) selalu ditolak Telegram. Dulu tetap masuk antrean lalu gagal
+    // "Bisa dilanjutkan" dan dicoba ulang tiap internet kembali tanpa pernah berhasil. Lewati dari awal.
+    const empty = files.filter((f) => !(f.size > 0));
+    if (empty.length) {
+      files = files.filter((f) => f.size > 0);
+      clearShared(empty.filter((f) => f.shared));
+      toast(empty.length > 1 ? `${empty.length} file kosong dilewati` : `"${empty[0].name || 'File'}" kosong, dilewati`);
+      if (!files.length) return;
+    }
     const used = namesIn(dest);
     let ren = 0, vers = 0, loud = false;
     const verUsed = new Set();
@@ -2060,7 +2069,13 @@ export function startDrive(root, { onLogout }) {
         j.pausing = false;
         j.msg = '';
       } else if (e.message === 'CANCELLED') endCancel(j);
-      else {
+      else if (/file kosong|ukuran file tidak diketahui/i.test(e?.message || '')) {
+        // Tidak akan pernah berhasil: jangan ditawarkan "Coba lagi" atau diulang otomatis saat online
+        j.st = 'bad';
+        j.msg = tg.errText(e);
+        if (j.f?.shared) clearShared([j.f]);
+        j.f = null;
+      } else {
         j.st = 'bad';
         j.msg = `${tg.errText(e)}. Bisa dilanjutkan.`;
       }
