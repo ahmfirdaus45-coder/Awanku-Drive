@@ -1,7 +1,7 @@
 // Daftar judul yang subtitlenya menempel di gambar (hardsub), supaya pemilik Drive bisa mengganti filenya.
 // Sumbernya tanda dari server di tiap video (lihat planHardsub di server/subs.js): sb 1 = tidak punya subtitle teks,
 // si 1 = MKV juga tidak punya subtitle gambar, hs 2 = tulisan di gambarnya sudah terbaca, hs 1 = tidak ada tulisan.
-//   pasti: tulisannya sudah dibaca ("<video>.hardsub.srt" ada atau hs 2)
+//   pasti: tulisannya sudah dibaca server (hs 2; tanda ini milik videonya, jadi hilang sendiri kalau filenya diganti)
 //   duga:  tidak punya subtitle terpisah sama sekali, tapi gambarnya belum dibaca server
 import { findSubs } from './subs.js';
 
@@ -41,7 +41,7 @@ export function hardsubTitles(items) {
     if (!t) out.set(key, (t = { id: key, cat: c[k].n.trim(), title: (top ? top.n : f.n.replace(VIDEO, '')).trim(), total: 0, eps: [] }));
     t.total++;
     const subs = findSubs(f, sib.get(f.p));
-    const read = f.hs === 2 || subs.some((s) => s.hard);
+    const read = f.hs === 2;
     // Tidak punya subtitle terpisah, tidak ada di dalam filenya, dan belum dibaca server
     const guess = !read && !subs.length && f.sb === 1 && f.hs !== 1 && (!/\.mkv$/i.test(f.n) || f.si === 1);
     if (read || guess) t.eps.push({ n: [...c.slice(k + 2).map((d) => d.n), f.n].join(' / '), sure: read });

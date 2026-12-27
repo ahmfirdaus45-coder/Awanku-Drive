@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { listItems } from '../server/claude.js';
 import { hardsubTitles, hardsubText } from '../src/hardlist.js';
 
 const d = (id, n, p, x = {}) => ({ id, n, p, k: 'folder', ...x });
@@ -15,7 +16,7 @@ test('judul hardsub: pasti, belum dicek, dan yang tidak ikut', () => {
     d('e', 'Tanpa tulisan', 'an'), f('7', 'Ep 1.mp4', 'e', { sb: 1, hs: 1 }),
     d('t', 'Sampah', 'an', { t: true }), f('8', 'Ep 1.mp4', 't', { sb: 1, hs: 2 }),
     d('h', 'X', 'hn'), f('9', 'Ep 1.mp4', 'h', { sb: 1, hs: 2 }), d('o', 'Luar', 'ot'), f('10', 'Ep 1.mp4', 'o', { sb: 1, hs: 2 }),
-    f('11', 'Film.mp4', 'mv', { sb: 1 }), f('11s', 'Film.hardsub.srt', 'mv'),
+    f('11', 'Film.mp4', 'mv', { sb: 1, hs: 2 }), f('11s', 'Film.hardsub.srt', 'mv'),
   ]);
   assert.deepEqual(L.map((t) => [t.cat, t.title, t.sure, t.eps.length, t.total]), [['Anime', 'Judul A', true, 2, 2], ['Anime', 'Judul B', false, 1, 2], ['Movie', 'Film', true, 1, 1]]);
   assert.deepEqual(L[0].eps.map((e) => e.n), ['Season 1 / Ep 2.mkv', 'Season 1 / Ep 10.mkv']);
@@ -24,4 +25,9 @@ test('judul hardsub: pasti, belum dicek, dan yang tidak ikut', () => {
 
 test('folder yang induknya melingkar tidak membuat macet', () => {
   assert.deepEqual(hardsubTitles([d('x', 'Anime', 'y'), d('y', 'AniDrive', 'x'), f('1', 'a.mp4', 'x', { sb: 1 })]), []);
+});
+
+test('daftar yang sama bisa disusun server dari Drive', () => {
+  const drive = { folders: new Map([['ad', { n: 'AniDrive', p: 'root' }], ['an', { n: 'Anime', p: 'ad' }], ['a', { n: 'Judul', p: 'an' }]]), files: new Map([['1', { id: '1', n: 'Ep 1.mp4', p: 'a', s: 9, meta: { sb: 1, hs: 2 } }]]) };
+  assert.deepEqual(hardsubTitles(listItems(drive)).map((t) => [t.title, t.sure]), [['Judul', true]]);
 });

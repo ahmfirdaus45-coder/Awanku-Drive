@@ -271,7 +271,7 @@ export function openPindah(h) {
     let cat = null;
     body().innerHTML = `
       <div class="pacts"><button class="btn" data-a="back">Kembali</button>${L.length ? '<button class="btn p" data-a="hardcopy">Salin daftar</button>' : ''}</div>
-      <p class="pnote">${L.length ? `<b>${L.length} judul</b> di Anime dan Movie. ${sure} pasti hardsub (tulisan di gambarnya sudah terbaca). ${L.length - sure} belum dicek: tidak punya subtitle terpisah, jadi bisa hardsub atau memang tanpa subtitle.` : 'Belum ada judul hardsub yang ditemukan.'}</p>
+      <p class="pnote">${L.length ? `<b>${L.length} judul</b> di Anime dan Movie. ${sure} pasti hardsub (tulisannya sudah pernah terbaca server). ${L.length - sure} belum dicek: tidak punya subtitle terpisah, jadi bisa hardsub atau memang tanpa subtitle.` : 'Belum ada judul hardsub yang ditemukan.'}</p>
       ${L.map((t) => `${t.cat !== cat ? `<div class="psec"><span>${esc(cat = t.cat)}</span></div>` : ''}<details class="phard" data-k="${esc(t.id)}"><summary><b>${esc(t.title)}</b><small class="${t.sure ? 'on' : ''}">${t.sure ? 'Pasti' : 'Belum dicek'} · ${t.eps.length} dari ${t.total} video</small></summary><ul>${t.eps.map((e) => `<li>${esc(e.n)}</li>`).join('')}</ul></details>`).join('')}`;
     body().closest('.dlg').scrollTop = 0;
   }

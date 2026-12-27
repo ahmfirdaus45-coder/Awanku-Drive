@@ -48,6 +48,12 @@ export function unseal(b64, key) {
 
 const asItem = (f) => ({ id: f.id, n: f.n, k: 'file', s: f.s, t: f.t, broken: f.broken });
 
+/** Isi Drive dalam bentuk item aplikasi (folder + file dengan tanda subtitelnya), untuk src/hardlist.js. */
+export const listItems = (drive) => [
+  ...[...drive.folders].map(([id, d]) => ({ id, n: d.n || '', p: d.p, t: d.t, k: 'folder' })),
+  ...[...drive.files.values()].map((f) => ({ ...asItem(f), p: f.p, sb: f.meta?.sb, si: f.meta?.si, hs: f.meta?.hs })),
+];
+
 /** Ringkasan per kategori (tanpa nama): jumlah video, yang sudah punya subtitle Indonesia, dan sebab yang belum. */
 export function stats(files, inCat) {
   const live = files.filter((f) => !f.broken && !f.t && f.n);
