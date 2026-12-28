@@ -902,8 +902,8 @@ export function startDrive(root, { onLogout }) {
     if (e.key !== 'Tab') return;
     if (isLocked() && document.getElementById('lk')) trap(document.querySelector('.lk-ask') || document.getElementById('lk'), e);
     else if (!ov.hidden) trap(ov, e);
-    else if (!$('#set').hidden) trap($('#set'), e);
     else if (!$('#pv').hidden) trap($('#pv'), e);
+    else if (!$('#set').hidden) trap($('#set'), e);
     else if (music?.isOpen()) trap(document.getElementById('mus'), e);
   });
   // ov._guard: dialog yang punya isi belum tersimpan (catatan teks) menangani penutupan sendiri
@@ -928,7 +928,7 @@ export function startDrive(root, { onLogout }) {
     }
     if (free && e.key === '/' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $('#q').focus(); return; }
     if (free && e.key === '?' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); keysHelp(); return; }
-    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#set').hidden) closeSet(); else if (!$('#pv').hidden) closePv(); else if (!$('#up').hidden && !upMin && !typing) closeUp(); else keepCardFocus(clearSel); }
+    if (e.key === 'Escape') { if (!ov.hidden) { if (!ov._guard?.()) close(); } else if (music?.isOpen()) music.back(); else if (!$('#pv').hidden) closePv(); else if (!$('#set').hidden) closeSet(); else if (!$('#up').hidden && !upMin && !typing) closeUp(); else keepCardFocus(clearSel); }
     // Tombol Delete saat memilih: pindahkan ke sampah (di tab Sampah: tidak melakukan apa-apa)
     // Panah kiri/kanan di pratinjau: file sebelumnya/berikutnya
     // + / - / 0 di pratinjau foto: perbesar, perkecil, ukuran asli
