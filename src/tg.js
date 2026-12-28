@@ -186,7 +186,11 @@ function thPump() {
   while (thRun < TH_PAR && thQ.length) {
     const { id, res } = thQ.pop();
     thRun++;
-    call('thumb', id).then(res, () => res(null)).finally(() => { thRun--; thPump(); });
+    // Unduhan thumbnail tidak punya penjaga macet seperti potongan file: yang menggantung dilepas setelah 30 detik,
+    // kalau tidak, enam yang menggantung (sinyal jelek) membuat semua thumbnail berhenti dimuat sampai aplikasi dibuka ulang
+    let to;
+    const limit = new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), 30000); });
+    Promise.race([call('thumb', id), limit]).then(res, () => res(null)).finally(() => { clearTimeout(to); thRun--; thPump(); });
   }
 }
 const fetchThumb = (id) => new Promise((res) => { thQ.push({ id, res }); thPump(); });
