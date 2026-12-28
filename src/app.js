@@ -49,7 +49,7 @@ import { versionsOf, currentOf, sameNameFiles, replacePatches, restorePatches, p
 import { trashPatch, untrashPatch, leftText, sortTrash } from './trash.js';
 import { docType, renderPdf, renderDocx, docError } from './docview.js';
 import { mountChunks } from './chunks.js';
-import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold } from './docindex.js';
+import { loadIndex, contentHit, words, canIndex, indexed, indexBlob, dropIndex, clearIndex, fold, hasAll } from './docindex.js';
 import { tdSupported, tdBoot, tdSummary, tdOpen } from './tdnative.js';
 
 const LS = {
@@ -326,9 +326,12 @@ export function startDrive(root, { onLogout }) {
       const inTrash = st.tab === 'trash';
       L = L.filter((it) => {
         if (inTrash ? !(it.t && !par(it)?.t) : !alive(it)) return false;
-        if (it.n.toLowerCase().includes(q) || foldC(it.n).includes(fq)) return true;
+        // Beberapa kata cocok walau tidak bersebelahan ("naruto 12" menemukan "Naruto Shippuden - 12.mkv"),
+        // sama seperti pencarian isi dokumen dan Google Drive
+        const nf = foldC(it.n);
+        if (it.n.toLowerCase().includes(q) || nf.includes(fq) || (ws.length > 1 && hasAll(nf, ws))) return true;
         // Deskripsi juga dicari (seperti Google Drive)
-        if (it.ds && foldC(it.ds).includes(fq)) { qHits.set(it.id, it.ds.length > 90 ? it.ds.slice(0, 89) + '…' : it.ds); return true; }
+        if (it.ds && (foldC(it.ds).includes(fq) || (ws.length > 1 && hasAll(foldC(it.ds), ws)))) { qHits.set(it.id, it.ds.length > 90 ? it.ds.slice(0, 89) + '…' : it.ds); return true; }
         const h = it.k === 'file' ? contentHit(it, ws) : null;
         if (h === null) return false;
         qHits.set(it.id, h);
@@ -1453,8 +1456,8 @@ export function startDrive(root, { onLogout }) {
         .map(([id, n], i, a) => (i === a.length - 1 ? `<b aria-current="location">${esc(n)}</b>` : `<button data-c="${esc(id)}">${esc(n)}</button><span aria-hidden="true">${ic('chevr')}</span>`)).join('');
       let body;
       if (q) {
-        const fq = fold(q);
-        const hits = [...items.values()].filter((x) => usable(x) && fold(x.n).includes(fq)).sort((a, b) => cmpName(a.n, b.n)).slice(0, 60);
+        const fq = fold(q), ws = words(q);
+        const hits = [...items.values()].filter((x) => usable(x) && (fold(x.n).includes(fq) || (ws.length > 1 && hasAll(fold(x.n), ws)))).sort((a, b) => cmpName(a.n, b.n)).slice(0, 60);
         body = hits.length ? hits.map((x) => row(x, ['Drive Saya', ...chain(pid(x)).map(name)].join(' › '))).join('') : '<p class="fpe">Tidak ada folder dengan nama itu.</p>';
       } else {
         const list = kids(cur);
