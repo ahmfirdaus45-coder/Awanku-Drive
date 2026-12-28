@@ -125,11 +125,11 @@ h1{font-size:22px;margin:0 0 4px;word-break:break-word}.m{color:var(--mut);margi
 ${PUB_CSS}
 </style></head><body><main class="w"><div class="brand"><i></i>Awanku Drive</div>${body}<p class="f">Dibagikan dari Awanku Drive</p></main>${extra}</body></html>`;
 }
+// Halaman buatan server (daftar folder, formulir sandi, pratinjau teks) tidak boleh dibingkai situs lain
+const NOFRAME = { 'Content-Security-Policy': "frame-ancestors 'self'" };
 function send(res, code, html, extra = {}) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Robots-Tag', 'noindex');
-  // Halaman buatan server (daftar folder, formulir sandi, pratinjau teks) tidak boleh dibingkai situs lain
-  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
   for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
   if (!extra['Cache-Control']) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('CDN-Cache-Control', 'no-store'); }
   return res.status(code).send(html);
@@ -181,7 +181,7 @@ function listPage(res, man, tok, dir) {
   const gal = imgs.length > 1 ? `<div class="gal" aria-label="Foto">${imgs.map((g, i) => `<a href="${g.u}" data-g="${i}" aria-label="${esc(g.n)}"><img src="${g.u}" alt="" loading="lazy" decoding="async"></a>`).join('')}</div>` : '';
   return send(res, 200, shell(title, `<h1>${esc(title)}</h1>
 <p class="m">${inDir.length} file · ${esc(fmtSize(total))}</p>${segs.length ? `<nav class="crumb">${crumb}</nav>` : ''}
-${bar}${gal}<div class="list">${rows || '<div class="empty">Folder ini kosong.</div>'}</div>`, `${imgs.length ? LIGHTBOX : ''}${jsonTag('awk-pub', data)}${PUB_JS}`), cacheHeaders('x.html'));
+${bar}${gal}<div class="list">${rows || '<div class="empty">Folder ini kosong.</div>'}</div>`, `${imgs.length ? LIGHTBOX : ''}${jsonTag('awk-pub', data)}${PUB_JS}`), { ...cacheHeaders('x.html'), ...NOFRAME });
 }
 
 async function serveFile(req, res, man, tok, path, { status = 200, index = false, base = index } = {}) {
@@ -257,7 +257,7 @@ async function textPage(res, man, tok, path, loc) {
   const href = `/w/${tok}/${encPath(path)}`;
   return send(res, 200, shell(name, `<nav class="crumb"><a href="/w/${tok}/${dir ? `${encPath(dir)}/` : ''}">&#8592; ${esc(dir ? dir.split('/').pop() : man.n)}</a></nav>
 <h1>${esc(name)}</h1><p class="m">${esc(fmtSize(man.f[path][1]))}${cut ? ' · hanya bagian awal yang ditampilkan' : ''}</p>
-<div class="bar"><a class="btn p" href="${href}?unduh=1" download>&#11015; Unduh</a></div><pre class="tx">${esc(text) || '<i>(kosong)</i>'}</pre>`), cacheHeaders('x.html', { list: true }));
+<div class="bar"><a class="btn p" href="${href}?unduh=1" download>&#11015; Unduh</a></div><pre class="tx">${esc(text) || '<i>(kosong)</i>'}</pre>`), { ...cacheHeaders('x.html', { list: true }), ...NOFRAME });
 }
 
 // ---------- file_id untuk aplikasi ----------
@@ -338,7 +338,7 @@ export default async function handler(req, res) {
     // Link bersandi: tanya sandi dulu, dan semua jawaban (halaman, file) tidak disimpan CDN
     // ?lihat=1 (pratinjau teks) dan ?unduh=1 ikut dibawa kembali setelah sandi benar
     const back = `/w/${tok}/${raw ? encPath(raw.replace(/^\/+/, '')) : ''}${q.lihat ? '?lihat=1' : q.unduh ? '?unduh=1' : ''}`;
-    if (!(await pwGate(req, res, { payload: tok.split('.')[0], tag: info.p, key: KEY(), back, path: `/w/${tok}`, page: (c, t, b) => send(res, c, shell(t, b)) }))) return;
+    if (!(await pwGate(req, res, { payload: tok.split('.')[0], tag: info.p, key: KEY(), back, path: `/w/${tok}`, page: (c, t, b) => send(res, c, shell(t, b), NOFRAME) }))) return;
     const set = res.setHeader.bind(res);
     res.setHeader = (k, v) => (/^(cdn-)?cache-control$/i.test(k) ? set(k, /^cdn/i.test(k) ? 'no-store' : 'private, no-store') : set(k, v));
   }
