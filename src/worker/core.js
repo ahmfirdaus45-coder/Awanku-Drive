@@ -576,18 +576,24 @@ let openUpSender = async () => {
     reconnectRetries: 3,
   });
   const dc = await client.getDC(dcId, true);
-  const ok = await Promise.race([
-    sender.connect(new client._connection({
-      ip: dc.ipAddress,
-      port: dc.port,
-      dcId,
-      loggers: client._log,
-      proxy: client._proxy,
-      testServers: client.testServers,
-      socket: client.networkSocket,
-    }), false),
-    sleep(15000).then(() => { throw new Error('timeout'); }),
-  ]);
+  const conn = sender.connect(new client._connection({
+    ip: dc.ipAddress,
+    port: dc.port,
+    dcId,
+    loggers: client._log,
+    proxy: client._proxy,
+    testServers: client.testServers,
+    socket: client.networkSocket,
+  }), false);
+  let ok;
+  try {
+    ok = await Promise.race([conn, sleep(15000).then(() => { throw new Error('timeout'); })]);
+  } catch (e) {
+    // Koneksi yang terlambat tersambung sesudah batas waktu dulu dibiarkan hidup (WebSocket & ping terus jalan)
+    closeUpSender(sender);
+    conn.then(() => closeUpSender(sender), () => {});
+    throw e;
+  }
   if (ok === false) { closeUpSender(sender); return null; }
   sender.dcId = dcId;
   sender.userDisconnected = false;
