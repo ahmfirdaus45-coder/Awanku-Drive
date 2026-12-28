@@ -586,7 +586,12 @@ export function startDrive(root, { onLogout }) {
     const navKey = `${st.tab}|${st.folder}|${st.q ? 'q' : ''}`;
     const keepN = !toTop && backY == null && navKey === lastNav && win && scrollY > innerHeight ? win.shown : 0;
     if (navKey !== lastNav) { lastNav = navKey; navFlip = !navFlip; out.classList.toggle('enter1', navFlip); out.classList.toggle('enter2', !navFlip); }
-    if (sel.size) { const vis = new Set(L.map((x) => x.id)); for (const id of [...sel]) if (!vis.has(id)) sel.delete(id); }
+    if (sel.size) {
+      const vis = new Set(L.map((x) => x.id));
+      for (const id of [...sel]) if (!vis.has(id)) sel.delete(id);
+      // Pilihan yang tidak terlihat lagi baru dibuang di sini: tombol Baru dihitung ulang supaya tidak tetap tersembunyi
+      if (!sel.size) $('#fab').hidden = st.tab === 'trash' || !!st.q;
+    }
     renderSel(L);
     let top = '';
     if (st.q) top = readNote();
