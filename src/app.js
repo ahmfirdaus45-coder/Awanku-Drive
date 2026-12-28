@@ -1851,6 +1851,8 @@ export function startDrive(root, { onLogout }) {
     }
     if (j.type === 'dl') return j.ac?.abort();
     j.cancelled = true;
+    // Sudah 100% ("Menyelesaikan di Telegram…"): pesan terakhir mungkin sudah sampai di Telegram walau dibatalkan
+    if (j.st === 'go' && j.p >= 0.999) j.lateCancel = true;
     if (j.st === 'go') return tg.cancelUpload(j.jobId);
     // Belum/tidak sedang dikirim (antre, dijeda, terputus, gagal): langsung selesai dibatalkan
     endCancel(j);
@@ -1861,9 +1863,12 @@ export function startDrive(root, { onLogout }) {
   /** Tutup upload yang dibatalkan (dipakai juga saat pengiriman yang sedang jalan berhenti karena batal). */
   function endCancel(j) {
     j.st = 'cancel';
-    j.msg = 'Dibatalkan';
+    j.msg = j.lateCancel ? 'Dibatalkan, tapi file mungkin sudah tersimpan. Cek foldernya' : 'Dibatalkan';
     j.pausing = false;
     if (j.resume?.piecesDone) load();
+    // Dibatalkan di detik terakhir: muat ulang sebentar lagi supaya file yang ternyata sudah tersimpan langsung terlihat
+    // (dulu baru muncul di sinkron berikutnya dan terkesan pembatalan tidak berhasil)
+    else if (j.lateCancel) setTimeout(() => load(), 5000);
     if (j.srcFor && !j.resume?.piecesDone) srcSet(j.srcFor, null);
     j.resume = null;
     if (j.f?.shared) clearShared([j.f]);
