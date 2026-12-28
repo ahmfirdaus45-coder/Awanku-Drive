@@ -264,8 +264,13 @@ export async function getConfig() {
   const { client, peer } = need();
   let best = null;
   const add = (m) => { const c = parseCfg(m.message); if (c && (!best || m.id > best.msgId)) best = { ...c, msgId: m.id }; };
-  try { for await (const m of client.iterMessages(peer, { search: CFG_TAG, limit: 20 })) add(m); } catch {}
+  let searchErr = null;
+  try { for await (const m of client.iterMessages(peer, { search: CFG_TAG, limit: 20 })) add(m); } catch (e) { searchErr = e; }
   if (!best) for await (const m of client.iterMessages(peer, { limit: 60 })) add(m);
+  // Pencarian gagal (jaringan/flood) dan catatan tidak ada di 60 pesan terakhir: belum tentu memang tidak ada.
+  // Dulu dianggap kosong, lalu catatan baru dibuat dari isi HP saja dan jadi yang terbaru, menutupi kunci
+  // pemindahan & pengaturan yang tersimpan. Lempar galat supaya sinkron dicoba lagi lain kali.
+  if (!best && searchErr) throw searchErr;
   cfgMsg = best?.msgId || 0;
   return best;
 }
