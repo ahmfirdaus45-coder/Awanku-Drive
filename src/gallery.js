@@ -17,7 +17,8 @@ export const gallerySupported = !!G;
 const KEY = 'awk_gallery';
 // since = mulai dari (pilihan pengguna, detik); mark = sampai mana galeri sudah beres dipindai
 // fail = {id: berapa kali gagal dibuka}; skipped = jumlah file yang dilewati karena terus gagal dibuka
-const DEF = { on: false, wifi: true, buckets: null, dest: null, since: 0, mark: 0, done: {}, last: 0, count: 0, fail: {}, skipped: 0 };
+// stop = kapan pengguna terakhir membatalkan upload cadangan (cadangan otomatis berhenti 30 menit)
+const DEF = { on: false, wifi: true, buckets: null, dest: null, since: 0, mark: 0, done: {}, last: 0, count: 0, fail: {}, skipped: 0, stop: 0 };
 const load = () => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch { return { ...DEF }; } };
 const save = (c) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch {} };
 const BATCH = 30;
@@ -39,7 +40,10 @@ export function initGallery(h) {
   if (!G) return { open() {}, run() {}, hold: () => false, ended() {}, summary: () => '' };
   const { items, alive, pid, jobs, toast } = h;
   let cfg = load();
+  // Belum tahu jaringannya sampai status pertama terbaca: upload cadangan yang dilanjutkan saat aplikasi dibuka lewat
+  // data seluler jangan sempat jalan (dulu dianggap Wi-Fi sampai 4 detik kemudian, video besar terlanjur lewat seluler)
   let net = { online: true, wifi: true };
+  let netKnown = false;
   let access = 'none';
   let busy = false;
   let note = '';
@@ -53,14 +57,23 @@ export function initGallery(h) {
   };
   // Yang dijeda pengguna ikut dihitung: selama dijeda, galeri tidak mengantrekan foto berikutnya
   const activeBk = () => jobs.filter((j) => j.bk && (j.st === 'go' || j.st === 'wait' || j.st === 'pause'));
-  const waitingWifi = () => cfg.wifi && !net.wifi;
+  const waitingWifi = () => cfg.wifi && (!netKnown || !net.wifi);
+  // Upload cadangan yang dibatalkan pengguna: jangan langsung mengantrekan foto berikutnya
+  const STOP_MS = 30 * 60 * 1000;
+  const stopped = () => Date.now() - (cfg.stop || 0) < STOP_MS;
 
   async function refresh() {
+    const was = waitingWifi();
     try {
       const s = await G.status();
       net = { online: !!s.online, wifi: !!s.wifi };
       access = s.access || 'none';
     } catch (e) { console.error(e); }
+    // Status gagal dibaca: anggap seperti dulu (Wi-Fi) daripada menahan cadangan selamanya
+    netKnown = true;
+    // Ternyata pakai data seluler: upload cadangan yang terlanjur jalan dijeda; ternyata Wi-Fi: yang tertahan dilanjutkan
+    if (!was && waitingWifi()) h.onNet?.();
+    else if (was && !waitingWifi()) h.pump();
   }
 
   const folderOk = (id) => { const f = id && items.get(id); return f && f.k === 'folder' && alive(f) ? f : null; };
@@ -102,6 +115,8 @@ export function initGallery(h) {
       if (access === 'none') { note = 'Izin galeri belum diberikan'; return; }
       if (!net.online) { note = 'Menunggu internet'; return; }
       if (waitingWifi()) { note = 'Menunggu Wi-Fi'; return; }
+      // Baru saja dibatalkan pengguna (mis. "Batalkan semua" karena pakai data seluler): tunggu, kecuali diminta lewat tombol
+      if (stopped() && !['manual', 'izin', 'atur'].includes(why)) { note = 'Dihentikan karena dibatalkan. Ketuk Cadangkan sekarang untuk lanjut'; return; }
       if (activeBk().length) { note = activeBk().every((j) => j.st === 'pause') ? 'Cadangan dijeda' : 'Sedang mencadangkan'; return; }
       // Upload cadangan yang terputus/gagal dari sebelumnya dihidupkan lagi dulu (atau dilewati kalau filenya
       // sudah tidak ada), supaya tidak menahan foto itu dan penanda pemindaian selamanya
@@ -219,8 +234,16 @@ export function initGallery(h) {
   /** Dipanggil antrean upload saat sebuah job cadangan selesai/dibatalkan. */
   function ended(j) {
     if (!j.bk) return;
-    if (j.st === 'ok' || j.st === 'cancel') set({ done: markDone(cfg.done, [j.gk]), ...(j.st === 'ok' ? { count: (cfg.count || 0) + 1, last: Date.now() } : {}) });
-    if (!activeBk().length) { note = ''; setTimeout(() => run('lanjut'), 300); }
+    // Dibatalkan pengguna: foto itu dilewati (dihitung di "file dilewati", bukan dianggap sudah dicadangkan) dan
+    // cadangan berhenti sebentar. Dulu langsung mengantrekan 30 foto berikutnya begitu job terakhir berhenti.
+    const userCancel = j.st === 'cancel' && !j.dropped;
+    if (j.st === 'ok') set({ done: markDone(cfg.done, [j.gk]), count: (cfg.count || 0) + 1, last: Date.now() });
+    else if (userCancel) set({ done: markDone(cfg.done, [j.gk]), skipped: (cfg.skipped || 0) + 1, stop: Date.now() });
+    else if (j.st === 'cancel') set({ done: markDone(cfg.done, [j.gk]) });
+    if (!activeBk().length) {
+      note = '';
+      if (!stopped()) setTimeout(() => run('lanjut'), 300);
+    }
     paint();
   }
   /** Antrean upload menahan job cadangan saat harus lewat Wi-Fi tapi sedang pakai data seluler. */
@@ -239,6 +262,7 @@ export function initGallery(h) {
   onAppBack(() => run('buka'));
   setInterval(() => run('jadwal'), 15 * 60 * 1000);
   setTimeout(() => run('mulai'), 4000);
+  refresh().then(paint);
 
   // ---- layar pengaturan ----
   let shown = false;
@@ -295,7 +319,7 @@ export function initGallery(h) {
     const perm = $('#gperm');
     if (perm) perm.onclick = async () => { await askAccess(); open(); run('izin'); };
     $('#gwifi').onchange = (e) => { set({ wifi: e.target.checked }); if (!e.target.checked) h.pump(); else h.onNet?.(); run('atur'); paint(); };
-    $('#gnow').onclick = () => run('manual');
+    $('#gnow').onclick = () => { set({ stop: 0 }); run('manual'); };
     $('#gdest').onclick = () => {
       shown = false;
       h.folderPicker({ title: 'Folder tujuan cadangan', initial: cfg.dest || 'root', ok: 'Pilih', onOk: (id) => { set({ dest: id === 'root' ? null : id }); if (id === 'root') toast(`Folder "${ROOT_NAME}" dibuat di Drive Saya saat mencadangkan`); open(); }, onCancel: open });
@@ -321,7 +345,7 @@ export function initGallery(h) {
     h.showOv();
     const $ = (s) => h.ov.querySelector(s);
     const go = async (since) => {
-      set({ on: true, since, mark: 0, last: 0, fail: {}, skipped: 0 });
+      set({ on: true, since, mark: 0, last: 0, fail: {}, skipped: 0, stop: 0 });
       await G.setAuto({ on: true }).catch(() => {});
       open();
       run('manual');
