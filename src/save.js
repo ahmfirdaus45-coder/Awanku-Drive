@@ -117,6 +117,9 @@ async function saveWeb(item, onProg, signal) {
       return { where: 'folder Unduhan (lihat progresnya di daftar unduhan browser)' };
     }
   }
+  // Tanpa service worker (mis. sesudah muat ulang paksa) seluruh file ditampung di memori: file sangat besar
+  // membuat tab browser mogok di tengah unduhan, jadi lebih baik berhenti di awal dengan penjelasan
+  if (item.s > 1024 * 1024 * 1024) throw new Error('File ini terlalu besar untuk diunduh di browser ini. Muat ulang halaman (biasa, bukan Ctrl+Shift+R) lalu coba lagi, atau pakai Chrome/Edge');
   const parts = [];
   for await (const b of iterFile(item, signal)) { parts.push(b); done += b.length; onProg?.(done / item.s); }
   const url = URL.createObjectURL(new Blob(parts, { type: item.m || 'application/octet-stream' }));
