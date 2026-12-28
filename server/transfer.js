@@ -38,7 +38,9 @@ const HARD = Number(env.AWK_HARD_MIN || 345) * MIN; // hentikan transfer yang se
 const WORK = env.AWK_WORK || '/tmp/awk';
 const CLEANING = env.AWK_CLEANING || '/tmp/awk-cleaning'; // ada selama alat bawaan runner dihapus di latar belakang
 const MAX_CHAIN = 60;
-const SAVE_MS = Number(env.AWK_SAVE_MS || 10000);
+const SAVE_MS = Number(env.AWK_SAVE_MS || 20000); // 10 detik ternyata membuat Telegram minta jeda ~3 menit terus-menerus (28 Des)
+// Jeda yang diminta Telegram untuk menyimpan catatan, berlaku untuk semua pemindahan. slow: jarak simpan dilipatgandakan.
+const editRest = { until: 0, slow: 1, at: 0 };
 const QUOTA_WAIT = 345 * MIN; // jeda sebelum file yang kena batas unduhan dicoba lagi (jadwal berkala tiap 6 jam)
 const QUOTA_ROUNDS = 4;
 // 16 bagian lewat 1+4 sambungan: tanpa jeda dari Telegram (~17 MB/dtk). 32 lewat 1+8 kena jeda terus (~1 MB/dtk).
@@ -174,8 +176,11 @@ class Job {
    */
   async save(force = false, maxWait = Infinity) {
     if (!force && Date.now() < this.next) return;
+    // Telegram sedang minta jeda: simpanan di tengah jalan dilewati, hanya hasil akhir (maxWait tak terbatas) yang ditunggu
+    if (Date.now() < editRest.until && (!force || editRest.until - Date.now() > maxWait * 1000)) { this.next = Math.max(this.next, editRest.until); return; }
+    if (editRest.slow > 1 && Date.now() - editRest.at > 10 * MIN) { editRest.slow = 1; }
     if (this.saving) { await this.saving.catch(() => {}); if (!force) return; }
-    this.next = Date.now() + SAVE_MS * Math.max(1, beatJobs.size); // berjalan bersamaan: catatan bergantian disimpan, supaya Telegram tidak minta jeda
+    this.next = Date.now() + SAVE_MS * editRest.slow * Math.max(1, beatJobs.size); // berjalan bersamaan: catatan bergantian disimpan, supaya Telegram tidak minta jeda
     const maxFlood = force ? maxWait : 20;
     this.saving = (async () => {
       const now = await this.drive.job(this.d.msgId, { maxFlood, tries: 3 }).catch((e) => { if (e.seconds) throw e; return undefined; }); // undefined = gagal baca, null = catatan dihapus
@@ -188,7 +193,7 @@ class Job {
       await this.drive.saveJob(this.d, { maxFlood });
     })().finally(() => { this.saving = null; });
     await this.saving.catch((e) => {
-      if (e.seconds) { this.next = Date.now() + e.seconds * 1000 + 1000; log(`Progres disimpan lagi setelah jeda Telegram ${e.seconds} detik`); }
+      if (e.seconds) { editRest.until = Date.now() + e.seconds * 1000 + 1000; editRest.at = Date.now(); editRest.slow = Math.min(4, editRest.slow * 2); this.next = Date.now() + e.seconds * 1000 + 1000; log(`Progres disimpan lagi setelah jeda Telegram ${e.seconds} detik`); }
       else log('Catatan gagal disimpan:', e.message);
     });
   }
@@ -274,7 +279,7 @@ async function doJob(drive, d, slot, job) {
       log(`Mengunggah ${samar(name)} (${fmtB(size)})${thumb ? ' + gambar kecil' : ''}`);
       const itemId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       d.it = itemId;
-      await job.save(true);
+      await job.save(true, 5); // jeda Telegram untuk catatan tidak menahan unggahan (dulu bisa ~3 menit per file)
       const t1 = Date.now();
       try {
         await uploadVia(drive, f.abs, {
@@ -469,7 +474,7 @@ async function doJob(drive, d, slot, job) {
           }
           // Disk sedang dipakai pemindahan lain: tunggu sampai lega, jangan digagalkan
           for (let w = 0; e.size && ahead?.idx !== ei && e.size > free - 512 * 1024 * 1024 && disk.busy(slot) && !job.cancelled && elapsed() <= SOFT; w++) {
-            if (w === 0) { d.cur = { k, n: 'Menunggu ruang disk dari pemindahan lain…', ph: 'tunggu' }; await job.save(true); }
+            if (w === 0) { d.cur = { k, n: 'Menunggu ruang disk dari pemindahan lain…', ph: 'tunggu' }; await job.save(true, 5); }
             await sleep(5000);
             if (w % 6 === 5) await job.save();
             free = await disk.free(freeBytes(WORK), slot);
@@ -565,7 +570,7 @@ async function doJob(drive, d, slot, job) {
       const wait = pass === 1 ? MIN / 4 : MIN;
       if (elapsed() + wait > SOFT) return 'waktu';
       d.cur = { n: `Menunggu ${wait < MIN ? `${Math.round(wait / 1000)} detik` : `${Math.round(wait / MIN)} menit`} sebelum mencoba lagi ${failures.length} file`, ph: 'tunggu' };
-      await job.save(true);
+      await job.save(true, 5);
       await sleep(wait);
     }
   }
