@@ -181,7 +181,8 @@ async function stream(req, res, info, tok, inline) {
   const loc = await locate(info);
   if (loc.busy) return busy(res);
   if (loc.gone != null) return gone(res, loc.gone);
-  const range = req.headers.range;
+  // Hanya satu rentang yang diteruskan: jawaban multi-rentang (multipart/byteranges) akan rusak karena Content-Type ditimpa
+  const range = /^bytes=\d*-\d*$/.test(req.headers.range || '') ? req.headers.range : undefined;
   const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc.path}`, { headers: range ? { Range: range } : {} });
   // Rentang di luar ukuran file (pengelola unduhan/pemutar melanjutkan file yang sudah selesai): 416 apa adanya,
   // bukan halaman "sedang sibuk", dan lokasi file tetap disimpan
