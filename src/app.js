@@ -1448,7 +1448,8 @@ export function startDrive(root, { onLogout }) {
       const hasKids = parents.has(x.id);
       return `<button class="fprow" data-f="${esc(x.id)}" style="${folderHex(x.fc) ? `--fc:${folderHex(x.fc)}` : ''}">${ic('folder')}<span class="fpn"><b>${esc(x.n)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${hasKids || sub ? ic('chevr', 'fpgo') : ''}</button>`;
     };
-    function paint() {
+    // Isi yang berubah saat mengetik di kotak cari (jalur & daftar), dipisah supaya kotak cari tidak ikut digambar ulang
+    function parts() {
       parents = new Set();
       for (const x of items.values()) if (usable(x)) parents.add(pid(x));
       const path = chain(cur);
@@ -1465,6 +1466,15 @@ export function startDrive(root, { onLogout }) {
         body = (rc.length ? `<div class="fpsec">Terakhir dipakai</div>${rc.map((id) => row(items.get(id), ['Drive Saya', ...chain(pid(items.get(id))).map(name)].join(' › '))).join('')}<div class="fpsec">Semua folder</div>` : '')
           + (list.length ? list.map((x) => row(x)).join('') : `<p class="fpe">${cur === 'root' ? 'Belum ada folder.' : 'Folder ini tidak punya subfolder.'}</p>`);
       }
+      return { path, crumb, body };
+    }
+    const go = (id) => { cur = id; q = ''; making = false; paint(); ov.querySelector('#fpl')?.scrollTo(0, 0); };
+    const wire = () => {
+      ov.querySelectorAll('.fprow').forEach((b) => (b.onclick = () => go(b.dataset.f)));
+      ov.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => go(b.dataset.c)));
+    };
+    function paint() {
+      const { path, crumb, body } = parts();
       ov.className = 'ov c';
       ov.innerHTML = `<div class="dlg fpk" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3>${extra}
         <div class="fph"><button class="ib" id="fpup" aria-label="Ke folder di atasnya" ${cur === 'root' || q ? 'aria-disabled="true"' : ''}>${ic('back')}</button><nav class="fpc" aria-label="Lokasi">${q ? '<b>Hasil cari</b>' : crumb}</nav></div>
@@ -1474,20 +1484,23 @@ export function startDrive(root, { onLogout }) {
         <div class="row fpb"><button class="btn" id="fpn" ${making || q ? 'hidden' : ''}>${ic('plus')}Folder baru</button><span class="fsp"></span><button class="btn" id="dc">Batal</button><button class="btn p" id="dk" ${q ? 'disabled' : ''}>${esc(okText)}</button></div></div>`;
       showOv();
       ov._onClose = onCancel || null;
-      const go = (id) => { cur = id; q = ''; making = false; paint(); ov.querySelector('#fpl')?.scrollTo(0, 0); };
-      ov.querySelectorAll('.fprow').forEach((b) => (b.onclick = () => go(b.dataset.f)));
-      ov.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => go(b.dataset.c)));
+      wire();
       // aria-disabled, bukan disabled: kalau tombol ini tidak bisa difokus, kolom cari jadi yang pertama difokus
       // dan papan ketik HP muncul tiap pindah folder
       $('#fpup').onclick = () => { if (cur !== 'root' && !q) go(path.length > 1 ? path[path.length - 2] : 'root'); };
       const si = $('#fps');
+      // Hanya jalur, daftar, dan tombol yang diperbarui: dulu seluruh dialog (termasuk kotak ini) digambar ulang tiap
+      // huruf, papan ketik HP berkedip, saran kata GBoard putus, dan spasi di depan terhapus
       si.oninput = () => {
-        const pos = si.selectionStart;
         q = si.value.trim() ? si.value : '';
-        paint();
-        const ni = $('#fps');
-        ni.focus();
-        try { ni.setSelectionRange(pos, pos); } catch {}
+        const { crumb, body } = parts();
+        ov.querySelector('#fpl').innerHTML = body;
+        ov.querySelector('.fpc').innerHTML = q ? '<b>Hasil cari</b>' : crumb;
+        if (cur === 'root' || q) $('#fpup').setAttribute('aria-disabled', 'true'); else $('#fpup').removeAttribute('aria-disabled');
+        const nb2 = $('#fpn');
+        if (nb2) nb2.hidden = making || !!q;
+        $('#dk').disabled = !!q;
+        wire();
       };
       $('#dc').onclick = () => close();
       $('#dk').onclick = () => {
@@ -1514,6 +1527,8 @@ export function startDrive(root, { onLogout }) {
             treeC = null;
             if (n !== v) toast(`Sudah ada "${v}", folder dibuat sebagai "${n}"`);
             renderSoon();
+            // Dialog sudah ditutup selagi folder dibuat: jangan dibuka lagi (file dari menu Bagikan sudah dilepas)
+            if (ov.hidden || !ov.querySelector('.fpk')) return;
             go(f.id);
           } catch (err) {
             toast(`Gagal membuat folder: ${tg.errText(err)}`);
