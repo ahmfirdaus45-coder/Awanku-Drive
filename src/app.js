@@ -666,6 +666,15 @@ export function startDrive(root, { onLogout }) {
     }
   }, { rootMargin: '200px' });
 
+  /**
+   * Saringan yang hanya terlihat selama mencari dibuang saat pencarian dikosongkan: saringan waktu (kecuali di Terbaru,
+   * yang chip waktunya tetap tampil tanpa mencari) dan saringan jenis di tab Foto (chipnya tersembunyi di sana, dulu
+   * tetap aktif tanpa terlihat dan tombol kembali pertama seolah tidak berbuat apa-apa).
+   */
+  function dropQFilters() {
+    if (st.tab !== 'recent') st.when = '';
+    if (st.tab === 'photos') st.type = '';
+  }
   function renderChips() {
     const c = $('#chips');
     const any = items.size > 0;
@@ -3547,7 +3556,7 @@ export function startDrive(root, { onLogout }) {
   // Render ditunda sebentar selama mengetik (seperti Drive), supaya tiap huruf tidak menyusun ulang seluruh daftar
   let qT = 0;
   $('#q').oninput = (e) => {
-    st.q = e.target.value; if (!st.q) st.when = ''; $('#qx').hidden = !st.q; showQh();
+    st.q = e.target.value; if (!st.q) dropQFilters(); $('#qx').hidden = !st.q; showQh();
     clearTimeout(qT);
     if (!st.q) render(); else qT = setTimeout(render, 140);
   };
@@ -3595,7 +3604,7 @@ export function startDrive(root, { onLogout }) {
       render();
     }
   });
-  $('#qx').onclick = () => { st.q = ''; st.when = ''; $('#q').value = ''; $('#qx').hidden = true; render(); };
+  $('#qx').onclick = () => { st.q = ''; dropQFilters(); $('#q').value = ''; $('#qx').hidden = true; render(); };
   $('#rf').onclick = () => load();
   // Tarik ke bawah dari puncak daftar untuk menyinkronkan ulang (seperti Drive/Dropbox di HP)
   initPull(() => load(), (t) => isLocked() || !$('#ov').hidden || !$('#pv').hidden || sel.size > 0 || !!music?.isOpen()
@@ -3804,7 +3813,7 @@ export function startDrive(root, { onLogout }) {
       requestAnimationFrame(() => { back(); requestAnimationFrame(back); });
     }
   }
-  const clearQ = () => { st.q = ''; st.when = ''; $('#q').value = ''; $('#qx').hidden = true; };
+  const clearQ = () => { st.q = ''; dropQFilters(); $('#q').value = ''; $('#qx').hidden = true; };
   const gate = exitGate(2000);
   function goBack() {
     const step = backStep({
