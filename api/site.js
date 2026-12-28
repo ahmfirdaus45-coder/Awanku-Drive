@@ -332,7 +332,8 @@ export default async function handler(req, res) {
   const raw = String(q.p || '');
   if (info.p) {
     // Link bersandi: tanya sandi dulu, dan semua jawaban (halaman, file) tidak disimpan CDN
-    const back = `/w/${tok}/${raw ? encPath(raw.replace(/^\/+/, '')) : ''}`;
+    // ?lihat=1 (pratinjau teks) dan ?unduh=1 ikut dibawa kembali setelah sandi benar
+    const back = `/w/${tok}/${raw ? encPath(raw.replace(/^\/+/, '')) : ''}${q.lihat ? '?lihat=1' : q.unduh ? '?unduh=1' : ''}`;
     if (!(await pwGate(req, res, { payload: tok.split('.')[0], tag: info.p, key: KEY(), back, path: `/w/${tok}`, page: (c, t, b) => send(res, c, shell(t, b)) }))) return;
     const set = res.setHeader.bind(res);
     res.setHeader = (k, v) => (/^(cdn-)?cache-control$/i.test(k) ? set(k, /^cdn/i.test(k) ? 'no-store' : 'private, no-store') : set(k, v));

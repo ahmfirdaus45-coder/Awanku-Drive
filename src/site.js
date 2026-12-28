@@ -164,8 +164,8 @@ export function openSite(folder, all, h) {
         </button>
         ${skip ? `<p class="swarn">${ic('warn')}<span>${skip} file tidak ikut${big ? ` (${big} lebih dari 20 MB, batas file lewat bot Telegram)` : ''}.</span></p>` : ''}
         ${ready ? '' : `<p class="swarn">${ic('warn')}<span>Butuh link privat lewat bot dulu (bot + channel privat + kunci pemindahan).</span></p><button class="lnk" data-a="set">Atur bot bagikan</button>`}
-        ${pwField(pwv)}
-        <p class="sm">Isi sandi kalau halaman ini cuma untuk orang tertentu. Sandinya tidak disimpan di mana pun, jadi catat sendiri.</p>
+        ${md === 'list' ? `${pwField(pwv)}
+        <p class="sm">Isi sandi kalau halaman ini cuma untuk orang tertentu. Sandinya tidak disimpan di mana pun, jadi catat sendiri.</p>` : ''}
         <p class="sm">Isi folder disalin ke channel bot bagikan (tidak diunggah ulang). File di Drive tidak berubah. Halaman situs berjalan terpisah dari aplikasi, jadi tidak bisa membaca data Drive-mu.</p>
         <div class="srowb"><button class="btn p" data-a="go" ${ready && ok.length && (md === 'list' || hasIndex) ? '' : 'disabled'}>${ic('globe')}Terbitkan</button></div>`}
     </div>`;
@@ -195,7 +195,9 @@ export function openSite(folder, all, h) {
   };
   const live = () => ov.dataset.dlg === tok && !!ov.querySelector('.shr.site');
   async function run(prev) {
-    const pw = prev ? '' : readPw(pwv, toast);
+    // Situs web berjalan terkunci (sandbox) di browser, jadi cookie sandinya tidak terkirim untuk skrip & gambarnya:
+    // sandi hanya untuk Halaman folder
+    const pw = prev || md !== 'list' ? '' : readPw(pwv, toast);
     if (pw == null) return;
     busy = prev ? 'Memeriksa perubahan…' : 'Menyiapkan…';
     paint();

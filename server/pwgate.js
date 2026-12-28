@@ -11,16 +11,22 @@ export const okTag = (payload, key) => mac(key, okText(payload), 27);
 // Batas tebakan per link per instance: 8 salah dalam 10 menit -> ditolak sementara
 const fails = new Map();
 const WIN = 10 * 60 * 1000;
+const MAX_TRY = 8;
 export function tooMany(id, now = Date.now()) {
   const f = fails.get(id);
-  return !!f && now - f.t < WIN && f.n >= 8;
+  return !!f && now - f.t < WIN && f.n >= MAX_TRY;
 }
-function failed(id, now = Date.now()) {
+/** Catat percobaan SEBELUM sandinya diperiksa (ada jeda async): dulu ratusan kiriman sekaligus lolos semua. */
+export function attempt(id, now = Date.now()) {
   const f = fails.get(id);
   if (!f || now - f.t >= WIN) fails.set(id, { n: 1, t: now });
   else f.n++;
   if (fails.size > 500) for (const [k, v] of fails) if (now - v.t >= WIN) fails.delete(k);
+  return fails.get(id).n <= MAX_TRY;
 }
+const forgive = (id) => { const f = fails.get(id); if (f && f.n > 0) f.n--; };
+// Kunci penghitung dari seluruh isi link (ujungnya saja bisa sama untuk dua link dengan jenis file sama)
+const linkId = (payload) => crypto.createHash('sha256').update(String(payload)).digest('base64url').slice(0, 22);
 
 async function readPw(req) {
   const b = req.body;
@@ -45,19 +51,22 @@ export async function pwGate(req, res, { payload, tag, key, back, path, page }) 
   res.setHeader('CDN-Cache-Control', 'no-store');
   const ok = okTag(payload, key);
   if (cookieValues(req.headers?.cookie).some((v) => same(v, ok))) return true;
-  const id = payload.slice(-40);
+  const id = linkId(payload);
   const form = (err) => `${FORM_CSS}<h1>Butuh sandi</h1><p class="m">Pemiliknya melindungi link ini dengan sandi. Masukkan sandinya untuk membuka.</p>
 ${err ? `<p class="pwe" role="alert">${esc(err)}</p>` : ''}<form class="pwf" method="post" action="${esc(back)}"><input type="password" name="pw" autocomplete="current-password" aria-label="Sandi" placeholder="Sandi" required minlength="${PW_MIN}" autofocus><button type="submit">Buka</button></form>`;
-  if (tooMany(id)) { res.setHeader('Retry-After', '600'); page(429, 'Terlalu banyak percobaan', form('Terlalu banyak sandi salah. Coba lagi 10 menit lagi.')); return false; }
+  const busy = () => { res.setHeader('Retry-After', '600'); page(429, 'Terlalu banyak percobaan', form('Terlalu banyak sandi salah. Coba lagi 10 menit lagi.')); return false; };
+  if (tooMany(id)) return busy();
   if (req.method === 'POST') {
+    if (!attempt(id)) return busy();
     const pw = normPw(await readPw(req));
     if (pw.length >= PW_MIN && same(pwTag(pw, key), tag)) {
-      res.setHeader('Set-Cookie', `${PW_COOKIE}=${ok}; Path=${path}; Max-Age=2592000; HttpOnly; Secure; SameSite=None`);
+      forgive(id);
+      // Lax cukup: halaman folder dan /s/ dibuka langsung (bukan disematkan situs lain), gambar & ZIP dari situs yang sama
+      res.setHeader('Set-Cookie', `${PW_COOKIE}=${ok}; Path=${path}; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax`);
       res.setHeader('Location', back);
       res.status(303).end();
       return false;
     }
-    failed(id);
     await new Promise((r) => setTimeout(r, 600)); // memperlambat tebakan
     page(401, 'Sandi salah', form('Sandinya salah. Coba lagi.'));
     return false;
