@@ -112,3 +112,12 @@
 .fpk .fpb{align-items:center;flex-wrap:wrap}
 .fpk .fpb .fsp{flex:1}
 .fpk .fpb #fpn svg{width:16px;height:16px}
+
+/* Tab Foto: judul bulan menempel di bawah kepala halaman saat digulir (seperti Google Foto) */
+.psec{position:sticky;top:var(--hdrH,64px);z-index:4;background:var(--bg);margin-inline:-2px!important;padding:8px 4px 6px;display:flex;align-items:baseline;gap:8px}
+.psec small{font-weight:500;color:var(--mut);font-variant-numeric:tabular-nums}
+@media (max-width:899px){.psec{background:var(--card)}}
+/* Kartu terpilih menyusut sedikit, sama seperti foto terpilih */
+.card .thumb{transition:transform .16s ease}
+.card.sel:not(.fold) .thumb{transform:scale(.94)}
+@media (prefers-reduced-motion:reduce){.card .thumb{transition:none}}

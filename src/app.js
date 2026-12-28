@@ -308,6 +308,8 @@ export function startDrive(root, { onLogout }) {
   }
 
   // ---------- render ----------
+  // Angka dengan pemisah ribuan ("12.345 file"), seperti Google Drive
+  const num = (n) => Number(n || 0).toLocaleString('id-ID');
   let qHits = new Map();
   // Nama yang sudah dilipat (huruf kecil tanpa aksen) diingat, supaya mengetik di kotak cari tidak menormalisasi ulang semua nama
   const foldMemo = new Map();
@@ -481,17 +483,17 @@ export function startDrive(root, { onLogout }) {
   const kidText = (id) => {
     const c = kidN.get(id);
     if (!c || (!c.f && !c.d)) return 'Kosong';
-    return c.d && c.f ? `${c.d + c.f} item` : c.d ? `${c.d} folder` : `${c.f} file`;
+    return c.d && c.f ? `${num(c.d + c.f)} item` : c.d ? `${num(c.d)} folder` : `${num(c.f)} file`;
   };
   /** Pil pemakaian (terpakai · jumlah file) di kepala halaman. */
   function paintQuota() {
     let used = 0, count = 0;
     // Versi lama ikut memakai ruang, tapi bukan file tersendiri (sama dengan hitungan halaman Penyimpanan)
     for (const it of items.values()) if (it.k === 'file') { used += it.s || 0; if (!it.vh) count++; }
-    const h = `<span class="qti">${ic('cloud')}</span><span class="qtx"><span class="qtr"><b>${esc(fmt(used))}</b><span class="qtb">Tanpa batas</span></span><small>terpakai · ${count} file</small></span>`;
+    const h = `<span class="qti">${ic('cloud')}</span><span class="qtx"><span class="qtr"><b>${esc(fmt(used))}</b><span class="qtb">Tanpa batas</span></span><small>terpakai · ${num(count)} file</small></span>`;
     const q = $('#qt');
     if (q._h !== h) { q._h = h; q.innerHTML = h; }
-    q.setAttribute('aria-label', `${fmt(used)} terpakai, ${count} file, kapasitas tanpa batas. Lihat pemakaian penyimpanan`);
+    q.setAttribute('aria-label', `${fmt(used)} terpakai, ${num(count)} file, kapasitas tanpa batas. Lihat pemakaian penyimpanan`);
     return { used, count };
   }
   // Upload beruntun (cadangan galeri, banyak file) yang terlihat di layar: paling sering sekali per 1,2 detik digambar
@@ -604,7 +606,7 @@ export function startDrive(root, { onLogout }) {
       const tn = st.type && GROUPS.find((g) => g[0] === st.type)[1];
       out.innerHTML = top + (tn
         ? `<div class="empty">${ic('search')}<h3>Tidak ada ${esc(tn.toLowerCase())} di sini</h3><div><button class="btn" id="clrT">Tampilkan semua jenis</button></div></div>`
-        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock', photos: 'image' }[st.tab] || 'cloud')}</span><h3>${st.q ? 'Tidak ditemukan' : EMPTY[st.tab][0]}</h3><div>${st.q ? (inFolderScope() ? 'Tidak ada di folder ini.' : 'Coba kata kunci lain.') : EMPTY[st.tab][1]}</div>${inFolderScope() ? `<button class="btn" id="allF">${ic('search')}Cari di seluruh Drive</button>` : ''}${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
+        : `<div class="empty"><span class="art">${ic(st.q ? 'search' : { trash: 'trash', star: 'star', recent: 'clock', photos: 'image' }[st.tab] || 'cloud')}</span><h3>${st.q ? `Tidak ada hasil untuk “${esc(st.q.trim().length > 40 ? st.q.trim().slice(0, 39) + '…' : st.q.trim())}”` : EMPTY[st.tab][0]}</h3><div>${st.q ? (inFolderScope() ? 'Tidak ada di folder ini.' : 'Coba kata kunci lain.') : EMPTY[st.tab][1]}</div>${inFolderScope() ? `<button class="btn" id="allF">${ic('search')}Cari di seluruh Drive</button>` : ''}${!st.q && st.tab === 'home' ? `<button class="btn p" id="emNew">${ic('upload')}Unggah atau buat</button>` : ''}</div>`);
       $('#emNew')?.addEventListener('click', () => $('#fab').click());
       $('#allF')?.addEventListener('click', () => { st.inF = false; render(); });
       $('#clrT')?.addEventListener('click', () => { st.type = ''; render(); });
@@ -618,7 +620,7 @@ export function startDrive(root, { onLogout }) {
     let secs, tail = '';
     if (st.tab === 'photos' && !st.q) {
       top += `<p class="pcount">${L.length} foto & video</p>`;
-      secs = byMonth(L).map((g) => ({ head: `<div class="sec">${esc(g.label)}<small>${g.items.length}</small></div>`, open: '<div class="pgrid">', items: g.items, fn: photoTile }));
+      secs = byMonth(L).map((g) => ({ head: `<div class="sec psec">${esc(g.label)}<small>${num(g.items.length)}</small></div>`, open: '<div class="pgrid">', items: g.items, fn: photoTile }));
     } else if (st.tab === 'recent' && !st.q) secs = groupByWhen(L, (x) => x.e).map((g) => ({ head: `<div class="sec">${esc(g.label)}</div>`, open: wrapOpen, items: g.items, fn: card }));
     else if (st.view === 'grid') secs = [['Folder', F], ['File', Fi]].filter((x) => x[1].length).map(([h, xs]) => ({ head: `<div class="sec">${h}</div>`, open: wrapOpen, items: xs, fn: card }));
     else secs = [{ open: wrapOpen, lead: listHead(), items: L, fn: card }];
@@ -1111,12 +1113,12 @@ export function startDrive(root, { onLogout }) {
     // Satu batang berwarna per jenis (seperti Google One), lalu keterangan per jenis dengan titik warnanya
     const tot = r.groups.reduce((a, x) => a + x[1], 0) || 1;
     const bars = (r.groups.length ? `<div class="sbar" role="img" aria-label="Pemakaian per jenis file">${r.groups.map(([g, b]) => `<u data-g="${esc(g)}" style="flex:${Math.max(0.012, b / tot).toFixed(4)}"></u>`).join('')}</div>` : '')
-      + r.groups.map(([g, b, n]) => `<div class="sg" data-g="${esc(g)}"><i></i><span>${esc(names[g] || g)}</span><small>${n} file</small><b>${fmt(b)}</b></div>`).join('');
+      + r.groups.map(([g, b, n]) => `<div class="sg" data-g="${esc(g)}"><i></i><span>${esc(names[g] || g)}</span><small>${num(n)} file</small><b>${fmt(b)}</b></div>`).join('');
     // Kartu "Bersihkan duplikat" (seperti saran hemat ruang di Google One), di atas daftar File terbesar
     const dup = findDupes(all, alive);
     const dupN = dup.reduce((a, g) => a + g.extra.length, 0), waste = dup.reduce((a, g) => a + g.size * g.extra.length, 0);
     const dupC = dupN ? `<button class="dupc" type="button"><span class="dci">${ic('copy')}</span><span class="dct"><b>Bersihkan file duplikat</b><small>${dupN} salinan · ${esc(fmt(waste))} bisa dihemat</small></span>${ic('chevr')}</button>` : '';
-    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${r.files} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${r.trashFiles} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${old.length} versi)` : ''}</p>${bars}${dupC}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
+    const extra = `<div class="stor"><p><b>${fmt(r.used)}</b> terpakai dari kapasitas tanpa batas · ${num(r.files)} file${r.trash ? `<br>Sampah memakai ${fmt(r.trash)} (${num(r.trashFiles)} file)` : ''}${old.length ? `<br>Versi lama memakai ${fmt(oldB)} (${num(old.length)} versi)` : ''}</p>${bars}${dupC}${r.biggest.length ? '<div class="sec">File terbesar</div>' : ''}</div>`;
     const acts = r.biggest.map((it) => ({ i: look(it), t: `${it.n} · ${fmt(it.s)}`, f: () => openItem(it) }));
     if (r.trash) acts.push({ i: 'trash', t: 'Buka Sampah', f: () => { sel.clear(); st.tab = 'trash'; st.q = ''; $('#q').value = ''; $('#qx').hidden = true; render(); scrollTo(0, 0); } });
     acts.push({ i: 'link', t: 'Pindah dari link', f: pindah });
@@ -2166,6 +2168,11 @@ export function startDrive(root, { onLogout }) {
     showJobs();
   }
   $('#upr').onclick = $('#uph').onclick = $('#upt').onclick = () => { upMin = !upMin; showJobs(); };
+  // Tinggi kepala halaman: judul bulan di tab Foto menempel tepat di bawahnya saat digulir
+  if (typeof ResizeObserver === 'function' && root.querySelector('header')) {
+    const hd = root.querySelector('header');
+    new ResizeObserver(() => root.style.setProperty('--hdrH', `${hd.offsetHeight}px`)).observe(hd);
+  }
   // Tinggi panel transfer dipakai CSS supaya tombol Baru, toast, dan akhir daftar tidak tertutup panel.
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => {
