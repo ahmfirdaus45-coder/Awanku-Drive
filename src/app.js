@@ -1255,7 +1255,8 @@ export function startDrive(root, { onLogout }) {
     const rowsD = [
       ['Jenis', typeName(it)],
       ...(it.k === 'folder'
-        ? (() => { const f = folderStats(desc(it.id).filter((x) => !x.vh)); return [['Isi', [f.folders && `${f.folders} folder`, `${f.files} file`].filter(Boolean).join(', ')], ['Ukuran', fmt(f.bytes)]]; })()
+        // Isi subfolder yang sudah dibuang ke sampah tidak ikut dihitung (kecuali folder ini sendiri sedang di sampah)
+        ? (() => { const f = folderStats(desc(it.id).filter((x) => !x.vh && (it.t || !alive(it) || alive(x)))); return [['Isi', [f.folders && `${f.folders} folder`, `${f.files} file`].filter(Boolean).join(', ')], ['Ukuran', fmt(f.bytes)]]; })()
         : [['Ukuran', fmt(it.s)]]),
       ...(it.k === 'file' && it.count > 1 ? [['Disimpan', `${it.count} bagian di Telegram`]] : []),
       ...(it.k === 'file' && versionsOf(items, it).length ? [['Versi lama', `${versionsOf(items, it).length} versi`]] : []),
@@ -3640,7 +3641,13 @@ export function startDrive(root, { onLogout }) {
     me: () => prof,
     view: () => st.view,
     sort: () => st.sort,
-    usage: () => summarize(items.values(), alive),
+    // Sama dengan halaman Penyimpanan: versi lama tidak dihitung sebagai file, ukurannya tetap masuk terpakai
+    usage: () => {
+      const all = [...items.values()];
+      const r = summarize(all.filter((x) => !x.vh), alive);
+      r.used += all.reduce((a, x) => a + (x.vh && x.k === 'file' ? x.s || 0 : 0), 0);
+      return r;
+    },
     setView: (v) => { st.view = v; savePref(); render(); },
     setSort: (s) => { st.sort = s; st.rev = false; $('#sort').value = s; savePref(); render(); },
     onPrefs: () => { wifiGuard(); pumpUp(); if (jobs.length) showJobs(); },
