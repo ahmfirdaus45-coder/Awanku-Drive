@@ -3689,6 +3689,7 @@ export function startDrive(root, { onLogout }) {
       return true;
     },
     dropJob: (j) => {
+      j.dropped = true; // dibuang galeri sendiri (file hilang/tak bisa diunggah), bukan dibatalkan pengguna
       endCancel(j);
       const i = jobs.indexOf(j);
       if (i >= 0) jobs.splice(i, 1);
