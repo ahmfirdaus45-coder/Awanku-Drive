@@ -77,3 +77,19 @@ test('cek antrean: diam dianggap gagal, dua kali gagal pindah sambungan', async 
   await assert.rejects(d.peek(q, 20)); await assert.rejects(d.peek(q, 20));
   assert.deepEqual(await d.peek(q, 20), []); assert.equal(d.ctl, sehat);
 });
+
+test('Telegram minta jeda untuk catatan: file tetap dipindah, hasil akhir tetap disimpan', async () => {
+  const http = await import('node:http');
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'Content-Length': 5000 }); r.end(q.method === 'HEAD' ? '' : Buffer.alloc(5000, 7)); }).listen(0, '127.0.0.1');
+  await new Promise((k) => srv.once('listening', k));
+  const { processJob } = await import('../server/transfer.js');
+  const files = new Map(); let ditolak = 0; const akhir = [];
+  const drive = { files, folders: new Map(), job: async () => ({ st: 'jalan' }), removeItem: async () => {}, existing: (p, n, s) => [...files.values()].find((f) => f.n === n && (!s || f.s === s)),
+    saveJob: async (d, { maxFlood }) => { if (maxFlood < 190) { ditolak++; throw Object.assign(new Error('FLOOD'), { seconds: 190 }); } akhir.push(d.st); },
+    uploadFile: async (f, o) => { files.set(o.itemId, { n: o.name, s: 5000 }); } };
+  const t = Date.now(); const B = `http://127.0.0.1:${srv.address().port}`;
+  try { assert.equal(await processJob(drive, { jid: 'f', msgId: 1, p: 'root', n: 'f', links: [1, 2, 3].map((i) => `${B}/v${i}.mkv`) }, 5), 'selesai'); } finally { srv.closeAllConnections(); srv.close(); }
+  assert.equal(files.size, 3); assert.deepEqual(akhir, ['selesai']);
+  assert.equal(ditolak, 1); // sesudah jeda pertama diketahui, simpanan berikutnya dilewati
+  assert.ok(Date.now() - t < 30000);
+});

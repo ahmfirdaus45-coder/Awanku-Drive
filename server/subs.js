@@ -278,7 +278,9 @@ export async function translateAll(drive, { budget, translate, log = console.log
     return text;
   };
   let spareN = 0;
-  const jobs = plan(pool(), canOff);
+  // Yang tinggal menunggu penerjemah cadangan didahulukan: tidak memakai jatah Gemini dan sudah lama tertunda
+  const spareFirst = (f) => (canOff(f) && (f.meta?.tf || 0) >= TEXT_TRIES ? 0 : 1);
+  const jobs = plan(pool(), canOff).sort((a, b) => spareFirst(a.f) - spareFirst(b.f));
   const imgCount = ocrOn ? planImages(pool()).filter((f) => !claudeOnly(f)).length : 0;
   const hsCount = ocrOn ? planHardsub(pool(), hardsub).length : 0;
   // Kabar untuk aplikasi: sampai video ke berapa, sedang apa, dan hasil terakhir

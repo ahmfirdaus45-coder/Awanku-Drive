@@ -646,7 +646,7 @@ export class Drive {
    * Penyimpan kabar subtitle ke satu pesan di channel. push(s): simpan yang terbaru, paling sering tiap `every` ms,
    * tanpa menahan terjemahannya; flush(s): simpan kabar terakhir. Gagal menyimpan tidak pernah menghentikan apa pun.
    */
-  subNote({ every = 15000 } = {}) {
+  subNote({ every = 30000 } = {}) {
     let id = 0, latest = null, busy = null, at = 0, timer = 0, end = false;
     const save = async () => {
       const text = subText({ ...latest, upd: Date.now() });
