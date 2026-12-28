@@ -97,7 +97,8 @@ async function filePath(fid) {
 
 // ---------- halaman ----------
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const encPath = (p) => p.split('/').map(encodeURIComponent).join('/');
+// "+" juga di-encode: jalur dioper lewat ?p= (rewrite vercel.json) dan "+" di kueri dibaca sebagai spasi
+const encPath = (p) => p.split('/').map((x) => encodeURIComponent(x).replace(/\+/g, '%2B')).join('/');
 
 function shell(title, body, extra = '') {
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -127,6 +128,8 @@ ${PUB_CSS}
 function send(res, code, html, extra = {}) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('X-Robots-Tag', 'noindex');
+  // Halaman buatan server (daftar folder, formulir sandi, pratinjau teks) tidak boleh dibingkai situs lain
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
   for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
   if (!extra['Cache-Control']) { res.setHeader('Cache-Control', 'no-store'); res.setHeader('CDN-Cache-Control', 'no-store'); }
   return res.status(code).send(html);
@@ -189,7 +192,8 @@ async function serveFile(req, res, man, tok, path, { status = 200, index = false
   const site = man.md === 'site';
   if (!site && req.query?.lihat && textLike(path)) return textPage(res, man, tok, path, loc);
   const html = site && isHtml(path);
-  const range = !html && req.headers.range;
+  // Hanya satu rentang yang diteruskan: jawaban multi-rentang (multipart/byteranges) akan rusak karena Content-Type ditimpa
+  const range = !html && /^bytes=\d*-\d*$/.test(req.headers.range || '') && req.headers.range;
   const up = await fetchFile(`https://api.telegram.org/file/bot${BOT()}/${loc}`, { headers: range ? { Range: range } : {} });
   // Rentang di luar ukuran file (pengelola unduhan melanjutkan file yang sudah selesai): 416 apa adanya, bukan halaman galat
   if (up.status === 416) {
@@ -351,6 +355,11 @@ export default async function handler(req, res) {
       if (dec != null && dec !== raw) {
         const r2 = resolve(man, dec);
         if (!r2.missing) r = r2;
+      }
+      // "C++.txt" yang sampai sebagai "C  .txt" (alamat lama atau ditulis tangan tanpa %2B)
+      if (r.missing && raw.includes(' ')) {
+        const r3 = resolve(man, raw.replace(/ /g, '+'));
+        if (!r3.missing) r = r3;
       }
     }
     if (r.file) return await serveFile(req, res, man, tok, r.file, { index: !!r.index });
