@@ -29,6 +29,8 @@ export function initPull(onRefresh, blocked) {
   }, { passive: true });
   addEventListener('touchmove', (e) => {
     if (y0 === null) return;
+    // Tekan lama lalu geser untuk memilih beberapa file dimulai setelah sentuhan ini: jangan ikut menyegarkan
+    if (e.defaultPrevented || blocked(e.target)) { y0 = null; show(0, true); return; }
     const dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
     // geser menyamping (baris akses cepat, jalur lokasi) atau sudah tergulir: batal
     if (!armed && (Math.abs(dx) > Math.abs(dy) || dy < 0 || scrollY > 0)) { if (Math.abs(dx) > 8 || dy < -8 || scrollY > 0) { y0 = null; show(0, true); } return; }
