@@ -120,7 +120,7 @@ function login() {
       code: `<label for="v">Kode dari Telegram</label><input id="v" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" required>
         <p class="hint">Cek chat dari akun resmi "Telegram" di aplikasi Telegram, dikirim ke ${esc(phone)}.</p><button class="btn p big">Masuk</button><button type="button" class="btn" id="again">Kirim ulang kode</button><button type="button" class="btn" id="back">Ganti nomor</button>`,
       password: `<label for="v">Kata sandi verifikasi dua langkah</label><input id="v" type="password" autocomplete="current-password" required>
-        <p class="hint">Akun kamu memakai verifikasi dua langkah. Masukkan kata sandi Telegram kamu.</p><button class="btn p big">Masuk</button>`,
+        <p class="hint">Akun kamu memakai verifikasi dua langkah. Masukkan kata sandi Telegram kamu.</p><button class="btn p big">Masuk</button><button type="button" class="btn" id="back">Ganti nomor</button>`,
     }[step];
     app.innerHTML = `<div class="login"><div class="hero"><div class="logo big"></div><h1>Awanku Drive</h1>
       <p>Simpan file tanpa batas kapasitas di akun Telegram kamu sendiri. File disimpan di channel privat yang hanya bisa kamu lihat.</p></div>
