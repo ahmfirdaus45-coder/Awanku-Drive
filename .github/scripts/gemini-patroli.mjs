@@ -86,8 +86,8 @@ async function jalan() {
   const akhir = d0.putaran.find(p => !p.gagal), i = akhir ? (parseInt(akhir.bagian, 10) % B.length) : 0;
   const waktu = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Jakarta' }).slice(5, 16), info = { waktu, bagian: `${i + 1}/${B.length}` };
   const aturan = existsSync('GEMINI.md') ? readFileSync('GEMINI.md', 'utf8') : '';
-  // 4 kali sehari model Flash yang lebih teliti, sisanya Flash-Lite: jatah Flash ±20/hari juga dipakai pemeriksa PR dan subtitel
-  const teliti = new Date().getUTCHours() % 6 === 0;
+  // tiap 5 jam model Flash yang lebih teliti (5 bukan kelipatan jumlah bagian, jadi bagiannya bergantian), sisanya Flash-Lite: jatah Flash ±20/hari juga dipakai pemeriksa PR dan subtitel
+  const teliti = new Date().getUTCHours() % 5 === 0;
   let h = null;
   try { h = await tanya({ kunci, catat, ringan: !teliti, sistem: SISTEM, batas: 200000, isi: `ATURAN PEMILIK:\n${aturan}\n\nSUDAH DILAPORKAN:\n${belum.map(x => `- ${x.file}: ${x.masalah}`).join('\n').slice(0, 8000) || '-'}\n\nBAGIAN ${info.bagian}:\n${B[i]}` }); }
   catch (e) { info.gagal = e.message; catat(`::warning::Gemini tidak bisa memeriksa: ${e.message}`); }
