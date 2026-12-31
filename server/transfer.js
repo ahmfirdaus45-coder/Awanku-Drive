@@ -23,6 +23,7 @@ import { serveRange, thumbTimes } from './rangesrv.js';
 import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
 import { makeOffline } from './offline.js';
 import { asmrAll, makeEar } from './asmr.js';
+import { dlsiteAll } from './dlsite.js';
 import { hardsubTitles } from '../src/hardlist.js';
 import { telegramReader, telegramDownload, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
 import { categoryOf, exchangeKey, collect, wrapFor, store, unseal, listItems } from './claude.js';
@@ -870,7 +871,9 @@ async function main() {
   const inAsmr = categoryOf(drive, /asmr/i, null);
   let asAt = 0;
   const asmr = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true' && env.AWK_ASMR !== '0'
-    ? asmrAll(drive, {
+    ? dlsiteAll(drive, { inCat: (f) => inScope(f) && inAsmr(f), offline, log, signal: hard.signal, work: path.join(WORK, 'dlsite') })
+      .then((r) => { pushBranchFile('dlsite.json', JSON.stringify({ t: new Date().toISOString(), ...r }), 'Kabar DLsite').catch(() => {}); }, (e) => log('Info DLsite berhenti:', e.errorMessage || e.message))
+      .then(() => asmrAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()), inCat: (f) => inScope(f) && inAsmr(f), offline, ear: makeEar({ signal: hard.signal, log }),
       fetchTo: (f, file) => telegramDownload(drive, f, file, { signal: hard.signal, lanes: dlLanes() }), log, signal: hard.signal, work: path.join(WORK, 'asmr'),
       onStatus: (s) => {
@@ -878,7 +881,7 @@ async function main() {
         asAt = Date.now();
         pushBranchFile('asmr.json', JSON.stringify({ t: new Date().toISOString(), run: env.GITHUB_RUN_ID, ...s }), 'Kabar ASMR').catch((e) => log('Kabar ASMR gagal ditulis:', e.message));
       },
-    }).then((r) => {
+    })).then((r) => {
       log(`ASMR selesai di run ini: ${r.teks} dari teks asing, ${r.suara} dari suara (${r.menit} menit), ${r.kosong} tanpa suara orang, ${r.gagal} gagal, ${r.sisa} tersisa`);
       if (r.sisa > 0) output('subpending', '1');
     }, (e) => log('Teks ASMR berhenti:', e.errorMessage || e.message))
