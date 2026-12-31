@@ -51,8 +51,37 @@ const asItem = (f) => ({ id: f.id, n: f.n, k: 'file', s: f.s, t: f.t, broken: f.
 /** Isi Drive dalam bentuk item aplikasi (folder + file dengan tanda subtitelnya), untuk src/hardlist.js. */
 export const listItems = (drive) => [
   ...[...drive.folders].map(([id, d]) => ({ id, n: d.n || '', p: d.p, t: d.t, k: 'folder' })),
-  ...[...drive.files.values()].map((f) => ({ ...asItem(f), p: f.p, sb: f.meta?.sb, si: f.meta?.si, hs: f.meta?.hs })),
+  ...[...drive.files.values()].map((f) => ({ ...asItem(f), p: f.p, m: f.m, sb: f.meta?.sb, si: f.meta?.si, hs: f.meta?.hs })),
 ];
+
+/**
+ * Susunan satu kategori di folder AniDrive (mis. "asmr") untuk sesi Claude: jalur, ukuran, jenis; tanpa isi file.
+ * Yang di sampah, rusak, atau induknya hilang dilewati. Hasil { dirs: [jalur], files: [{ p: jalur, s, m }] }.
+ */
+export function folderTree(items, category) {
+  const want = String(category || '').trim().toLowerCase();
+  const list = [...items], dirs = new Map(list.filter((x) => x.k === 'folder').map((x) => [x.id, x]));
+  const chain = (id) => {
+    const r = [];
+    for (let i = 0; id && id !== 'root'; i++) { const d = dirs.get(id); if (!d || d.t || i > 30) return null; r.unshift(String(d.n || '').trim()); id = d.p; }
+    return r;
+  };
+  const rel = (id) => {
+    const c = chain(id);
+    const a = c ? c.findIndex((n) => n.toLowerCase() === 'anidrive') : -1;
+    return a >= 0 && c[a + 1]?.toLowerCase() === want ? c.slice(a + 2) : null;
+  };
+  const out = { dirs: [], files: [] };
+  for (const d of dirs.values()) { const r = d.t ? null : rel(d.id); if (r?.length) out.dirs.push(r.join('/')); }
+  for (const f of list) {
+    if (f.k !== 'file' || f.t || f.broken || !f.n) continue;
+    const r = rel(f.p);
+    if (r) out.files.push({ p: [...r, f.n].join('/'), s: f.s || 0, m: f.m || '' });
+  }
+  const by = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  out.dirs.sort(by); out.files.sort((a, b) => by(a.p, b.p));
+  return out;
+}
 
 /** Ringkasan per kategori (tanpa nama): jumlah video, yang sudah punya subtitle Indonesia, dan sebab yang belum. */
 export function stats(files, inCat) {

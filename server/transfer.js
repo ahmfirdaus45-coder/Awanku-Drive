@@ -24,7 +24,7 @@ import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
 import { makeOffline } from './offline.js';
 import { hardsubTitles } from '../src/hardlist.js';
 import { telegramReader, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
-import { categoryOf, exchangeKey, collect, wrapFor, store, unseal, listItems } from './claude.js';
+import { categoryOf, exchangeKey, collect, wrapFor, store, unseal, listItems, folderTree } from './claude.js';
 
 const { TelegramClient } = tg;
 const env = process.env;
@@ -993,6 +993,13 @@ async function claudeWork(drive, inCat, scope, kabar) {
     const L = hardsubTitles(listItems(drive));
     await pushBranchFile('kiriman.json', JSON.stringify({ ...wrapFor(pub, exchangeKey(env.AWK_TG_SESSION), { judul: L }), req }), 'Daftar judul untuk Claude');
     log(`Claude: daftar ${L.length} judul dikirim (terenkripsi)`);
+    return;
+  }
+  // "pohon <kunci publik> <kategori>": susunan folder satu kategori AniDrive, terenkripsi; log hanya menyebut jumlahnya
+  if (cmd === 'pohon' && pub) {
+    const T = folderTree(listItems(drive), max);
+    await pushBranchFile('kiriman.json', JSON.stringify({ ...wrapFor(pub, exchangeKey(env.AWK_TG_SESSION), T), req }), 'Susunan folder untuk Claude');
+    log(`Claude: susunan ${T.dirs.length} folder, ${T.files.length} file dikirim (terenkripsi)`);
     return;
   }
   if (!cmd || !['ambil', 'simpan'].includes(cmd) || !pub) return;
