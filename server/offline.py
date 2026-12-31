@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Penerjemah Inggris -> Indonesia tanpa layanan luar (model Opus-MT en-id, CC BY 4.0, dijalankan CTranslate2 di CPU).
+"""Penerjemah Inggris -> Indonesia tanpa layanan luar (model Opus-MT en-id, Apache 2.0 / CC BY 4.0, dijalankan CTranslate2 di CPU).
 
   offline.py siapkan <folder>   unduh model (diperiksa sidik jarinya) dan ubah ke bentuk ringan, sekali saja
   offline.py <folder>           stdin JSON {"lines": [...]} -> stdout JSON {"t": [...]}
@@ -7,7 +7,15 @@
 import hashlib, json, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
 URL = 'https://object.pouta.csc.fi/OPUS-MT-models/en-id/opus-2019-12-18.zip'
-SHA = '0ec904c9c504ee24cb03c1059194b069e7e39fc5089a008dd2a34ec9056f0b4d'
+# Yang diperiksa berkas model di dalamnya, bukan zip-nya: 28 Des 2026 pembuatnya menambah berkas lisensi, jadi sidik jari zip
+# berubah padahal modelnya sama persis, dan penerjemahnya menolak dipasang. Hanya berkas di daftar ini yang dikeluarkan.
+SHA = {
+    'opus.spm32k-spm32k.transformer-align.model1.npz.best-perplexity.npz': 'b26de8ffd141b0996bff4922a0c30b0458eb26e7048151f9639b51df9d5f87f7',
+    'opus.spm32k-spm32k.vocab.yml': '738b824fa7da9da30209e4790ecb713ee22b22079d92ac0871cf95ed503655bc',
+    'decoder.yml': '29ddfbbf6e9e97f160da3dfb0854d32069af9cddca00cf45eaffd2c44c6a619d',
+    'source.spm': 'e88300911c2c573ec5526777a1e84bae698d20925b82dcef9c7248bb0e537ed0',
+    'target.spm': '2a8fefe71c7f26cb0c6aa1b9f0cc0f8d18006b20fe41c547af7f25b9c8333465',
+}
 
 
 def siapkan(d):
@@ -17,18 +25,21 @@ def siapkan(d):
     raw = os.path.join(d, 'raw')
     os.makedirs(raw)
     z = os.path.join(d, 'm.zip')
-    h = hashlib.sha256()
     with urllib.request.urlopen(URL, timeout=60) as r, open(z, 'wb') as f:
         while True:
             b = r.read(1 << 20)
             if not b:
                 break
-            h.update(b)
             f.write(b)
-    if h.hexdigest() != SHA:
-        raise SystemExit('model tidak sama dengan yang diharapkan')
     with zipfile.ZipFile(z) as q:
-        q.extractall(raw)
+        for n, sha in SHA.items():
+            h = hashlib.sha256()
+            with q.open(n) as a, open(os.path.join(raw, n), 'wb') as f:
+                while b := a.read(1 << 20):
+                    h.update(b)
+                    f.write(b)
+            if h.hexdigest() != sha:
+                raise SystemExit('model tidak sama dengan yang diharapkan')
     subprocess.run([sys.executable, '-c', 'from ctranslate2.converters.opus_mt import main; main()', '--model_dir', raw,
                     '--output_dir', os.path.join(d, 'model.tmp'), '--quantization', 'int8', '--force'], check=True, stdout=subprocess.DEVNULL)
     for n in ('source.spm', 'target.spm'):

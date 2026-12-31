@@ -22,8 +22,9 @@ import { samar, bersih } from './samar.js';
 import { serveRange, thumbTimes } from './rangesrv.js';
 import { isArchive, volume, archiveTitle, mark, unpack } from './arsip.js';
 import { makeOffline } from './offline.js';
+import { asmrAll, makeEar } from './asmr.js';
 import { hardsubTitles } from '../src/hardlist.js';
-import { telegramReader, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
+import { telegramReader, telegramDownload, translateAll, makeTranslator, makeGemini, readText } from './subs.js';
 import { categoryOf, exchangeKey, collect, wrapFor, store, unseal, listItems } from './claude.js';
 
 const { TelegramClient } = tg;
@@ -814,6 +815,11 @@ async function main() {
     const body = { t: new Date().toISOString(), run: env.GITHUB_RUN_ID, st: s.st, i: s.i, tot: s.tot, done: s.done, none: s.none, failed: s.failed, punya: s.have, video: s.vid, fase: s.cur?.ph || '', langkah: s.cur?.a == null ? null : Math.round(s.cur.a * 100) / 100, mulai: s.cur?.ph === 'hardsub' ? hsMulai(s) : null, hardsub: s.hs, gemini: gem, why: bersih(String(s.why || '')).slice(0, 200) };
     pushBranchFile('subtitle.json', JSON.stringify(body), 'Kabar subtitle').catch((e) => log('Kabar subtitle gagal ditulis:', e.message));
   };
+  const offline = makeOffline({ dir: path.join(WORK, 'terjemah'), signal: hard.signal, log });
+  const dlLanes = () => [
+    ...[drive.client, ...drive.ups.map((u) => u.c)].map((client) => ({ client, peer: drive.peer, acct: 'utama' })),
+    ...(helper ? [helper.drive.client, ...helper.drive.ups.map((u) => u.c)].map((client) => ({ client, peer: helper.drive.peer, acct: 'kedua' })) : []),
+  ];
   const subbing = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true'
     ? translateAll(drive, {
       budget: Math.min(SUB_MAX, SOFT - elapsed()),
@@ -833,13 +839,10 @@ async function main() {
       // Baca hardsub dimatikan (Iyos 27 Des: videonya diganti saja). Variabel AWK_HARDSUB=1 menyalakannya lagi.
       hardsub: env.AWK_HARDSUB === '1' ? inClaude : () => false,
       // Hentai: yang gagal di Gemini diterjemahkan model terbuka di server ini (permintaan Iyos 27 Des)
-      offline: makeOffline({ dir: path.join(WORK, 'terjemah'), signal: hard.signal, log }),
+      offline,
       offlineFor: (f) => inScope(f) && inHentai(f),
       // Video hardsub diunduh utuh: pakai semua sambungan akun utama dan akun kedua (batas kecepatan per akun)
-      dlLanes: () => [
-        ...[drive.client, ...drive.ups.map((u) => u.c)].map((client) => ({ client, peer: drive.peer, acct: 'utama' })),
-        ...(helper ? [helper.drive.client, ...helper.drive.ups.map((u) => u.c)].map((client) => ({ client, peer: helper.drive.peer, acct: 'kedua' })) : []),
-      ],
+      dlLanes,
       // Jatah gratis Gemini dihitung per permintaan: kirim lebih banyak baris sekaligus (Gemini kuat konteks panjang)
       batch: env.GEMINI_API_KEY ? 200 : undefined,
     }).then(async (r) => {
@@ -862,7 +865,25 @@ async function main() {
   // Terjemahan subtitle & perapian bisa berjalan berjam-jam. Selama itu run ini tetap memegang giliran server,
   // jadi pemindahan baru dari aplikasi harus diambil di sini (dicek tiap menit), bukan menunggu run berikutnya.
   subbing.finally(() => { subDone = true; });
-  const bg = Promise.all([tidying, subbing, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]);
+  // Teks Indonesia kategori ASMR (permintaan Iyos 31 Des), pakai model di mesin ini sehingga tidak menunggu jatah Gemini.
+  // Kabarnya hanya angka, ke branch claude-subs.
+  const inAsmr = categoryOf(drive, /asmr/i, null);
+  let asAt = 0;
+  const asmr = SUB_MAX > 0 && !hard.signal.aborted && env.AWK_UJI !== 'true' && env.AWK_ASMR !== '0'
+    ? asmrAll(drive, {
+      budget: Math.min(SUB_MAX, SOFT - elapsed()), inCat: (f) => inScope(f) && inAsmr(f), offline, ear: makeEar({ signal: hard.signal, log }),
+      fetchTo: (f, file) => telegramDownload(drive, f, file, { signal: hard.signal, lanes: dlLanes() }), log, signal: hard.signal, work: path.join(WORK, 'asmr'),
+      onStatus: (s) => {
+        if (Date.now() - asAt < 3 * MIN && s.fase && s.i) return;
+        asAt = Date.now();
+        pushBranchFile('asmr.json', JSON.stringify({ t: new Date().toISOString(), run: env.GITHUB_RUN_ID, ...s }), 'Kabar ASMR').catch((e) => log('Kabar ASMR gagal ditulis:', e.message));
+      },
+    }).then((r) => {
+      log(`ASMR selesai di run ini: ${r.teks} dari teks asing, ${r.suara} dari suara (${r.menit} menit), ${r.kosong} tanpa suara orang, ${r.gagal} gagal, ${r.sisa} tersisa`);
+      if (r.sisa > 0) output('subpending', '1');
+    }, (e) => log('Teks ASMR berhenti:', e.errorMessage || e.message))
+    : Promise.resolve();
+  const bg = Promise.all([tidying, subbing, asmr, claudeOps(drive, inClaude, inScope).catch((e) => log('Pertukaran subtitle Claude gagal:', e.errorMessage || e.message))]);
   // Angka antrean (tanpa nama; repo publik) ke branch claude-subs, supaya antrean yang macet bisa dilihat selagi run hidup
   let akAt = 0, akKey = '';
   const sejak = new WeakMap(); // catatan -> kapan mulai dikerjakan

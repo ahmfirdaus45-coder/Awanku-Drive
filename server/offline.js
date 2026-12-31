@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const PY = fileURLToPath(new URL('./offline.py', import.meta.url));
 
-function run(cmd, args, { input, signal, ms }) {
+export function run(cmd, args, { input, signal, ms }) {
   return new Promise((ok, no) => {
     const p = spawn(cmd, args, { signal, timeout: ms, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH, HOME: process.env.HOME, PYTHONUNBUFFERED: '1' } });
     const out = [], err = [];
