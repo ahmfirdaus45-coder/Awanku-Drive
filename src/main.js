@@ -5,7 +5,8 @@ import * as tg from './tg.js';
 import { startDrive } from './app.js';
 import { esc } from './ui.js';
 import { startAutoUpdate } from './update.js';
-import { needLogin } from './authstate.js';
+import { needLogin, isAuthLost } from './authstate.js';
+import { readStep, saveStep, clearStep } from './loginstep.js';
 import { readPrefs, applyTheme } from './prefs.js';
 import { initLock, clearLock } from './lock.js';
 import { offlineSupported, offlineList, openOfflineList } from './offline.js';
@@ -106,21 +107,31 @@ function login() {
   try { lost = sessionStorage.getItem('awk_authlost') === '1'; sessionStorage.removeItem('awk_authlost'); } catch {}
   let phone = '';
   let hash = '';
+  // Minta kode, lalu catat langkahnya: aplikasi boleh ditutup Android selagi orangnya melihat kode di Telegram
+  const ask = async () => {
+    const r = await tg.sendCode(phone);
+    hash = r.hash;
+    saveStep({ step: 'code', phone, hash, session: r.session });
+  };
   const view = (step, err = '') => {
     const f = {
       phone: `<label for="v">Nomor HP Telegram</label><input id="v" type="tel" inputmode="tel" autocomplete="tel" placeholder="+62 812 3456 7890" value="${esc(phone)}" required>
         <p class="hint">Kode masuk akan dikirim ke aplikasi Telegram kamu.</p><button class="btn p big">Kirim kode</button>`,
       code: `<label for="v">Kode dari Telegram</label><input id="v" inputmode="numeric" autocomplete="one-time-code" placeholder="12345" required>
-        <p class="hint">Cek chat dari akun resmi "Telegram" di aplikasi Telegram, dikirim ke ${esc(phone)}.</p><button class="btn p big">Masuk</button><button type="button" class="btn" id="back">Ganti nomor</button>`,
+        <p class="hint">Cek chat dari akun resmi "Telegram" di aplikasi Telegram, dikirim ke ${esc(phone)}.</p><button class="btn p big">Masuk</button><button type="button" class="btn" id="again">Kirim ulang kode</button><button type="button" class="btn" id="back">Ganti nomor</button>`,
       password: `<label for="v">Kata sandi verifikasi dua langkah</label><input id="v" type="password" autocomplete="current-password" required>
-        <p class="hint">Akun kamu memakai verifikasi dua langkah. Masukkan kata sandi Telegram kamu.</p><button class="btn p big">Masuk</button>`,
+        <p class="hint">Akun kamu memakai verifikasi dua langkah. Masukkan kata sandi Telegram kamu.</p><button class="btn p big">Masuk</button><button type="button" class="btn" id="back">Ganti nomor</button>`,
     }[step];
     app.innerHTML = `<div class="login"><div class="hero"><div class="logo big"></div><h1>Awanku Drive</h1>
       <p>Simpan file tanpa batas kapasitas di akun Telegram kamu sendiri. File disimpan di channel privat yang hanya bisa kamu lihat.</p></div>
       <form>${f}${err ? `<p class="err">${esc(err)}</p>` : ''}</form></div>`;
     const input = document.getElementById('v');
     input.focus();
-    document.getElementById('back')?.addEventListener('click', () => view('phone'));
+    document.getElementById('back')?.addEventListener('click', () => { clearStep(); view('phone'); });
+    document.getElementById('again')?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try { await ask(); view('code'); } catch (x) { view('code', tg.errText(x)); }
+    });
     app.querySelector('form').onsubmit = async (e) => {
       e.preventDefault();
       const v = input.value.trim();
@@ -133,21 +144,26 @@ function login() {
           phone = v.replace(/[^\d+]/g, '');
           if (phone.startsWith('0')) phone = '+62' + phone.slice(1);
           if (!phone.startsWith('+')) phone = '+' + phone;
-          hash = await tg.sendCode(phone);
+          await ask();
           view('code');
         } else if (step === 'code') {
           const r = await tg.signIn(phone, hash, v.replace(/\D/g, ''));
-          if (r === 'password') view('password');
+          if (r === 'password') { const s = readStep(); if (s) saveStep({ ...s, step: 'password' }); view('password'); }
           else enterDrive();
         } else {
           await tg.signInPassword(v);
           enterDrive();
         }
       } catch (err) {
+        // Sambungan sementaranya sudah tidak berlaku: kodenya tidak akan pernah cocok, minta yang baru
+        if (step !== 'phone' && isAuthLost(err)) { clearStep(); return view('phone', 'Permintaan kode tadi sudah tidak berlaku. Kirim kode lagi.'); }
         view(step, tg.errText(err));
       }
     };
   };
+  const kept = lost ? null : readStep();
+  if (kept) { phone = kept.phone; hash = kept.hash; return view(kept.step); }
+  clearStep();
   view('phone', lost ? 'Sesi login kamu berakhir atau dicabut dari perangkat lain. Silakan masuk lagi, file kamu tetap aman.' : '');
 }
 

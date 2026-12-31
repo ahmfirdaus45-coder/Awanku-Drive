@@ -43,9 +43,9 @@ export const live = () => ({ client, peer, API_ID, API_HASH });
 // kali bolak-balik ke server Telegram. Hasilnya dipakai openStorage().
 let preChan = null;
 const chanOf = (saved) => { const [id, hash] = saved.split(':'); return new Api.InputChannel({ channelId: bigInt(id), accessHash: bigInt(hash) }); };
-export async function connect({ session, channel }) {
+export async function connect({ session, channel, pending }) {
   if (!API_ID || !API_HASH) throw new Error('API Telegram belum diatur');
-  client = new TelegramClient(new StringSession(session || ''), API_ID, API_HASH, {
+  client = new TelegramClient(new StringSession(session || pending || ''), API_ID, API_HASH, {
     connectionRetries: Infinity,
     retryDelay: 2000,
     autoReconnect: true,
@@ -87,7 +87,7 @@ export async function probeAuth(tries = 3) {
 export async function sendCode(phone) {
   // Sesi baru disimpan setelah login berhasil, supaya login yang belum selesai tidak dikira "sesi dicabut"
   const r = await client.sendCode({ apiId: API_ID, apiHash: API_HASH }, phone);
-  return r.phoneCodeHash;
+  return { hash: r.phoneCodeHash, session: client.session.save() }; // sambungan sementara, untuk melanjutkan langkah kode (src/loginstep.js)
 }
 export async function signIn(phone, hash, code) {
   try {
