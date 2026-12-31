@@ -1,4 +1,5 @@
 // Proksi di thread UI: semua kerja Telegram dikirim ke Web Worker.
+import { readStep, clearStep } from './loginstep.js';
 import { readSharedB64, nativeThumb } from './share.js';
 import { guessMime, hasKnownExt, nameWithExt, SNIFF_BYTES } from './mime.js';
 import { getThumb, putThumb, clearThumbs } from './thumbcache.js';
@@ -31,7 +32,7 @@ worker.onmessage = async (ev) => {
     calls.delete(m.id);
     m.ok ? c.res(m.val) : c.rej(mkErr(m.err));
   } else if (m.t === 'ev') {
-    if (m.name === 'session') session.save('awk_session', m.data);
+    if (m.name === 'session') { session.save('awk_session', m.data); clearStep(); }
     else if (m.name === 'channel') session.save('awk_channel', m.data);
     fire(m.name, m.data);
   } else if (m.t === 'req') {
@@ -76,7 +77,7 @@ export async function resumable() {
 }
 export async function connect() {
   await session.restore();
-  return call('connect', { session: session.get('awk_session') || '', channel: session.get('awk_channel') || '' });
+  return call('connect', { session: session.get('awk_session') || '', channel: session.get('awk_channel') || '', pending: readStep()?.session || '' });
 }
 export const sendCode = (phone) => call('sendCode', phone);
 export const signIn = (phone, hash, code) => call('signIn', phone, hash, code);
@@ -89,6 +90,7 @@ export async function logout() {
 /** Lupakan login dan semua cache di perangkat ini. HANYA saat pengguna Keluar atau Telegram mencabut sesi. */
 export async function forgetLogin() {
   ['awk_jobs', 'awk_list', 'awk_me'].forEach(LS.del);
+  clearStep();
   // catatan transfer per halaman (awk_jobs:<id>, awk_hb:<id>, awk_live:<id>, awk_cmd:<id>)
   try { Object.keys(localStorage).filter((k) => /^awk_(jobs|hb|live|cmd):/.test(k)).forEach(LS.del); } catch {}
   clearThumbs();
