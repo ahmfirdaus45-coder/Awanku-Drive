@@ -1,0 +1,32 @@
+name: Gemini patroli
+
+# Tiap jam Gemini membaca satu bagian kode (bergilir) dan menambah bug/saran ke issue "Laporan Gemini (otomatis)".
+# Claude mengolah laporan itu tiap 6 jam. Workflow ini tidak bisa mengubah kode.
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: gemini-patroli
+
+jobs:
+  patroli:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/scripts/gemini-patroli.mjs
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
