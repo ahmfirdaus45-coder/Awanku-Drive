@@ -52,3 +52,17 @@ test('LRC jadi SRT: offset, tanda ganda, tanpa waktu', () => {
   assert.match(lrcToSrt('[offset:1000]\n[00:02.00][00:20.00]Hai'), /00:00:01,000 --> 00:00:13,000\nHai[\s\S]*00:00:19,000/);
   assert.equal(lrcToSrt('cuma teks'), '');
 });
+
+test('teks lama buatan server dibuat ulang sekali dan masuk Sampah; teks milik sendiri dibiarkan', async () => {
+  const cr = Date.parse('2026-12-31T21:00:00+07:00'), lama = { cr }, buat = '\uFEFF1\r\n00:00:01,000 --> 00:00:02,000\r\nHalo\r\n';
+  const { drive, files, up, inCat } = mk([['1', '01.mp3', 'mp3'], ['t', '01.lrc', 'lrc', 0, {}, EN], ['i', '01.id.srt', 'mp3', 0, lama, buat],
+    ['2', '02.mp3', 'mp3'], ['t2', '02.lrc', 'lrc', 0, {}, EN], ['j', '02.id.srt', 'mp3', 0, lama, '1\n00:00:01,000 --> 00:00:02,000\nPunyaku\n'],
+    ['3', '03.mp3', 'mp3'], ['k', '03.id.srt', 'mp3', 0, { cr: cr - 9e8 }, buat]]);
+  for (const id of ['i', 'j', 'k']) files.get(id).m = 'text/plain';
+  const o = { ...opt, inCat, ear: async () => { throw new Error('jangan'); } };
+  const r = await asmrAll(drive, o);
+  assert.deepEqual([r.teks, r.gagal, r.sisa, up.length], [1, 0, 0, 1]);
+  assert.ok(files.get('i').t && files.get('i').meta.t);
+  assert.ok(!files.get('j').t && !files.get('k').t);
+  assert.equal((await asmrAll(drive, o)).tot, 0, 'tidak berulang');
+});

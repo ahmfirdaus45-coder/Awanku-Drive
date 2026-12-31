@@ -8,10 +8,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from './offline.js';
-import { readText } from './subs.js';
+import { readText, telegramReader } from './subs.js';
+import { trashPatch } from '../src/trash.js';
+import { sambung } from '../src/sambung.js';
 import { toolsReady } from './tools.js';
 import { SUB_MAX } from '../src/subs.js';
-import { cueTexts, guessLang, srtTime, translateCues } from '../src/subtr.js';
+import { MARK, cueTexts, guessLang, srtTime, translateCues } from '../src/subtr.js';
 
 const PY = fileURLToPath(new URL('./dengar.py', import.meta.url));
 const AUDIO = /\.(mp3|m4a|aac|opus|ogg|oga|flac|wav)$/i;
@@ -23,6 +25,15 @@ const NOSE = /(?:\bse|効果音|sound\s*effects?)\s*[-_]?\s*(?:cut|カット|無
 const TRIES = 2;
 /** File sebesar ini tidak diunduh untuk didengarkan. */
 const BIG = 1.5 * 1024 ** 3;
+
+/**
+ * Teks buatan server sebelum kalimat yang terpotong disatukan (31 Des 20.00 s/d 1 Jan WIB) dibuat ulang sekali.
+ * Trek yang sudah memakai cara baru ditandai meta av di file suaranya.
+ */
+const AV = 2, LAMA = [Date.parse('2026-12-31T20:00:00+07:00'), Date.parse('2027-01-02T00:00:00+07:00')];
+const lama = (f) => f.m === 'text/plain' && f.meta?.cr >= LAMA[0] && f.meta.cr < LAMA[1];
+/** Benar buatan server ini (bukan teks milik sendiri yang kebetulan masuk di rentang itu)? */
+const buatanServer = (raw, n) => raw.startsWith('\uFEFF') && (/\.ass$/i.test(n) ? raw.includes(MARK) : /^\uFEFF1\r\n\d\d:\d\d:\d\d,\d{3} --> /.test(raw) && !/[^\r]\n/.test(raw));
 
 const stem = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(0, i) : n; };
 /** Kunci trek, sama dengan asKey di AniDrive: "01_Judul.mp3" dan "01 judul.lrc" satu trek. Sebagian teks bernama "01.mp3.vtt". */
@@ -74,7 +85,9 @@ export function planAsmr(files, folders, inCat) {
       const texts = w.txt.filter((t) => t.k === g[0].k);
       const here = (t) => g.some((x) => x.f.p === t.f.p);
       // Nama trek hanya ada sekali di karya ini: teks Indonesia di folder mana pun berlaku
-      if (texts.some((t) => isIndo(t.f.n) && (same.get(g[0].k) === 1 || here(t)))) continue;
+      const indo = texts.filter((t) => isIndo(t.f.n) && (same.get(g[0].k) === 1 || here(t)));
+      const baru = g.some((x) => x.f.meta?.av >= AV);
+      if (indo.length && (baru || indo.some((t) => !lama(t.f)))) continue;
       g.sort((a, b) => a.f.s - b.f.s);
       const quiet = g.find((x) => NOSE.test(x.d.join('/')) && x.f.s <= g[0].f.s * 1.3);
       const main = quiet || g[0];
@@ -84,10 +97,11 @@ export function planAsmr(files, folders, inCat) {
       // Video ditangani subtitle biasa dulu; ke sini hanya kalau terbukti tidak punya subtitle teks
       if (vid && !(main.f.meta?.sb === 1 && !texts.length)) continue;
       const at = (t) => Math.max(...g.map((x) => near(x.d, t.d)));
-      out.push({ f: main.f, texts: texts.filter((t) => !isIndo(t.f.n) && t.f.s <= SUB_MAX).sort((a, b) => here(b) - here(a) || at(b) - at(a)).map((t) => t.f) });
+      out.push({ f: main.f, texts: texts.filter((t) => !isIndo(t.f.n) && t.f.s <= SUB_MAX).sort((a, b) => here(b) - here(a) || at(b) - at(a)).map((t) => t.f), old: indo.map((t) => t.f) });
     }
   }
-  return out.sort((a, b) => (b.texts.length > 0) - (a.texts.length > 0) || a.f.s - b.f.s);
+  // Yang belum punya teks sama sekali didahulukan, baru yang dibuat ulang
+  return out.sort((a, b) => (a.old.length > 0) - (b.old.length > 0) || (b.texts.length > 0) - (a.texts.length > 0) || a.f.s - b.f.s);
 }
 
 /** LRC -> SRT. Baris berlaku sampai baris berikutnya (paling lama 12 detik). Tanpa tanda waktu -> ''. */
@@ -137,9 +151,14 @@ export async function asmrAll(drive, { budget, inCat, offline, ear, fetchTo, log
   onStatus({ ...S });
   let speed = 1.5; // menit suara per menit kerja; diukur ulang dari trek yang sudah selesai
   let skip = 0;
-  for (const { f, texts } of jobs) {
+  const tr = sambung(offline);
+  for (const { f, texts, old } of jobs) {
     if (signal?.aborted || left() < 3 * 60 * 1000) break;
     try {
+      if (old.length) {
+        const raw = await Promise.all(old.map(async (o) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(await telegramReader(drive, o)(0, o.s))));
+        if (old.some((o, i) => !buatanServer(raw[i], o.n))) { await drive.setMeta(f, { av: AV }); S.i++; S.sisa--; continue; }
+      }
       let src = null, indo = false;
       for (const x of texts) {
         const raw = await readText(drive, x);
@@ -154,7 +173,7 @@ export async function asmrAll(drive, { budget, inCat, offline, ear, fetchTo, log
       let body, from = 'teks';
       if (src) {
         S.fase = 'terjemah'; onStatus({ ...S });
-        body = await translateCues(src, offline, { title: '', size: 1e6 });
+        body = await translateCues(src, tr, { title: '', size: 1e6 });
         if (src.ext === 'ass' || src.ext === 'ssa') from = 'teks-ass';
       } else {
         from = 'suara';
@@ -173,12 +192,15 @@ export async function asmrAll(drive, { budget, inCat, offline, ear, fetchTo, log
         if (r.seg.length < 2) { await drive.setMeta(f, { ax: 1 }); S.kosong++; S.i++; S.sisa--; log(`ASMR: tidak ada suara orang di ${samar(f.n)}`); continue; }
         const srt = toSrt(r.seg);
         S.fase = 'terjemah'; onStatus({ ...S });
-        body = r.lang === 'id' ? '\uFEFF' + srt : await translateCues({ text: srt, ext: 'srt' }, offline, { title: '', size: 1e6 });
+        body = r.lang === 'id' ? '\uFEFF' + srt : await translateCues({ text: srt, ext: 'srt' }, tr, { title: '', size: 1e6 });
       }
       const ext = from === 'teks-ass' ? 'ass' : 'srt';
       const out = path.join(work, 'teks.' + ext);
       await fs.writeFile(out, body);
       await drive.uploadFile(out, { name: `${stem(f.n)}.id.${ext}`, parent: f.p, mime: 'text/plain', signal });
+      // Yang lama masuk Sampah (masih bisa dipulihkan), bukan dihapus
+      for (const o of old) { await drive.setMeta(o, trashPatch(Date.now())); o.t = true; }
+      await drive.setMeta(f, { av: AV });
       S[from === 'suara' ? 'suara' : 'teks']++;
       S.i++; S.sisa--;
       log(`ASMR: teks Indonesia dibuat dari ${from === 'suara' ? 'suara' : 'teks Inggris'} (${S.i}/${S.tot}, ${speed.toFixed(1)}x): ${samar(f.n)}`);
