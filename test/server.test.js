@@ -405,6 +405,29 @@ test('akun kedua: mulai dari batas awal, naik pelan saat lancar, turun saat jeda
   assert.ok(logs.some((m) => /dikurangi jadi 9/.test(m)));
 });
 
+test('akun dibatasi Telegram: jumlah bagian dicari dari kecepatan, bukan dikurangi terus', async () => {
+  const mk = () => { const logs = []; const d = new Drive({}, { log: (m) => logs.push(m) }); d.upCap = 18; return { d, logs }; };
+  const run = (d, speed, from, mins) => { // jeda tiap 17 detik, kecepatan menurut jumlah bagian
+    let t = from;
+    for (let i = 0; i < mins * 60; i++) { t += 1000; if (i % 17 === 0) d.upFlood(d.upCap, t, true); d.upSent(speed(d.upCap)); d.upRelax(18, t); }
+    return t;
+  };
+  const a = mk(); let t = run(a.d, (c) => c * 30_000, 1e6, 12);
+  assert.equal(a.d.upCap, 16, 'makin banyak makin cepat: naik sampai batas atas');
+  assert.ok(a.logs.some((m) => /FLOOD_PREMIUM_WAIT/.test(m)));
+  const b = mk(); run(b.d, () => 60_000, 1e6, 12);
+  assert.equal(b.d.upCap, 4, 'tidak membantu: tetap sedikit');
+  for (let i = 0; i < 200; i++) { t += 1000; a.d.upRelax(18, t); }
+  assert.equal(a.d.tune, null); assert.equal(a.d.upCap, 18, 'batas selesai: kembali penuh');
+});
+
+test('FLOOD_PREMIUM_WAIT dibedakan dari FLOOD_WAIT', async () => {
+  const { RPCMessageToError } = (await import('telegram/errors/index.js')).default;
+  const p = RPCMessageToError({ errorMessage: 'FLOOD_PREMIUM_WAIT_15', errorCode: 420 }, {});
+  assert.equal(p.seconds, 15); assert.equal(p.premium, true);
+  assert.ok(!RPCMessageToError({ errorMessage: 'FLOOD_WAIT_15', errorCode: 420 }, {}).premium);
+});
+
 test('link OneDrive dikenali', async () => {
   assert.equal(classify('https://1drv.ms/f/s!AbcDEF123').kind, 'onedrive');
   assert.equal(classify('https://onedrive.live.com/?id=ABC&cid=DEF').kind, 'onedrive');
