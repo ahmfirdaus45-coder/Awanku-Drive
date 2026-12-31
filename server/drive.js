@@ -22,6 +22,11 @@ export function sameName(a, b) {
   if (a === b) return true;
   return (!hasKnownExt(a) && stripKnownExt(b) === a) || (!hasKnownExt(b) && stripKnownExt(a) === b);
 }
+// GramJS menyamakan FLOOD_PREMIUM_WAIT (akun gratis dibatasi) dengan FLOOD_WAIT biasa; ditandai supaya ketahuan di log
+export function markPremiumWait(map = tg.errors?.rpcErrorRe) {
+  for (const [re, Cls] of map || []) if (/PREMIUM_WAIT/.test(re.source)) map.set(re, class extends Cls { premium = true; });
+}
+markPremiumWait();
 export const THUMB_TAG = '#awkthumb';
 const realThumb = (doc) => (doc?.thumbs || []).some((t) => !(t instanceof Api.PhotoStrippedSize) && !(t instanceof Api.PhotoPathSize));
 
@@ -44,7 +49,7 @@ export async function retry(fn, { signal, tries = 40, log = () => {}, timeout = 
     } catch (e) {
       if (signal?.aborted) throw new Error('CANCELLED');
       if (e.seconds) { // FLOOD_WAIT_X / SLOWMODE_WAIT_X
-        onFlood?.(e.seconds);
+        onFlood?.(e.seconds, !!e.premium);
         if (e.seconds > maxFlood) throw e; // pemanggil memilih melewati, bukan menunggu lama
         log(`Telegram minta jeda ${e.seconds} detik${what ? ` (${what})` : ''}`);
         await sleep(e.seconds * 1000 + 1000);
@@ -75,21 +80,59 @@ export class Drive {
     this.ups = []; // sambungan tambahan khusus unggah bagian file (lebih cepat dari satu sambungan)
     this.upCap = Infinity; // batas bagian yang dikirim bersamaan; turun kalau Telegram minta jeda
     this.upCapAt = 0;
+    this.floodAt = 0;
+    this.tune = null; // terisi selama Telegram membatasi akun ini
   }
 
   /**
-   * Telegram minta jeda saat mengunggah: kirim lebih sedikit bagian sekaligus. Jeda berulang justru jauh
-   * lebih lambat daripada mengirim sedikit tapi lancar (32 bagian kena jeda terus ~1 MB/dtk, 16 tanpa jeda ~17 MB/dtk).
+   * Telegram minta jeda saat mengunggah: kirim lebih sedikit bagian sekaligus. Kalau jedanya karena terlalu banyak
+   * sekaligus, ini langsung menyembuhkan (32 bagian kena jeda terus ~1 MB/dtk, 16 tanpa jeda ~17 MB/dtk).
+   * Kalau sudah dikurangi pun tetap diminta jeda, akunnya yang sedang dibatasi: mengurangi terus cuma memperlambat
+   * (2 bagian per 18 detik = 57 KB/dtk), jadi jumlahnya dicari dari kecepatan yang terukur (upTune).
+   * Lama jedanya sendiri selalu ditunggu penuh.
    */
-  upFlood(inFlight, now = Date.now()) {
-    if (now - this.upCapAt < 5000) return; // satu kali turun untuk satu gelombang jeda
-    const cap = Math.max(2, Math.floor(Math.min(inFlight, this.upCap) / 2));
+  upFlood(inFlight, now = Date.now(), premium = false) {
+    this.floodAt = now;
+    if (premium && !this.saidPremium) { this.saidPremium = true; this.log('Telegram membatasi kecepatan unggah akun ini (FLOOD_PREMIUM_WAIT)'); }
+    if (this.tune || now - this.upCapAt < 5000) return; // satu kali turun untuk satu gelombang jeda
+    const cap = Math.max(4, Math.floor(Math.min(inFlight, this.upCap) / 2));
     this.upCapAt = now;
-    if (cap < this.upCap) { this.upCap = cap; this.log(`Telegram minta jeda: unggahan dikurangi jadi ${cap} bagian sekaligus`); }
+    if (cap < this.upCap) { this.upCap = cap; this.log(`Telegram minta jeda: unggahan dikurangi jadi ${cap} bagian sekaligus`); return; }
+    this.tune = { t: now, bytes: 0, best: 0, bestCap: this.upCap, holdTill: 0 };
+    this.log('Unggahan sedang dibatasi Telegram: mencari jumlah bagian yang paling cepat');
+  }
+
+  /** Bagian yang sudah sampai, untuk mengukur kecepatan selama dibatasi. */
+  upSent(bytes) { if (this.tune) this.tune.bytes += bytes; }
+
+  /** Selama dibatasi: tiap 90 detik ukur, gandakan selama masih lebih cepat, lalu tetap di yang tercepat (dicoba lagi tiap 15 menit). */
+  upTune(max, now = Date.now()) {
+    const t = this.tune;
+    if (!t) return;
+    if (now - this.floodAt > 60000) { // sudah tidak dibatasi: kembali ke cara biasa
+      this.tune = null; this.saidPremium = false; this.upCapAt = now;
+      this.log('Unggahan tidak dibatasi lagi');
+      return;
+    }
+    if (now - t.t < 90000) return;
+    const rate = t.bytes / ((now - t.t) / 1000);
+    t.t = now; t.bytes = 0;
+    if (now < t.holdTill) return;
+    const top = Math.min(max, 16);
+    const kb = (r) => `${Math.round(r / 1024)} KB/dtk`;
+    if (t.holdTill) { t.holdTill = 0; t.best = 0; } // waktunya mencoba lagi dari angka sekarang
+    if (rate > t.best * 1.15 || !t.best) {
+      t.best = rate; t.bestCap = this.upCap;
+      if (this.upCap < top) { this.upCap = Math.min(top, this.upCap * 2); this.log(`Dibatasi: ${t.bestCap} bagian ${kb(rate)}, coba ${this.upCap}`); return; }
+    }
+    this.log(`Dibatasi: ${this.upCap} bagian ${kb(rate)}, dipakai ${t.bestCap} bagian (${kb(t.best)})`);
+    this.upCap = t.bestCap;
+    t.holdTill = now + 15 * 60000;
   }
 
   /** Setelah 1 menit tanpa jeda, tambah lagi pelan-pelan. */
   upRelax(max, now = Date.now()) {
+    if (this.tune) { this.upTune(max, now); return; }
     if (this.upCap < max && now - this.upCapAt > 60000) {
       this.upCap = Math.min(max, this.upCap + 2);
       this.upCapAt = now;
@@ -573,7 +616,7 @@ export class Drive {
       await retry(() => this.client.invoke(req()), { signal, ...this.rt(`bagian ${i + 1}/${total} ${name}`, 60000), onFlood });
     };
     let next = 0, sent = 0, lastT = 0, active = 0;
-    const onFlood = () => this.upFlood(active);
+    const onFlood = (_, premium) => this.upFlood(active, Date.now(), premium);
     const want = Math.min(big ? workers : 1, total);
     const work = async (_, w) => {
       while (next < total) {
@@ -584,6 +627,7 @@ export class Drive {
         active++;
         try { await sendPart(i, w); } finally { active--; }
         sent += partLen(i);
+        this.upSent(partLen(i));
         const now = Date.now();
         if (now - lastT > 1000 || sent === len) { lastT = now; onProg?.(sent); }
       }
