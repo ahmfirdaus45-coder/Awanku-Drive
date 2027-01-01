@@ -104,6 +104,7 @@ const api = {
   cancelLinkServer: remote.cancelLinkServer,
   helperStart: remote.helperStart,
   helperCode: remote.helperCode,
+  helperResume: remote.helperResume,
   helperPassword: remote.helperPassword,
   helperCancel: remote.helperCancel,
   listJobs: remote.listJobs,
