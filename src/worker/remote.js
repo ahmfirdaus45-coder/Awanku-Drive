@@ -117,22 +117,35 @@ async function helperDrop() {
   await c3.disconnect().catch(() => {});
 }
 
-export async function helperStart({ base, key, phone }) {
+const helperClient = async (session) => {
   await helperDrop();
   const { API_ID, API_HASH } = live();
-  const c3 = new TelegramClient(new StringSession(''), API_ID, API_HASH, {
+  const c3 = new TelegramClient(new StringSession(session), API_ID, API_HASH, {
     connectionRetries: 5, useWSS: true, deviceModel: 'Awanku Drive Server', appVersion: '1.0', systemVersion: 'GitHub Actions',
   });
   c3.setLogLevel('error');
   await c3.connect();
+  return c3;
+};
+
+export async function helperStart({ base, key, phone }) {
+  const { API_ID, API_HASH } = live();
+  const c3 = await helperClient('');
   try {
     const r = await c3.sendCode({ apiId: API_ID, apiHash: API_HASH }, String(phone).replace(/[^\d+]/g, ''));
     hp = { c3, base, key, phone, hash: r.phoneCodeHash };
-    return r.isCodeViaApp ? 'app' : 'sms';
+    return { via: r.isCodeViaApp ? 'app' : 'sms', hash: r.phoneCodeHash, session: c3.session.save() };
   } catch (e) {
     await c3.disconnect().catch(() => {});
     throw e;
   }
+}
+
+/** Lanjutkan langkah kode sesudah halamannya sempat ditutup Android: kode hanya cocok dengan sambungan yang memintanya. */
+export async function helperResume({ base, key, phone, hash, session }) {
+  if (hp?.hash === hash) return;
+  const c3 = await helperClient(session);
+  hp = { c3, base, key, phone, hash };
 }
 
 async function helperFinish() {
@@ -171,12 +184,13 @@ async function helperLogout() {
 export async function helperCode(code) {
   if (!hp) throw new Error('Mulai lagi dari tombol Sambungkan akun kedua');
   const { c3, phone, hash } = hp;
+  if (!c3.connected) await c3.connect(); // sambungan bisa putus selama aplikasinya di latar
   try {
     const r = await c3.invoke(new Api.auth.SignIn({ phoneNumber: String(phone).replace(/[^\d+]/g, ''), phoneCodeHash: hash, phoneCode: String(code).trim() }));
     if (r instanceof Api.auth.AuthorizationSignUpRequired) { await helperDrop(); throw new Error('Nomor ini belum punya akun Telegram'); }
   } catch (e) {
     if (e?.errorMessage === 'SESSION_PASSWORD_NEEDED') return 'password';
-    if (e?.errorMessage === 'PHONE_CODE_INVALID') throw e; // boleh coba lagi
+    if (e?.errorMessage === 'PHONE_CODE_INVALID' || (!e?.errorMessage && hp)) throw e; // salah ketik atau jaringan putus: boleh coba lagi
     await helperDrop();
     throw e;
   }
@@ -186,11 +200,12 @@ export async function helperCode(code) {
 export async function helperPassword(pw) {
   if (!hp) throw new Error('Mulai lagi dari tombol Sambungkan akun kedua');
   const { c3 } = hp;
+  if (!c3.connected) await c3.connect();
   try {
     const info = await c3.invoke(new Api.account.GetPassword());
     await c3.invoke(new Api.auth.CheckPassword({ password: await computeCheck(info, pw) }));
   } catch (e) {
-    if (e?.errorMessage === 'PASSWORD_HASH_INVALID') throw e;
+    if (e?.errorMessage === 'PASSWORD_HASH_INVALID' || !e?.errorMessage) throw e;
     await helperDrop();
     throw e;
   }

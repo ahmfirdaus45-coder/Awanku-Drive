@@ -10,6 +10,7 @@ import { hardsubTitles, hardsubText } from './hardlist.js';
 import { syncCfg, savedKey, saveCfg } from './cfgsync.js';
 import { esc, ic, fmt } from './ui.js';
 import { onAppBack } from './appback.js';
+import { readStep, saveStep, clearStep, HELPER_STEP } from './loginstep.js';
 import './pindah.css';
 
 const native = Capacitor.isNativePlatform();
@@ -72,6 +73,7 @@ function newKey() {
   const b = crypto.getRandomValues(new Uint8Array(24));
   return 'awk_' + btoa(String.fromCharCode(...b)).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c]));
 }
+const NET = /connect|network|timeout|waktu habis|disconnect|socket/i;
 const key = () => LS.get(KEY) || (LS.set(KEY, newKey()), LS.get(KEY));
 /** Kunci pemindahan app ini (sama dengan AWK_TRANSFER_KEY di Vercel). Juga dipakai menandatangani link bagikan. */
 export const transferKey = key;
@@ -151,8 +153,11 @@ export function openPindah(h) {
   });
   mo.observe(ov, { attributes: true, childList: true });
   const body = () => ov.querySelector('#pdb');
+  // Form nomor/kode/kata sandi sedang terbuka: panelnya tidak boleh digambar ulang. Untuk melihat kodenya orang harus pindah ke
+  // Telegram, dan dulu begitu kembali kolom kodenya langsung tertimpa dan harus mulai lagi dari nomor HP.
+  const typing = () => !!body()?.querySelector('#pff, #ppw');
   // Kembali dari browser setelah login Google: status langsung diperbarui
-  const offBack = onAppBack(() => { if (alive) refreshSrv().then(() => { if (view === 'setup') render(); }); });
+  const offBack = onAppBack(() => { if (alive) refreshSrv().then(() => { if (view === 'setup' && !typing()) render(); }); });
 
   // Server menandai catatan terbaru dengan gx kalau login Google-nya ditolak Google
   const gExpired = () => {
@@ -434,7 +439,7 @@ export function openPindah(h) {
         if (sl && sl.parentElement === body()) sl.outerHTML = serverLine();
         const go = body().querySelector('#pgo');
         if (go) go.disabled = !setupOk();
-      } else if (view === 'setup') render(); // daftar hardsub tidak digambar ulang selagi dibaca
+      } else if (view === 'setup' && !typing()) render(); // daftar hardsub tidak digambar ulang selagi dibaca
     }
     timer = setTimeout(poll, busy ? 3000 : 12000);
   }
@@ -497,27 +502,43 @@ export function openPindah(h) {
     });
   }
 
-  async function linkHelper() {
-    const phone = await askField('Akun pengunggah kedua', 'Nomor HP akun Telegram kedua, lengkap dengan kode negara.', { type: 'tel', mode: 'tel', auto: 'tel', ph: '+62…' });
+  const keep = (x) => saveStep(x, Date.now(), localStorage, HELPER_STEP);
+  const drop = () => clearStep(localStorage, HELPER_STEP);
+
+  /** kept: langkah yang belum selesai dari sebelum panel atau halamannya tertutup. */
+  async function linkHelper(kept = null) {
+    const phone = kept ? kept.phone : await askField('Akun pengunggah kedua', 'Nomor HP akun Telegram kedua, lengkap dengan kode negara.', { type: 'tel', mode: 'tel', auto: 'tel', ph: '+62…' });
     if (!phone) { render(); return; }
     try {
-      const via = await remote('helperStart', { base: BASE, key: key(), phone });
-      let r = null;
-      for (let msg = via === 'app' ? 'Kode dikirim Telegram ke akun kedua (cek di aplikasi Telegram yang login dengan akun itu).' : 'Kode dikirim lewat SMS ke nomor akun kedua.'; ;) {
-        const code = await askField('Kode login', msg, { mode: 'numeric', auto: 'one-time-code' });
-        if (code == null) { await remote('helperCancel'); render(); return; }
-        try { r = await remote('helperCode', code); break; }
-        catch (e) { if (e.errorMessage === 'PHONE_CODE_INVALID') { msg = 'Kodenya salah, coba lagi.'; continue; } throw e; }
+      let via = kept?.via, r = kept?.step === 'password' ? 'password' : null;
+      if (kept) await remote('helperResume', { base: BASE, key: key(), phone, hash: kept.hash, session: kept.session });
+      else {
+        const s = await remote('helperStart', { base: BASE, key: key(), phone });
+        via = s.via;
+        keep({ step: 'code', phone, hash: s.hash, session: s.session, via });
       }
+      for (let msg = via === 'app' ? 'Kode dikirim Telegram ke akun kedua (cek di aplikasi Telegram yang login dengan akun itu).' : 'Kode dikirim lewat SMS ke nomor akun kedua.'; !r;) {
+        const code = await askField('Kode login', msg, { mode: 'numeric', auto: 'one-time-code' });
+        if (code == null) { drop(); await remote('helperCancel'); render(); return; }
+        try { r = await remote('helperCode', code); }
+        catch (e) {
+          if (e.errorMessage === 'PHONE_CODE_INVALID') { msg = 'Kodenya salah, coba lagi.'; continue; }
+          if (!e.errorMessage && NET.test(e.message || '')) { msg = 'Sambungan terputus. Kirim lagi kodenya.'; continue; }
+          throw e;
+        }
+      }
+      if (r === 'password') { const s = readStep(Date.now(), localStorage, HELPER_STEP); if (s) keep({ ...s, step: 'password' }); }
       while (r === 'password') {
         const pw = await askField('Verifikasi dua langkah', 'Akun kedua memakai kata sandi tambahan. Masukkan sekali. Kata sandi ini tidak disimpan.', { type: 'password', auto: 'current-password' });
         if (pw == null) { await remote('helperCancel'); render(); return; }
         try { r = await remote('helperPassword', pw); }
-        catch (e) { if (e.errorMessage === 'PASSWORD_HASH_INVALID') { toast('Kata sandi salah, coba lagi'); continue; } throw e; }
+        catch (e) { if (!e.errorMessage && NET.test(e.message || '')) { toast('Sambungan terputus, coba lagi'); continue; } if (e.errorMessage === 'PASSWORD_HASH_INVALID') { toast('Kata sandi salah, coba lagi'); continue; } throw e; }
       }
+      drop();
       toast('Akun kedua tersambung. Berlaku mulai sesi server berikutnya.');
       await refreshSrv();
     } catch (e) {
+      drop();
       toast('Gagal menyambungkan akun kedua: ' + eText(e));
     }
     render();
@@ -609,6 +630,9 @@ export function openPindah(h) {
     } else if (b.dataset.m) jobAct(a, b.dataset.m);
   };
 
+  const kept = readStep(Date.now(), localStorage, HELPER_STEP);
+  if (kept) view = 'setup';
   render();
+  if (kept) linkHelper(kept);
   poll();
 }
